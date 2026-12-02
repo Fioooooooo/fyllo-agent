@@ -146,10 +146,12 @@ One session per Ticket (`worker:<ticketId>`), opened on the first launch and reu
 |---|---|
 | `report` | State, stage transition, evidence, message to people, question ([03](03-playbooks.md#stages-evidence-and-reports)) |
 | `ack` | `{ triggerId, text }`: confirm a request once, naming the object and expected result |
-| `read` | Paged resources: triggers, threads, evidence, related tickets, Source `read` |
+| `read` | `{ resource, offset?, limit? }`: paged resources: triggers, threads, evidence, related tickets, Source `read` |
 | `handback` | `{ triggerId, reason }`: a message on my thread that isn't my work → back to Gate/Match/Router |
 | `follow_thread` / `unfollow_thread` | Subscribe for context (a `context` Subscription) to another thread, or drop an unrelated one (not the primary thread) |
 | `spawn_ticket` | Start a child ticket under an allowed playbook |
+
+**Decision (v0.9): what a worker may `read`.** Only its own ticket's world: its ticket (`ticket/<id>`; parent and children once they exist), its evidence (`ticket/<id>/evidence/<name>`), the origin Trigger, Triggers delivered to it and Triggers on its threads (`trigger/<id>`), and the threads it is subscribed to (`thread/<ref>`). Anything else returns `not_found`, the same as a missing item, so a worker can't learn what exists elsewhere. Text pages by characters (default 8,000, at most 20,000), threads by Trigger (default 20, at most 50; without `offset`, the latest page). Reading through a Source comes when the Source SPI gets `read`. `read` is a query: it runs in the shell and changes nothing.
 
 **Turn end without a report:** recorded as activity `idle`, with the last assistant text stored as an informal summary. An idle Ticket wakes on the next Input.
 

@@ -287,3 +287,34 @@ describe('prompt assembly', () => {
     ]);
   });
 });
+
+describe('read', () => {
+  test('a worker reads its thread and the whole text of a long message', async () => {
+    const long = `!echo ${'word '.repeat(600)}`;
+    let page: { items?: { id: string; read?: string }[] } = {};
+    let whole = '';
+    h = await createHarness({
+      playbooks: [echoPlaybook],
+      scripts: [
+        [
+          async (view) => {
+            const c = card(view);
+            const tool = view.spec.tools.find((t) => t.name === 'read');
+            if (!tool) throw new Error('no read tool');
+            page = (await tool.invoke({ resource: c.threads[0].read })).data as typeof page;
+            whole = String(
+              ((await tool.invoke({ resource: c.trigger.read })).data as { text: string }).text,
+            );
+            return [
+              { tool: 'report', args: { state: 'dropped', stage: 'gave_up', summary: 'Too long' } },
+            ];
+          },
+        ],
+      ],
+    });
+    await h.say(long);
+    expect(page.items?.map((i) => i.id)).toEqual(['cli:line-1']);
+    expect(page.items?.[0]?.read).toBe('trigger/cli:line-1');
+    expect(whole.endsWith(long)).toBe(true);
+  });
+});

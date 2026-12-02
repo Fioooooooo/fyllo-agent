@@ -24,6 +24,7 @@ import { ulid } from './ids.js';
 import { loadState } from './load.js';
 import { assignmentCard, inputMessage, workerContext, workerSystem } from './prompt.js';
 import { reportTool } from './protocol.js';
+import { readTool } from './read.js';
 
 export interface FrameworkOptions {
   store: Store;
@@ -236,6 +237,17 @@ export function createFramework(options: FrameworkOptions): Framework {
           const t = await submit({ type: 'WorkerReported', ticket: ticket.id, report });
           return t.reply;
         }),
+        readTool((run) =>
+          store.transaction(async (tx) => {
+            const current = await tx.tickets.get(ticket.id);
+            if (!current) return { resource: '', error: 'not_found', message: 'no ticket' };
+            return run({
+              ticket: current,
+              trigger: (id) => tx.triggers.get(id),
+              thread: (ref) => tx.threads.get(ref),
+            });
+          }),
+        ),
       ];
       const spec: SessionSpec = {
         key: assignment.session,

@@ -76,7 +76,25 @@ Write `prompt.team` as Markdown that starts with its own heading, for example `#
 
 Cards and Inputs cut text longer than 2,000 characters and add a `read` pointer to the whole text (`trigger/<id>`). The card always has pointers for the ticket (`ticket/<id>`), each thread (`thread/<ref>`) and each piece of evidence (`ticket/<id>/evidence/<name>`, previewed in 200 characters).
 
-> **Current limits (M1 in progress):** no router (Triggers that need one wait on their Thread, and the parked `router_relay` effect reports `health: error`). The worker's only protocol tool is `report`; `ack`, `read` and `handback` follow.
+**Protocol tools.** Every worker session has these tools, built into the framework. You don't register them, and you can't replace them:
+
+| Tool | Arguments | What it does |
+|---|---|---|
+| `report` | `{ state, stage?, evidence?, summary, message?, question? }` | Changes the ticket: state, stage transition, evidence, a message or question for people. See [Writing a playbook](../writing-a-playbook.md). |
+| `read` | `{ resource, offset?, limit? }` | Returns what cards and Inputs only preview, as JSON. See below. |
+
+`read` resources, all within the worker's own ticket:
+
+| `resource` | Returns |
+|---|---|
+| `ticket/<id>` | The ticket as JSON: stage, status, mandate, threads, reports, evidence (names, sizes, read pointers), messages sent. Only the worker's own ticket. |
+| `ticket/<id>/evidence/<name>` | The latest evidence with that name, as text |
+| `trigger/<id>` | A Trigger's fields as JSON, a blank line, then its whole text. Only the origin, Triggers delivered to the ticket, and Triggers on the ticket's threads. |
+| `thread/<ref>` | The messages on one of the ticket's threads, in time order: `{ offset, total, items: [{ id, at, from, kind, text, read? }], next? }`. Texts over 300 characters are cut, with a `read` pointer. Without `offset`, the latest page. |
+
+Text comes in pages of `limit` characters (default 8,000, at most 20,000) as `{ resource, offset, total, text, next? }`, and threads in pages of `limit` messages (default 20, at most 50). Pass `next` as the next `offset`. Anything outside the ticket's world returns `{ error: 'not_found' }`, the same as something that doesn't exist, so a worker can't probe for other tickets. An unknown resource or bad arguments return `{ error: 'invalid', message }`.
+
+> **Current limits (M1 in progress):** no router (Triggers that need one wait on their Thread, and the parked `router_relay` effect reports `health: error`). `ack` and `handback` follow. `read` can't read through a Source yet.
 
 ## Domain types
 
