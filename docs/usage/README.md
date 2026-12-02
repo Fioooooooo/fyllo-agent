@@ -25,7 +25,7 @@ Fyllo runs the coordination: it takes in events, decides which work they start o
 
 ## Guides
 
-Planned, in reading order:
+In reading order. Guides without a link are planned.
 
 | Guide | Covers |
 |---|---|
@@ -35,7 +35,7 @@ Planned, in reading order:
 | [Writing a playbook](writing-a-playbook.md) | Matching, stages, evidence, approvals, hooks, limits; `observe` before `auto` |
 | Giving workers tools | Host-side tools, risk levels, and why credentials stay out of the model |
 | Choosing a model | Configure `runtime-ai-sdk` for a provider or an internal gateway |
-| Testing your application | Scenario tests with `@fyllo-agent/testing`, without tokens |
+| [Testing your application](testing.md) | Scenario tests with `@fyllo-agent/testing`, without tokens |
 | Running in production | Store, deployment, pause and stop, monitoring |
 
 ## API reference
@@ -43,6 +43,6 @@ Planned, in reading order:
 | Page | Covers |
 |---|---|
 | [`@fyllo-agent/core`](reference/core.md) | `createFramework`, the `Source`, `AgentRuntime`, `Store` and `Observer` interfaces, domain types, `allowlistGate`, `validatePlaybooks`, the engine core |
-| [`@fyllo-agent/testing`](reference/testing.md) | `memoryStore` |
+| [`@fyllo-agent/testing`](reference/testing.md) | `createHarness`, `fakeRuntime`, `cliSource`, `echoPlaybook`, `memoryStore` |
 
 Planned: `ModelClient`, `WorkspaceProvider`, `ToolDefinition`.

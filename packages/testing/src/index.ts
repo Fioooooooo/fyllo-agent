@@ -1,4 +1,20 @@
 // Public API of @fyllo-agent/testing. See docs/usage/reference/testing.md.
 
+export type { CliSource, CliSourceOptions } from './cli-source.js';
+export { cliSource } from './cli-source.js';
+export type {
+  FakeRuntime,
+  FakeRuntimeOptions,
+  FakeSession,
+  Step,
+  ToolCallRecord,
+  Turn,
+  TurnRecord,
+  TurnView,
+} from './fake-runtime.js';
+export { fakeRuntime } from './fake-runtime.js';
+export type { Harness, HarnessOptions } from './harness.js';
+export { createHarness } from './harness.js';
 export type { MemorySnapshot, MemoryStore } from './memory-store.js';
 export { memoryStore } from './memory-store.js';
+export { echoPlaybook } from './playbooks/echo.js';

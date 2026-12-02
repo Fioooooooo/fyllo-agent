@@ -2,7 +2,7 @@
 
 Fyllo is a Node.js / TypeScript framework for building "super-agent" systems: a thin router and many isolated workers that act on events from GitHub, monitoring, chat and any other system that implements a `Source`. Applications provide Sources, Tools, Workspaces, Playbooks and a runtime adapter; Fyllo owns intake, routing, ticket lifecycle, approvals, durability and recovery.
 
-**Status:** scaffold only. No framework code yet. The next step is milestone M0 (walking skeleton), see [docs/design/08-roadmap.md](docs/design/08-roadmap.md).
+**Status:** milestone M0, the walking skeleton: an in-memory engine (Trigger → Thread → Gate → Match → Ticket → Assignment → Report) that runs end to end in tests with a scripted fake runtime and no tokens. Try it with `pnpm demo`. Next: M1 (durable store, effect retries, recovery, the first real runtime); see [docs/design/08-roadmap.md](docs/design/08-roadmap.md).
 
 ## Using Fyllo
 
@@ -17,7 +17,7 @@ How Fyllo works inside, and why: start with [docs/design/README.md](docs/design/
 ```
 packages/
   core/       @fyllo-agent/core      engine, domain model, SPI (no runtime dependencies)
-  testing/    @fyllo-agent/testing   in-memory store, fake runtime, scripted sources
+  testing/    @fyllo-agent/testing   in-memory store, fake runtime, CLI Source, scenario harness
 docs/usage/   usage docs: guides + API reference (shipped in @fyllo-agent/core)
 docs/design/  design documents
 scripts/      repo scripts
@@ -35,6 +35,7 @@ pnpm check        # typecheck + lint + tests
 pnpm test         # tests only (Vitest); no build needed
 pnpm build        # emit packages/*/dist with TypeScript project references
 pnpm format       # apply Biome formatting and safe lint fixes
+pnpm demo         # build, then chat with the echo playbook in your terminal (scripted worker, no model)
 ```
 
 Tests import workspace packages from source (`vitest.config.ts` aliases `@fyllo-agent/*` to `packages/*/src`), so they run without a build.
