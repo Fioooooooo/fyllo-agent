@@ -1,0 +1,111 @@
+# Writing a playbook
+
+A playbook defines one kind of work: what starts it, what the worker is told, and the milestones (stages) the work must pass. The rules in a playbook are enforced in code; only `instructions` is free text for the model.
+
+> **Status (M0):** this page covers the fields available today. Correlation, tools, workspaces, `endOn`, actions and approvals, limits, hooks and child tickets are added in later milestones.
+
+## A complete example
+
+```ts
+import type { Playbook } from '@fyllo-agent/core';
+
+export const echo: Playbook = {
+  id: 'echo',
+  version: 1,
+  description: 'Echo a chat message back',   // one line; the router sees it
+
+  // What starts it. Pure and fast: no LLM, no network.
+  match(trigger, admission) {
+    if (trigger.kind !== 'message') return 'no';
+    if (trigger.text.startsWith('!echo')) return 'start';       // create a ticket directly
+    if (trigger.text.includes('echo')) return 'candidate';     // let the router decide
+    return 'no';
+  },
+  mode: 'auto',          // 'off' | 'observe' | 'auto': how inferred starts are handled
+  priority: 'normal',    // 'urgent' | 'normal' | 'low'
+
+  instructions: 'Post the text after "!echo" back to the person.',
+
+  initialStage: 'received',
+  stages: {
+    received: { description: 'Read the request', next: ['echoed', 'gave_up'] },
+    echoed:   { description: 'Echo posted', next: ['done'], evidence: ['echo_text'] },
+    done:     { description: 'Finished', next: [], terminal: 'done' },
+    gave_up:  { description: 'Could not echo', next: [], terminal: 'dropped' },
+  },
+
+  communication: { ack: 'none', progress: 'none', maxWords: 50 },
+};
+```
+
+## Matching
+
+`match(trigger, admission)` runs for every Trigger that passed the Gate and that no ticket owns. Inspect `trigger.kind`, `trigger.data` (structured facts the Source put there) and `admission.strength` (`'explicit'` or `'inferred'`). Return:
+
+| Return | Meaning |
+|---|---|
+| `'start'` | Create a ticket without the router |
+| `'candidate'` | Maybe; the router decides |
+| `'no'` | Not this playbook |
+
+The framework combines the results of all playbooks:
+
+| Results | What happens |
+|---|---|
+| Exactly one `start` | A ticket is created (subject to `mode` for inferred admissions) |
+| Several `start`, or any `candidate` | The Trigger waits for the router with the candidate playbooks |
+| All `no`, admission `explicit` and the agent was addressed | The Trigger waits for the router with the whole catalog |
+| All `no`, otherwise | Decision `ignore` |
+
+The router itself is not available yet. A Trigger waiting for it is recorded on its Thread and shows up in its disposition (`routing`), but nothing decides it.
+
+## Mode
+
+`mode` decides what an **inferred** admission (for example a monitoring system or a person who didn't address the agent) does with a `start`. Explicit requests always run.
+
+| Mode | Inferred + `start` |
+|---|---|
+| `off` | Decision `ignore` |
+| `observe` | Decision `would_accept`: recorded, no ticket |
+| `auto` | Ticket created |
+
+Start every proactive playbook in `observe`, review the `would_accept` decisions, then switch to `auto`.
+
+## Stages and evidence
+
+The worker moves the ticket between stages with the `report` protocol tool. The framework refuses a report when:
+
+- `stage` is not in the current stage's `next`, or
+- an evidence name required by the target stage (`evidence: [...]`) is missing from this report and from evidence attached earlier.
+
+A refused report changes nothing; the worker gets the reason and the allowed options as the tool result.
+
+Entering a stage with `terminal: 'done'` or `terminal: 'dropped'` ends the ticket with that outcome. A report with `state: 'dropped'` also ends it as `dropped`.
+
+Keep stages coarse: 3–6 per playbook.
+
+### Rules checked at startup
+
+`validatePlaybooks` (run by `createFramework`) rejects a playbook when:
+
+- `initialStage` or a name in `next` is not a stage;
+- a terminal stage has `next` stages, or a non-terminal stage has none;
+- no terminal stage is reachable from `initialStage`;
+- `version` is not a positive integer, `maxWords` is not a positive integer, or `ack: 'template'` has no `ackTemplate`;
+- two playbooks share an `id`.
+
+## Talking to people
+
+`communication` controls what the framework posts on the ticket's channels (the `replyTo` addresses of the Trigger that started it):
+
+| Field | Values |
+|---|---|
+| `ack` | `'template'`: post `ackTemplate(ticket)` when the ticket is created. `'none'`: no acknowledgement. `'worker'`: reserved for the `ack` tool (not available yet; behaves like `'none'`). |
+| `progress` | `'none'`: post only results and questions. `'stage'`: also post the report's `message` on every stage change. |
+| `maxWords` | Hard cap. Longer messages are cut and end with `…`. |
+
+A report's `message` is posted when its `state` is `ready`, `blocked` or `failed`, when it has a `question`, or when `progress` is `'stage'` and the stage changed. A `question` is posted after the message.
+
+## Versioning
+
+Bump `version` on every change. Each ticket records the version it was accepted under in its Mandate.

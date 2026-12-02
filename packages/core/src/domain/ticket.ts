@@ -1,0 +1,172 @@
+import type { Actor, ChannelAddress, SourceId, ThreadRef, TicketId, TriggerId } from './common.js';
+import type { Subscription } from './trigger.js';
+
+/** What an accept grants. Immutable. */
+export interface Mandate {
+  playbook: string;
+  playbookVersion: number;
+  strength: 'explicit' | 'inferred';
+  actor: Actor;
+  source: SourceId;
+  matchedBy: 'playbook' | 'router';
+  /** What the work is for, in words. */
+  scope: string;
+}
+
+export type TicketStatus = 'open' | 'ended';
+
+export type TicketOutcome = 'done' | 'dropped' | 'stopped' | 'failed' | 'closed';
+
+export type AssignmentStatus = 'pending' | 'running' | 'ended';
+
+export type AssignmentEndReason =
+  | 'ticket_ended'
+  | 'retry'
+  | 'host_restart'
+  | 'limit_exceeded'
+  | 'stopped';
+
+/** The binding of a Ticket to one worker session. */
+export interface Assignment {
+  id: string;
+  /** Runtime session key: `worker:<ticketId>`. */
+  session: string;
+  status: AssignmentStatus;
+  /** A turn is in progress. */
+  inTurn: boolean;
+  endReason?: AssignmentEndReason;
+  createdAt: Date;
+  startedAt?: Date;
+  endedAt?: Date;
+}
+
+export type InputKind = 'trigger' | 'approval' | 'action' | 'note' | 'recovery';
+
+/** Something delivered to a worker. Stored before delivery. */
+export interface Input {
+  id: string;
+  kind: InputKind;
+  /** For `trigger` Inputs. */
+  trigger?: TriggerId;
+  /** For `trigger` Inputs: whether a person sent it. */
+  fromHuman?: boolean;
+  text: string;
+  at: Date;
+  /** The Assignment it was delivered to. */
+  assignment?: string;
+  consumed: boolean;
+}
+
+export type EvidenceKind = 'text' | 'log' | 'url' | 'file';
+
+export interface EvidenceInput {
+  name: string;
+  kind: EvidenceKind;
+  value: string;
+}
+
+/** A named artifact attached to a Ticket. */
+export interface Evidence extends EvidenceInput {
+  at: Date;
+  /** The Report that attached it. */
+  report?: string;
+}
+
+export type ReportState = 'progress' | 'ready' | 'blocked' | 'failed' | 'dropped';
+
+/** The arguments of the `report` protocol tool. */
+export interface ReportInput {
+  state: ReportState;
+  /** Requested stage transition. */
+  stage?: string;
+  evidence?: EvidenceInput[];
+  /** Internal, for the router and the panel. */
+  summary: string;
+  /** For people. Posted per the playbook's communication policy. */
+  message?: string;
+  /** One concrete question for a person. */
+  question?: string;
+}
+
+/** An accepted Report. */
+export interface Report extends ReportInput {
+  id: string;
+  assignment: string;
+  at: Date;
+  /** The stage when the report arrived. */
+  stageBefore: string;
+}
+
+export type Activity =
+  | 'needs_person/approval'
+  | 'needs_person/answer'
+  | 'needs_person/review'
+  | 'needs_person/blocked'
+  | 'queued'
+  | 'idle'
+  | 'working';
+
+/** One unit of authorized work following one playbook. */
+export interface Ticket {
+  id: TicketId;
+  title: string;
+  mandate: Mandate;
+  status: TicketStatus;
+  outcome?: TicketOutcome;
+  stage: string;
+  /** The Trigger whose accept created the Ticket. */
+  origin: TriggerId;
+  /** Structured data of the origin Trigger. */
+  data: Record<string, unknown>;
+  threads: { thread: ThreadRef; kind: Subscription['kind'] }[];
+  /** Where messages to people go. */
+  channels: ChannelAddress[];
+  assignments: Assignment[];
+  inputs: Input[];
+  reports: Report[];
+  evidence: Evidence[];
+  /** The worker's last text when a turn ended without a report. */
+  lastTurnText?: string;
+  createdAt: Date;
+  endedAt?: Date;
+}
+
+/** A read-only view of a Ticket for application code (templates, hooks). */
+export interface TicketInfo {
+  id: TicketId;
+  title: string;
+  playbook: string;
+  playbookVersion: number;
+  stage: string;
+  status: TicketStatus;
+  outcome?: TicketOutcome;
+  data: Record<string, unknown>;
+}
+
+export type DecisionKind = 'accept' | 'attach' | 'ignore' | 'stop' | 'unavailable' | 'would_accept';
+
+/** The recorded outcome for a Trigger batch. */
+export interface Decision {
+  id: string;
+  kind: DecisionKind;
+  triggers: TriggerId[];
+  by: 'engine' | 'router';
+  playbook?: string;
+  ticket?: TicketId;
+  reason: string;
+  at: Date;
+}
+
+export function ticketInfo(ticket: Ticket): TicketInfo {
+  const info: TicketInfo = {
+    id: ticket.id,
+    title: ticket.title,
+    playbook: ticket.mandate.playbook,
+    playbookVersion: ticket.mandate.playbookVersion,
+    stage: ticket.stage,
+    status: ticket.status,
+    data: ticket.data,
+  };
+  if (ticket.outcome) info.outcome = ticket.outcome;
+  return info;
+}

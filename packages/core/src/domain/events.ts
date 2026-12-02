@@ -1,0 +1,23 @@
+import type { ThreadRef, TicketId, TriggerId } from './common.js';
+import type { Admission } from './gate.js';
+import type { DecisionKind, TicketInfo } from './ticket.js';
+
+/** What happened to one Trigger. Answers "why didn't the agent react?". */
+export interface Disposition {
+  /** Tickets the Trigger was delivered to as an Input. */
+  deliveredTo: TicketId[];
+  /** Set when a Ticket owns the Trigger (a human Trigger on an `owner` Thread). It went no further. */
+  ownedBy?: TicketId;
+  /** Set when the Trigger went through the Gate. */
+  admission?: Admission;
+  /** Set when the Trigger ended with a Decision. */
+  decision?: { kind: DecisionKind; reason: string; playbook?: string; ticket?: TicketId };
+  /** Set when the Trigger waits in its Thread's batch for the router. */
+  routing?: { thread: ThreadRef; candidates: string[] };
+}
+
+/** Emitted after commit and given to Observers. M0 subset of the design's events. */
+export type DomainEvent =
+  | { type: 'trigger.disposed'; trigger: TriggerId; disposition: Disposition }
+  | { type: 'ticket.created' | 'ticket.ended'; ticket: TicketInfo }
+  | { type: 'ticket.stage'; ticket: TicketInfo; from: string; to: string };

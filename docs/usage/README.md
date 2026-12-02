@@ -8,7 +8,7 @@ These docs are written for developers and for their coding agents. They ship ins
 Read node_modules/@fyllo-agent/core/docs/README.md and follow it when building with Fyllo.
 ```
 
-**Status:** Fyllo has no public API yet. Pages are added here as each milestone adds features.
+**Status:** milestone M0 (walking skeleton): domain types, the Gate and playbooks. Pages are added here as each milestone adds features.
 
 ## What you build, and what Fyllo does
 
@@ -32,7 +32,7 @@ Planned, in reading order:
 | Getting started | Install the packages, configure a model, run a minimal application |
 | Concepts | Source, Trigger, Thread, Playbook, Ticket, Stage, Approval: what each means for your application |
 | Connecting a system | Write a Source for a system Fyllo doesn't support yet |
-| Writing a playbook | Matching, stages, evidence, approvals, hooks, limits; `observe` before `auto` |
+| [Writing a playbook](writing-a-playbook.md) | Matching, stages, evidence, approvals, hooks, limits; `observe` before `auto` |
 | Giving workers tools | Host-side tools, risk levels, and why credentials stay out of the model |
 | Choosing a model | Configure `runtime-ai-sdk` for a provider or an internal gateway |
 | Testing your application | Scenario tests with `@fyllo-agent/testing`, without tokens |
@@ -40,4 +40,8 @@ Planned, in reading order:
 
 ## API reference
 
-Planned: one page per package and interface (`createFramework`, `Source`, `Gate`, `AgentRuntime`, `ModelClient`, `WorkspaceProvider`, `ToolDefinition`, `Store`, `Observer`, playbook schema).
+| Page | Covers |
+|---|---|
+| [`@fyllo-agent/core`](reference/core.md) | Domain types, `allowlistGate`, `validatePlaybooks` |
+
+Planned: `createFramework`, `Source`, `AgentRuntime`, `ModelClient`, `WorkspaceProvider`, `ToolDefinition`, `Store`, `Observer`.
