@@ -84,9 +84,10 @@ Derived `activity`. The first matching row wins:
 | Activity | Condition |
 |---|---|
 | `needs_person/approval` | An Approval is pending |
+| `needs_person/blocked` | One of the Ticket's effects failed and is unresolved ([04](04-engine.md#durability-the-effect-queue)), and no human Input has arrived since. Checked before answer and review: the person may never have received the question or result |
 | `needs_person/answer` | The latest Report has an open question |
 | `needs_person/review` | The latest Report is `ready` and no human Input has arrived since |
-| `needs_person/blocked` | The latest Report is `blocked` or `failed`, or one of the Ticket's effects failed ([04](04-engine.md#durability-the-effect-queue)), and no human Input has arrived since |
+| `needs_person/blocked` | The latest Report is `blocked` or `failed` and no human Input has arrived since |
 | `queued` | No running Assignment and waiting for a slot |
 | `idle` | The worker ended its turn without open work and is waiting for a Trigger |
 | `working` | Otherwise |

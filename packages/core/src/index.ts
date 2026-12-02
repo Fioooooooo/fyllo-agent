@@ -35,6 +35,7 @@ export type {
   AssignmentStatus,
   Decision,
   DecisionKind,
+  EffectFailure,
   Evidence,
   EvidenceInput,
   EvidenceKind,

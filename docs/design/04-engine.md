@@ -70,7 +70,7 @@ interface Transition {
 | `ToolCallGuarded(call)` | the runtime guard (returns allow / deny / pending-approval) |
 | `ApprovalDecided(approvalId, decision, actor)` | an approval Trigger or the panel |
 | `ActionExecuted(approvalId, result)` | the effect dispatcher |
-| `MessageSent(message)`, `EffectFailed(effect, error, permanent)` | the effect dispatcher: a message went out; an effect of a ticket failed for good or 3 times in a row |
+| `MessageSent(message)`, `EffectFailed(effect, error, permanent)`, `EffectRecovered(effect)` | the effect dispatcher: a message went out; an effect of a ticket failed for good or 3 times in a row; such an effect succeeded after all |
 | `Recover(ticket)` | the shell on start, once per open ticket |
 | `AssignmentStarted`, `InputConsumed`, `TurnEnded`, `RuntimeError`, `UsageReported` | runtime events |
 | `Tick(now)` | timer: eval deadlines, stall checks, approval expiry, limits |
@@ -204,7 +204,7 @@ Dispatcher rules (from DeepSeek's `effects.ts`):
 - On success, the row is deleted only if `generation` is unchanged, so a newer enqueue is never lost.
 - `Later` reschedules after its `retryAfterMs` (default 30 s) without counting a failure. `TransientError`, and any error that isn't one of the three classes, backs off with `min(5 min, 1 s·2^attempts)` and retries without a limit. `PermanentError` parks the row (`due_at` null) with its error.
 - **Decision:** a parked row **releases its `order_key`**: later effects with the same key still run. One undeliverable message must not silence a ticket on its channel; the failure itself is visible as Attention (below).
-- **Decision:** when an effect that belongs to a ticket is parked, or fails 3 times in a row, the dispatcher submits `EffectFailed`. The ticket records the failure and shows `needs_person/blocked` until a person's Input arrives or the ticket ends. Each such failure also emits a `health` event (`degraded` after 3 transient failures, `error` when parked).
+- **Decision:** when an effect that belongs to a ticket is parked, or fails 3 times in a row, the dispatcher submits `EffectFailed`. The ticket records the failure and shows `needs_person/blocked` until the effect succeeds (`EffectRecovered`), a person's Input arrives, or the ticket ends. Each such failure also emits a `health` event (`degraded` after 3 transient failures, `error` when parked; `ok` on recovery).
 - Per-kind concurrency limits. `order_key` makes effects run head-of-line: messages to one channel for one ticket (`<ticket>:<source>:<target>`), router relays, and a worker session's effects (`<ticket>:session`: `launch`, `deliver_input` and `close_session` share it, so an Input never reaches a worker before its assignment card).
 - The dispatcher wakes itself at the earliest `due_at` in the table, and whenever a commit enqueues effects.
 

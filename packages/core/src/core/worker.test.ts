@@ -1,26 +1,10 @@
 import { describe, expect, test } from 'vitest';
-import { apply, ci, echoPlaybook, emptyState, testEnv, trigger } from '../__tests__/fixtures.js';
+import { ci, echoPlaybook, emptyState, receiveCmd, run, testEnv } from '../__tests__/fixtures.js';
 import type { Playbook } from '../domain/playbook.js';
 import type { ReportInput, Ticket } from '../domain/ticket.js';
 import { activityOf } from './activity.js';
 import type { Command } from './commands.js';
-import { decide } from './decide.js';
-import type { Env, State, Transition } from './state.js';
-
-/** Runs commands in order, applying each transition. Returns the final state and the last transition. */
-function run(state: State, commands: Command[], env: Env = testEnv()) {
-  let last: Transition | undefined;
-  for (const command of commands) {
-    last = decide(state, command, env);
-    state = apply(state, last);
-  }
-  return { state, last: last as Transition };
-}
-
-function receiveCmd(text: string, overrides = {}): Command {
-  const { source, receivedAt: _, ...t } = trigger({ text, ...overrides });
-  return { type: 'Receive', source, trigger: t };
-}
+import type { State } from './state.js';
 
 // After setup: ticket id-1, assignment id-2, running and in its first turn.
 const TICKET = 'id-1';
@@ -61,6 +45,7 @@ describe('assignment and turns', () => {
       {
         kind: 'deliver_input',
         key: `${TICKET}:${ticket.inputs[0]?.id}`,
+        orderKey: `${TICKET}:session`,
         payload: { ticket: TICKET, assignment: 'id-2', input: ticket.inputs[0]?.id, mode: 'steer' },
       },
     ]);
@@ -230,6 +215,7 @@ describe('WorkerReported', () => {
       {
         kind: 'close_session',
         key: `worker:${TICKET}`,
+        orderKey: `${TICKET}:session`,
         payload: { ticket: TICKET, session: `worker:${TICKET}` },
       },
     ]);

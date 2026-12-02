@@ -206,6 +206,7 @@ describe('Receive: accept', () => {
       inputs: [],
       reports: [],
       evidence: [],
+      effectFailures: [],
       createdAt: T0,
     });
     const general = result.changes.threads.find((th) => th.id === 'chat:general');
@@ -213,7 +214,12 @@ describe('Receive: accept', () => {
     const other = result.changes.threads.find((th) => th.id === 'chat:other');
     expect(other?.subscriptions).toEqual([]);
     expect(result.effects).toEqual([
-      { kind: 'launch', key: 'id-2', payload: { ticket: 'id-1', assignment: 'id-2' } },
+      {
+        kind: 'launch',
+        key: 'id-2',
+        orderKey: 'id-1:session',
+        payload: { ticket: 'id-1', assignment: 'id-2' },
+      },
     ]);
     expect(result.events.map((e) => e.type)).toEqual(['ticket.created', 'trigger.disposed']);
   });
@@ -272,6 +278,7 @@ describe('Receive: fan-out to subscribed tickets', () => {
       {
         kind: 'deliver_input',
         key: 'id-1:id-1',
+        orderKey: 'id-1:session',
         payload: { ticket: 'id-1', assignment: 'id-2', input: 'id-1', mode: 'queue' },
       },
     ]);

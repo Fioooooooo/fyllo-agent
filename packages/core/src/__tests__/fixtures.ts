@@ -1,4 +1,6 @@
 // Shared builders for core unit tests. Not part of the published package.
+import type { Command } from '../core/commands.js';
+import { decide } from '../core/decide.js';
 import type { Env, State, Transition } from '../core/state.js';
 import type { Actor } from '../domain/common.js';
 import type { Playbook } from '../domain/playbook.js';
@@ -96,4 +98,20 @@ export function apply(state: State, t: Transition): State {
   for (const x of t.changes.threads) threads.set(x.id, x);
   for (const x of t.changes.tickets) tickets.set(x.id, x);
   return { config: state.config, triggers, threads, tickets };
+}
+
+/** Runs commands in order, applying each transition. Returns the final state and the last transition. */
+export function run(state: State, commands: Command[], env: Env = testEnv()) {
+  let last: Transition | undefined;
+  for (const command of commands) {
+    last = decide(state, command, env);
+    state = apply(state, last);
+  }
+  return { state, last: last as Transition };
+}
+
+/** A `Receive` command for a chat message (see `trigger`). */
+export function receiveCmd(text: string, overrides: Partial<Trigger> = {}): Command {
+  const { source, receivedAt: _, ...t } = trigger({ text, ...overrides });
+  return { type: 'Receive', source, trigger: t };
 }

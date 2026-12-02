@@ -7,6 +7,7 @@ import type { Trigger } from '../domain/trigger.js';
 import { documentProblem } from '../spi/codec.js';
 import type { TransitionBuilder } from './builder.js';
 import type { Command } from './commands.js';
+import { sessionOrderKey } from './effects.js';
 import { titleFrom } from './text.js';
 
 type Receive = Extract<Command, { type: 'Receive' }>;
@@ -119,6 +120,7 @@ function deliverTrigger(b: TransitionBuilder, ticketId: TicketId, trigger: Trigg
     b.effect({
       kind: 'deliver_input',
       key: `${ticket.id}:${input.id}`,
+      orderKey: sessionOrderKey(ticket.id),
       payload: {
         ticket: ticket.id,
         assignment: running.id,
@@ -184,6 +186,7 @@ function startTicket(
     inputs: [],
     reports: [],
     evidence: [],
+    effectFailures: [],
     createdAt: b.env.now,
   };
   b.addTicket(ticket);
@@ -211,6 +214,7 @@ function startTicket(
   b.effect({
     kind: 'launch',
     key: assignment.id,
+    orderKey: sessionOrderKey(id),
     payload: { ticket: id, assignment: assignment.id },
   });
   b.event({ type: 'ticket.created', ticket: ticketInfo(ticket) });

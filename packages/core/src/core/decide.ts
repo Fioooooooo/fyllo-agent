@@ -1,5 +1,6 @@
 import { TransitionBuilder } from './builder.js';
 import type { Command } from './commands.js';
+import { effectFailed, effectRecovered } from './effect-failures.js';
 import { receive } from './receive.js';
 import type { Env, State, Transition } from './state.js';
 import {
@@ -35,6 +36,12 @@ export function decide(state: State, command: Command, env: Env): Transition {
       break;
     case 'WorkerReported':
       workerReported(b, command);
+      break;
+    case 'EffectFailed':
+      effectFailed(b, command);
+      break;
+    case 'EffectRecovered':
+      effectRecovered(b, command);
       break;
   }
   return b.build();

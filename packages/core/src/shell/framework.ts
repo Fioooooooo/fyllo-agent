@@ -1,11 +1,13 @@
 import type { Command } from '../core/commands.js';
 import { decide } from '../core/decide.js';
+import { type EffectKind, ticketOfEffect } from '../core/effects.js';
 import type { CoreConfig, Transition } from '../core/state.js';
 import type { Disposable, SourceId, TicketId } from '../domain/common.js';
+import type { DomainEvent } from '../domain/events.js';
 import type { Gate } from '../domain/gate.js';
 import type { Playbook } from '../domain/playbook.js';
 import { validatePlaybooks } from '../domain/validate-playbook.js';
-import { Later, PermanentError, TransientError } from '../spi/errors.js';
+import { PermanentError, TransientError } from '../spi/errors.js';
 import { type Logger, silentLogger } from '../spi/logger.js';
 import type { Observer } from '../spi/observer.js';
 import type {
@@ -17,6 +19,7 @@ import type {
 } from '../spi/runtime.js';
 import type { Source } from '../spi/source.js';
 import type { Store, StoredEffect } from '../spi/store.js';
+import { createDispatcher, type Dispatcher, type EffectOutcome } from './dispatcher.js';
 import { ulid } from './ids.js';
 import { loadState } from './load.js';
 import { assignmentCard, inputMessage, workerSystemPrompt } from './prompt.js';
@@ -36,6 +39,15 @@ export interface FrameworkOptions {
   clock?: () => Date;
   /** Defaults to ULIDs. Tests pass a counter. */
   newId?: () => string;
+  /** Effect dispatcher tuning (design 04, "Durability"). */
+  effects?: {
+    /** Effects running at once. Default 8. */
+    concurrency?: number;
+    /** Transient failures retry after `min(maxMs, baseMs · 2^attempts)`. Default 1 s, 5 min. */
+    backoff?: { baseMs: number; maxMs: number };
+    /** Delay after a `Later` without `retryAfterMs`. Default 30 s. */
+    laterMs?: number;
+  };
 }
 
 export interface Framework {
@@ -52,8 +64,8 @@ export interface Framework {
 }
 
 /**
- * Assembles a Fyllo engine. M0: one command queue, effects run after commit in order; no
- * retries (a failed effect is parked and logged), no recovery, no lease, no router.
+ * Assembles a Fyllo engine: one command queue; effects run after commit, concurrently per
+ * `orderKey`, with retries and backoff. Not yet: recovery, the engine lease, the router.
  */
 export function createFramework(options: FrameworkOptions): Framework {
   const problems = [
@@ -108,7 +120,13 @@ export function createFramework(options: FrameworkOptions): Framework {
       if (t.effects.length > 0) await tx.effects.enqueue(t.effects, env.now);
       return t;
     });
-    for (const event of transition.events) {
+    await emit(transition.events);
+    if (transition.effects.length > 0) kick();
+    return transition;
+  }
+
+  async function emit(events: DomainEvent[]): Promise<void> {
+    for (const event of events) {
       for (const observer of observers) {
         try {
           await observer.on(event);
@@ -117,56 +135,43 @@ export function createFramework(options: FrameworkOptions): Framework {
         }
       }
     }
-    if (transition.effects.length > 0) kick();
-    return transition;
   }
 
-  // ── Effect dispatcher: runs after commit, one effect at a time ───────────────
+  // ── Effect dispatcher: runs after commit ─────────────────────────────────────
 
-  let dispatching: Promise<void> | undefined;
-  let kickedWhileDispatching = false;
+  let dispatcher: Dispatcher | undefined;
 
   function kick(): void {
-    if (!started) return;
-    if (dispatching) {
-      kickedWhileDispatching = true;
+    if (started) dispatcher?.kick();
+  }
+
+  /** Records failures on the effect's Ticket and reports health (design 04, "Durability"). */
+  async function onOutcome(outcome: EffectOutcome): Promise<void> {
+    const { effect } = outcome;
+    const ref = { kind: effect.kind, key: effect.key };
+    const ticket = ticketOfEffect(effect);
+    const component = `effect:${effect.kind}`;
+    if (outcome.type === 'recovered') {
+      if (ticket) await submit({ type: 'EffectRecovered', ticket, effect: ref });
+      await emit([{ type: 'health', component, status: 'ok', detail: effect.key }]);
       return;
     }
-    dispatching = drainEffects().finally(() => {
-      dispatching = undefined;
-      if (kickedWhileDispatching) {
-        kickedWhileDispatching = false;
-        kick();
-      }
-    });
-  }
-
-  async function drainEffects(): Promise<void> {
-    for (;;) {
-      const batch = await store.transaction((tx) => tx.effects.due(clock(), 20));
-      if (batch.length === 0) return;
-      for (const effect of batch) await runEffect(effect);
+    const permanent = outcome.type === 'parked';
+    if (ticket) {
+      await submit({ type: 'EffectFailed', ticket, effect: ref, error: outcome.error, permanent });
     }
+    await emit([
+      {
+        type: 'health',
+        component,
+        status: permanent ? 'error' : 'degraded',
+        detail: `${effect.key}: ${outcome.error}`,
+      },
+    ]);
   }
 
-  async function runEffect(effect: StoredEffect): Promise<void> {
-    try {
-      await effectHandlers[effect.kind](effect as never);
-      await store.transaction((tx) => tx.effects.complete(effect));
-    } catch (error) {
-      const message = error instanceof Error ? `${error.name}: ${error.message}` : String(error);
-      if (error instanceof Later)
-        log.info('effect postponed', { kind: effect.kind, key: effect.key, message });
-      else log.error('effect failed', { kind: effect.kind, key: effect.key, message });
-      // M0: no retries. Parked effects stay in the queue with their error.
-      await store.transaction((tx) => tx.effects.fail(effect, message, null));
-    }
-  }
-
-  type Handler<K extends StoredEffect['kind']> = (
-    e: Extract<StoredEffect, { kind: K }>,
-  ) => Promise<void>;
-  const effectHandlers: { [K in StoredEffect['kind']]: Handler<K> } = {
+  type Handler<K extends EffectKind> = (e: Extract<StoredEffect, { kind: K }>) => Promise<void>;
+  const effectHandlers: { [K in EffectKind]: Handler<K> } = {
     async launch({ payload }) {
       const { ticket, origin } = await store.transaction(async (tx) => {
         const ticket = await tx.tickets.get(payload.ticket);
@@ -236,7 +241,8 @@ export function createFramework(options: FrameworkOptions): Framework {
     },
 
     async router_relay() {
-      throw new Later('the router is not available yet (M1)');
+      // Parked (and reported as health 'error') until the router exists; see design 08.
+      throw new PermanentError('the router is not available yet');
     },
   };
 
@@ -280,6 +286,14 @@ export function createFramework(options: FrameworkOptions): Framework {
     async start() {
       if (started) throw new Error('already started');
       started = true;
+      dispatcher = createDispatcher({
+        store,
+        clock,
+        handlers: effectHandlers as Record<EffectKind, (e: StoredEffect) => Promise<void>>,
+        onOutcome,
+        log,
+        ...options.effects,
+      });
       runtimeSubscription = runtime.onEvent(onRuntimeEvent);
       for (const source of sources.values()) {
         await source.start({
@@ -298,6 +312,7 @@ export function createFramework(options: FrameworkOptions): Framework {
     async stop() {
       for (const source of sources.values()) await source.stop();
       await this.settle();
+      await dispatcher?.stop();
       await runtimeSubscription?.dispose();
       started = false;
     },
@@ -305,12 +320,8 @@ export function createFramework(options: FrameworkOptions): Framework {
     async settle() {
       for (;;) {
         await tail;
-        if (dispatching) await dispatching;
-        if (queued > 0 || dispatching) continue;
-        if (!started) return;
-        const due = await store.transaction((tx) => tx.effects.due(clock(), 1));
-        if (due.length === 0) return;
-        kick();
+        if (started && dispatcher) await dispatcher.idle();
+        if (queued === 0) return;
       }
     },
   };

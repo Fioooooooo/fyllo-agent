@@ -20,4 +20,6 @@ export interface Disposition {
 export type DomainEvent =
   | { type: 'trigger.disposed'; trigger: TriggerId; disposition: Disposition }
   | { type: 'ticket.created' | 'ticket.ended'; ticket: TicketInfo }
-  | { type: 'ticket.stage'; ticket: TicketInfo; from: string; to: string };
+  | { type: 'ticket.stage'; ticket: TicketInfo; from: string; to: string }
+  /** A part of the framework changed health, e.g. `effect:send_message` after failures. */
+  | { type: 'health'; component: string; status: 'ok' | 'degraded' | 'error'; detail?: string };

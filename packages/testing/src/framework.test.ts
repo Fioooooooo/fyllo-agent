@@ -1,146 +1,14 @@
 // Tests for the createFramework shell (core), using the memory store and a stub runtime that
 // records calls and plays no turns.
 import {
-  type AgentRuntime,
   allowlistGate,
   createFramework,
-  type DomainEvent,
-  type OutboundMessage,
   PermanentError,
-  type Playbook,
-  type RuntimeEvent,
-  type SendResult,
   type SessionSpec,
-  type Source,
-  type SourceContext,
-  type TriggerInput,
 } from '@fyllo-agent/core';
 import { describe, expect, test } from 'vitest';
+import { playbook, recordingSource, setup, stubRuntime } from './__tests__/framework-fixtures.js';
 import { memoryStore } from './memory-store.js';
-
-const now = new Date('2026-12-01T09:00:00Z');
-
-function stubRuntime(inputConsumed = false) {
-  const sessions = new Map<string, SessionSpec>();
-  const sent: { session: string; id: string; text: string; mode: string }[] = [];
-  const closed: string[] = [];
-  let handler: ((e: RuntimeEvent) => void) | undefined;
-  const runtime: AgentRuntime = {
-    capabilities: {
-      steer: true,
-      resume: false,
-      builtinTools: [],
-      subagents: false,
-      usage: false,
-      inputConsumed,
-    },
-    async openSession(spec) {
-      sessions.set(spec.key, spec);
-      return { key: spec.key };
-    },
-    async send(session, msg, mode) {
-      sent.push({ session: session.key, id: msg.id, text: msg.text, mode });
-    },
-    async interrupt() {},
-    async close(session) {
-      closed.push(session.key);
-    },
-    onEvent(h) {
-      handler = h;
-      return {
-        dispose() {
-          handler = undefined;
-        },
-      };
-    },
-  };
-  return { runtime, sessions, sent, closed, emit: (e: RuntimeEvent) => handler?.(e) };
-}
-
-function recordingSource(
-  result: (m: OutboundMessage) => SendResult = (m) => ({ ok: true, messageId: m.id }),
-) {
-  const sent: OutboundMessage[] = [];
-  let ctx: SourceContext | undefined;
-  const source: Source = {
-    id: 'cli',
-    kind: 'test',
-    async start(c) {
-      ctx = c;
-    },
-    async stop() {},
-    async send(m) {
-      sent.push(m);
-      return result(m);
-    },
-  };
-  let n = 0;
-  const say = (text: string, overrides: Partial<TriggerInput> = {}) => {
-    n += 1;
-    return (ctx as SourceContext).receive({
-      id: `cli:${n}`,
-      kind: 'message',
-      threads: ['cli:main'],
-      actor: { id: 'alice', kind: 'human' },
-      addressed: 'direct',
-      text,
-      at: now,
-      replyTo: [{ source: 'cli', target: 'main' }],
-      ...overrides,
-    });
-  };
-  return { source, sent, say };
-}
-
-const playbook: Playbook = {
-  id: 'echo',
-  version: 1,
-  description: 'Echo',
-  match: (t) =>
-    t.text.startsWith('!echo') ? 'start' : t.text.includes('maybe') ? 'candidate' : 'no',
-  mode: 'auto',
-  priority: 'normal',
-  instructions: 'Echo the text.',
-  initialStage: 'received',
-  stages: {
-    received: { description: 'Read it', next: ['done'] },
-    done: { description: 'Done', next: [], terminal: 'done' },
-  },
-  communication: {
-    ack: 'template',
-    ackTemplate: (t) => `On it: ${t.title}`,
-    progress: 'none',
-    maxWords: 20,
-  },
-};
-
-function setup(
-  opts: { sendResult?: (m: OutboundMessage) => SendResult; inputConsumed?: boolean } = {},
-) {
-  const store = memoryStore();
-  const rt = stubRuntime(opts.inputConsumed);
-  const src = recordingSource(opts.sendResult);
-  const events: DomainEvent[] = [];
-  let n = 0;
-  const framework = createFramework({
-    store,
-    runtime: rt.runtime,
-    sources: [src.source],
-    gate: allowlistGate({ cli: { humans: ['alice'] } }),
-    playbooks: [playbook],
-    observers: [
-      { on: (e) => void events.push(e) },
-      {
-        on: () => {
-          throw new Error('observer bug');
-        },
-      },
-    ],
-    clock: () => now,
-    newId: () => `id-${++n}`,
-  });
-  return { store, rt, src, events, framework };
-}
 
 describe('createFramework', () => {
   test('refuses invalid configuration', () => {

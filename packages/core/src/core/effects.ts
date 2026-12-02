@@ -23,3 +23,25 @@ interface EffectOf<K extends string, P> {
   orderKey?: string;
   payload: P;
 }
+
+/**
+ * The `orderKey` of a worker session's effects (`launch`, `deliver_input`, `close_session`):
+ * they run strictly in order, so an Input never reaches a worker before its assignment card.
+ */
+export function sessionOrderKey(ticket: TicketId): string {
+  return `${ticket}:session`;
+}
+
+/** The Ticket an effect works for, if any. */
+export function ticketOfEffect(effect: Effect): TicketId | undefined {
+  switch (effect.kind) {
+    case 'launch':
+    case 'deliver_input':
+    case 'close_session':
+      return effect.payload.ticket;
+    case 'send_message':
+      return effect.payload.message.ticket;
+    case 'router_relay':
+      return undefined;
+  }
+}

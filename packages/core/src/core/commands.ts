@@ -18,6 +18,16 @@ export type Command =
   /** The runtime reported that a delivered Input entered the model's context. */
   | { type: 'InputConsumed'; ticket: TicketId; input: string }
   /** The worker called the `report` protocol tool. */
-  | { type: 'WorkerReported'; ticket: TicketId; report: ReportInput };
+  | { type: 'WorkerReported'; ticket: TicketId; report: ReportInput }
+  /** An effect of the ticket was parked (`permanent`) or failed 3 times in a row. */
+  | {
+      type: 'EffectFailed';
+      ticket: TicketId;
+      effect: { kind: string; key: string };
+      error: string;
+      permanent: boolean;
+    }
+  /** An effect recorded by `EffectFailed` has since succeeded. */
+  | { type: 'EffectRecovered'; ticket: TicketId; effect: { kind: string; key: string } };
 
 export type CommandType = Command['type'];

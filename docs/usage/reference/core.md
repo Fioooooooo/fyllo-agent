@@ -16,7 +16,7 @@ Assembles an engine from your parts.
 import { allowlistGate, createFramework } from '@fyllo-agent/core';
 
 const fyllo = createFramework({
-  store,                       // Store: where state lives (M0: memoryStore() from @fyllo-agent/testing)
+  store,                       // Store: sqliteStore() from @fyllo-agent/store-sqlite, or memoryStore() in tests
   runtime,                     // AgentRuntime: runs worker sessions
   sources: [chat],             // Source[]: ids must be unique
   gate: allowlistGate({ chat: { humans: ['alice'] } }),
@@ -26,10 +26,15 @@ const fyllo = createFramework({
   log: myLogger,               // optional; default discards logs
   clock: () => new Date(),     // optional; tests pass a fixed clock
   newId: () => myUlid(),       // optional; default ULIDs; tests pass a counter
+  effects: {                   // optional; effect dispatcher tuning
+    concurrency: 8,                          // effects running at once
+    backoff: { baseMs: 1000, maxMs: 300_000 },// transient retry after min(max, base·2^attempts)
+    laterMs: 30_000,                         // delay after a Later without retryAfterMs
+  },
 });
 
 await fyllo.start();   // starts Sources, subscribes to runtime events, runs queued effects
-await fyllo.settle();  // waits until no command is queued and no effect is due
+await fyllo.settle();  // waits until no command is queued and no effect is running or due now
 await fyllo.stop();    // stops Sources, waits for queued work
 ```
 
@@ -38,11 +43,12 @@ await fyllo.stop();    // stops Sources, waits for queued work
 What the engine does for you:
 
 - Every event from a Source, runtime event and tool call becomes a **command**. Commands run one at a time: load state, `decide`, commit.
-- **Effects** run after commit, in order: launch a worker, deliver an Input, send a message, close a session. Messages to one channel for one ticket go out strictly in order.
+- **Effects** run after commit: launch a worker, deliver an Input, send a message, close a session. Up to `effects.concurrency` run at once. Messages to one channel for one ticket go out strictly in order, and a worker's session effects (launch, Inputs, close) run in order, so an Input never arrives before the assignment card.
+- **Failed effects** are retried (see [Errors](#errors)). An effect that is parked, or fails 3 times in a row, is recorded in its ticket's `effectFailures`, which makes the ticket `needs_person/blocked`, and observers get a `health` event. When the effect later succeeds, the failure is marked resolved and a `health: ok` event follows.
 - Launching a worker opens a session `worker:<ticketId>` with a system prompt (base rules, your playbook's `instructions`, the stages) and the `report` tool, then sends the **assignment card**: JSON with the ticket, the originating Trigger and attached evidence.
 - Follow-up Inputs reach the worker as JSON messages `{ "input": { id, kind, trigger, from, text } }`.
 
-> **M0 limits:** no retries (a failed effect is parked with its error and logged), no recovery after a restart, no lease, no router (Triggers that need one wait on their Thread). The system prompt is a placeholder until prompt assembly (M1).
+> **Current limits (M1 in progress):** no recovery after a restart and no engine lease yet; no router (Triggers that need one wait on their Thread, and the parked `router_relay` effect reports `health: error`). The system prompt is a placeholder until prompt assembly.
 
 ## Domain types
 
@@ -58,7 +64,8 @@ What the engine does for you:
 | `Trigger` | A stored `TriggerInput` plus `source` and `receivedAt` |
 | `Thread` | `{ id, triggers, subscriptions, batch }` |
 | `Subscription` | `{ ticket, kind: 'owner' \| 'context' }` |
-| `Ticket` | One unit of work: `mandate`, `status` (`'open' \| 'ended'`), `outcome`, `stage`, `threads`, `channels`, `assignments`, `inputs`, `reports`, `evidence` |
+| `Ticket` | One unit of work: `mandate`, `status` (`'open' \| 'ended'`), `outcome`, `stage`, `threads`, `channels`, `assignments`, `inputs`, `reports`, `evidence`, `effectFailures` |
+| `EffectFailure` | `{ kind, key, error, permanent, at, resolvedAt? }`: an effect of the ticket that was parked (`permanent`) or failed 3 times in a row |
 | `TicketInfo` | Read-only view for your code: `{ id, title, playbook, playbookVersion, stage, status, outcome?, data }`. `ticketInfo(ticket)` builds one. |
 | `Mandate` | What an accept granted: playbook and version, strength, actor, source, `matchedBy`, scope |
 | `Assignment` | Binding of a ticket to a worker session: `status` (`pending → running → ended`), `inTurn` |
@@ -66,7 +73,7 @@ What the engine does for you:
 | `ReportInput` | Arguments of the `report` tool: `{ state, stage?, evidence?, summary, message?, question? }` |
 | `Report`, `Evidence`, `EvidenceInput` | Accepted reports and attached evidence |
 | `Decision` | The outcome for a Trigger that went through the Gate: `kind` is `accept`, `attach`, `ignore`, `stop`, `unavailable` or `would_accept` |
-| `DomainEvent` | Events given to observers: `trigger.disposed`, `ticket.created`, `ticket.stage`, `ticket.ended` |
+| `DomainEvent` | Events given to observers: `trigger.disposed`, `ticket.created`, `ticket.stage`, `ticket.ended`, and `health` (`{ component, status: 'ok' \| 'degraded' \| 'error', detail? }`, e.g. component `effect:send_message`) |
 | `Disposition` | What happened to a Trigger: `deliveredTo`, `ownedBy`, `admission`, `decision`, `routing` |
 
 ### `TriggerInput`
@@ -251,12 +258,15 @@ Called after each commit, in order. A throwing observer is logged and never affe
 
 ### Errors
 
-| Class | Throw it when | Engine behaviour (until retries land in the next step) |
+| Class | Throw it when | What the engine does with a failed effect |
 |---|---|---|
-| `TransientError` | Network, rate limit, 5xx, timeout | Parked and logged |
-| `PermanentError` | Invalid input, not found, forbidden | Parked and logged |
-| `Later` | Not now; `new Later(message, { retryAfterMs })` | Parked and logged at info level |
+| `TransientError` | Network, rate limit, 5xx, timeout | Retries after `min(5 min, 1 s · 2^attempts)` (configurable), with no limit. After 3 failures in a row: Attention on the ticket and `health: degraded` |
+| `PermanentError` | Invalid input, not found, forbidden | Parks the effect (no retry): Attention on the ticket and `health: error` |
+| `Later` | Not now; `new Later(message, { retryAfterMs })` | Retries after `retryAfterMs` (default 30 s) without counting a failure |
+| Any other error | | Treated as `TransientError` |
 | `LeaseLostError` | Thrown by stores, not by you | The store handle lost the engine lease |
+
+A Source's `send` result maps the same way: `{ ok: false, retry: true }` is transient; `retry: false` or `gone: true` is permanent.
 
 A parked effect no longer holds back later effects with the same `orderKey`: one failed message doesn't block the next message to the same channel.
 
@@ -277,9 +287,9 @@ const transition = decide(state, command, env);
 - `decide` is pure: no I/O, and the same `state`, `command` and `env` always give the same transition. It never mutates `state`.
 - `State` is `{ config: { gate, playbooks }, triggers, threads, tickets }`, a snapshot holding what the command needs. A record missing from a map is treated as not existing.
 - `Env` is `{ now: Date; newId(): string }`.
-- `Command` (M0): `Receive`, `AssignmentStarted`, `TurnStarted`, `TurnEnded`, `InputConsumed`, `WorkerReported`.
+- `Command`: `Receive`, `AssignmentStarted`, `TurnStarted`, `TurnEnded`, `InputConsumed`, `WorkerReported`, `EffectFailed`, `EffectRecovered`.
 - `parseReportInput(args)` checks untrusted `report` arguments; `reportInputSchema` is their JSON Schema.
-- `Effect` kinds (M0): `launch`, `deliver_input`, `send_message`, `close_session`, `router_relay`. Each has a `key` (idempotency, unique per kind) and an optional `orderKey` (effects with the same `orderKey` run in order).
+- `Effect` kinds: `launch`, `deliver_input`, `send_message`, `close_session`, `router_relay`. Each has a `key` (idempotency, unique per kind) and an optional `orderKey` (effects with the same `orderKey` run in order). `launch`, `deliver_input` and `close_session` of one ticket share the `orderKey` `<ticket>:session`.
 
 ### What `Receive` does
 
@@ -297,6 +307,7 @@ const transition = decide(state, command, env);
 | `AssignmentStarted` | Pending Assignment → running, in its first turn; Inputs that arrived meanwhile are delivered |
 | `TurnStarted` / `TurnEnded` | Track whether a turn is in progress. `TurnEnded` stores the worker's last text, and closes the session if the Ticket ended during the turn |
 | `InputConsumed` | Marks one Input consumed (`TurnEnded` with `consumeDelivered: true` marks all delivered ones, for runtimes that can't report it) |
+| `EffectFailed` / `EffectRecovered` | Record a failed effect in `effectFailures` (a newer failure of the same effect replaces the older one), or mark it resolved |
 | `WorkerReported` | Validates the transition and evidence; on success stores the Report and evidence, changes the stage, posts the message per the communication policy, and ends the Ticket on a terminal stage or a `dropped` report. The reply is `{ ok: true, stage, status }` or `{ ok: false, reason, allowedStages?, missingEvidence? }` |
 
 ### `activityOf(ticket): Activity | null`
@@ -305,6 +316,7 @@ What an open Ticket is doing (`null` once it has ended). The first matching rule
 
 | Activity | When |
 |---|---|
+| `needs_person/blocked` | An unresolved `effectFailures` entry and no person has written since it failed. This comes first: the person may never have received the question or result |
 | `needs_person/answer` | The latest report has a `question` and no person has written since |
 | `needs_person/review` | The latest report is `ready` and no person has written since |
 | `needs_person/blocked` | The latest report is `blocked` or `failed` and no person has written since |

@@ -106,6 +106,20 @@ export type Activity =
   | 'idle'
   | 'working';
 
+/**
+ * An effect of the Ticket that failed for good (parked) or 3 times in a row. It is Attention
+ * until the effect succeeds (`resolvedAt`), a person writes, or the Ticket ends.
+ */
+export interface EffectFailure {
+  kind: string;
+  key: string;
+  error: string;
+  /** Parked: it won't be retried. Otherwise it keeps retrying with backoff. */
+  permanent: boolean;
+  at: Date;
+  resolvedAt?: Date;
+}
+
 /** One unit of authorized work following one playbook. */
 export interface Ticket {
   id: TicketId;
@@ -125,6 +139,8 @@ export interface Ticket {
   inputs: Input[];
   reports: Report[];
   evidence: Evidence[];
+  /** Effects of this Ticket that failed; see `EffectFailure`. */
+  effectFailures: EffectFailure[];
   /** The worker's last text when a turn ended without a report. */
   lastTurnText?: string;
   createdAt: Date;

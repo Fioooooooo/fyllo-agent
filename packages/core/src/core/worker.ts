@@ -9,6 +9,7 @@ import {
 } from '../domain/ticket.js';
 import type { TransitionBuilder } from './builder.js';
 import type { Command } from './commands.js';
+import { sessionOrderKey } from './effects.js';
 
 type Of<T extends Command['type']> = Extract<Command, { type: T }>;
 
@@ -34,6 +35,7 @@ export function assignmentStarted(b: TransitionBuilder, cmd: Of<'AssignmentStart
     b.effect({
       kind: 'deliver_input',
       key: `${ticket.id}:${input.id}`,
+      orderKey: sessionOrderKey(ticket.id),
       payload: { ticket: ticket.id, assignment: assignment.id, input: input.id, mode: 'steer' },
     });
   }
@@ -194,6 +196,7 @@ function closeSession(b: TransitionBuilder, ticket: Ticket, assignment: Assignme
   b.effect({
     kind: 'close_session',
     key: assignment.session,
+    orderKey: sessionOrderKey(ticket.id),
     payload: { ticket: ticket.id, session: assignment.session },
   });
 }
