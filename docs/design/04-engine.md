@@ -30,6 +30,35 @@ flowchart TB
 
 DeepSeek's `Engine` follows the same pattern (synchronous core, single writer, effects enqueued inside the transaction). Here it is made explicit as pure functions.
 
+### The core's signature
+
+```ts
+function decide(state: State, command: Command, env: Env): Transition;
+
+interface Env {
+  now: Date;                 // the clock, read once by the shell per command
+  newId(): string;           // ULIDs in production; a counter in tests
+}
+
+interface State {            // a snapshot loaded by the shell for this command
+  triggers: Map<TriggerId, Trigger>;
+  threads: Map<ThreadRef, Thread>;
+  tickets: Map<TicketId, Ticket>;
+}
+
+interface Transition {
+  changes: Changes;          // whole documents to upsert: triggers, threads, tickets, decisions
+  effects: Effect[];         // enqueued in the same transaction
+  events: DomainEvent[];     // given to Observers after commit
+  reply?: Reply;             // the answer to a command that came from a tool call, e.g. a refused report
+}
+```
+
+- **Decision:** time and ids come in through `env`, not through the command. One command can need several new ids (ticket, assignment, input, message), and the shell can't know how many in advance. `decide` stays deterministic: the same state, command and `env` always give the same transition.
+- **Decision:** `state` is a plain snapshot. For each command kind, the shell's loader reads what `decide` needs: for `Receive`, the trigger id (dedup), the trigger's threads and the tickets that subscribe to them; for worker commands, the ticket. A record missing from the snapshot means it does not exist, so the loader and `decide` are tested together.
+- **Decision:** `changes` are upserts of whole documents, matching the Store's JSON-document layout ([02](02-spi.md#store)).
+- **Decision:** commands that come from a tool call (`report`, later `route`, `ack`, …) get a `reply`, which the shell returns to the agent as the tool result. A refused report is not an error: it is a reply with the reason and the allowed options.
+
 ### Commands
 
 | Command | From |
@@ -47,7 +76,7 @@ DeepSeek's `Engine` follows the same pattern (synchronous core, single writer, e
 ## End-to-end flow
 
 1. **Receive.** Deduplicate by trigger id. Store the Trigger, append it to its Threads, record correlation links.
-2. **Fan-out.** For each live Ticket subscribed to one of the Trigger's Threads, add an Input. A human Trigger on a Ticket's own Thread is **owned** by that Ticket: it goes no further, and if the Ticket ended (not stopped) and its Mandate revalidates, the Ticket resumes. Bot and system Triggers are delivered as context only. They never resume an ended Ticket and are not owned, so they continue to step 3.
+2. **Fan-out.** For each live Ticket subscribed to one of the Trigger's Threads, add an Input. A human Trigger on a Thread the Ticket **owns** (an `owner` Subscription, see [01](01-domain-model.md#concepts)) is **owned** by that Ticket: it goes no further, and if the Ticket ended (not stopped) and its Mandate revalidates, the Ticket resumes. Bot and system Triggers are delivered as context only. They never resume an ended Ticket and are not owned, so they continue to step 3.
 3. **Gate.** Unowned Triggers get an Admission. `none` → Decision `ignore`.
 4. **Match.** Run playbooks ([03](03-playbooks.md#matching)). Correlation is checked first: a matching open ticket with the same key absorbs the Trigger.
 5. **Route.** A single `start` creates the ticket (respecting mode). A `candidate` joins the Thread's pending batch. When no routing decision is running on that Thread, the engine queues a `router_relay` effect with a **candidate card**.
@@ -116,7 +145,7 @@ One session per Ticket (`worker:<ticketId>`), opened on the first launch and reu
 | `ack` | `{ triggerId, text }`: confirm a request once, naming the object and expected result |
 | `read` | Paged resources: triggers, threads, evidence, related tickets, Source `read` |
 | `handback` | `{ triggerId, reason }`: a message on my thread that isn't my work → back to Gate/Match/Router |
-| `follow_thread` / `unfollow_thread` | Subscribe for context to another thread, or drop an unrelated one (not the primary thread) |
+| `follow_thread` / `unfollow_thread` | Subscribe for context (a `context` Subscription) to another thread, or drop an unrelated one (not the primary thread) |
 | `spawn_ticket` | Start a child ticket under an allowed playbook |
 
 **Turn end without a report:** recorded as activity `idle`, with the last assistant text stored as an informal summary. An idle Ticket wakes on the next Input.

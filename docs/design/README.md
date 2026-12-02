@@ -2,7 +2,7 @@
 
 Fyllo is a runtime-agnostic Node.js framework for building "super-agent" systems. A thin **router** and many isolated **workers** act on events from any system that implements the framework's interfaces. The design takes the ideas in DeepSeek's Super-agent research (the report `deepseek-superagent-report.md`, kept outside this repo in `~/work/superagent-research/`) and generalizes them into a library. Applications are built on top of it.
 
-**Status:** draft v0.3 (2026-12-02). v0.3: LLM access goes through a `ModelClient` interface and one AI SDK adapter package ([02](02-spi.md#model-clients-and-the-loop-helper)). v0.2: named the framework. Nothing is implemented. Each **Decision** in these docs is a proposal; **Open** marks a question that is still unresolved.
+**Status:** draft v0.4 (2026-12-02). v0.4: `decide(state, command, env)` with time and ids in `env`, a plain state snapshot, document upserts and a `reply` for tool-call commands ([04](04-engine.md#the-cores-signature)); Subscriptions are `owner` or `context` ([01](01-domain-model.md#concepts)); tool inputs use Standard Schema instead of Zod ([02](02-spi.md#tools)); M0 includes a minimal shell ([08](08-roadmap.md)). v0.3: LLM access goes through a `ModelClient` interface and one AI SDK adapter package ([02](02-spi.md#model-clients-and-the-loop-helper)). v0.2: named the framework. Nothing is implemented. Each **Decision** in these docs is a proposal; **Open** marks a question that is still unresolved.
 
 ## Read in order
 

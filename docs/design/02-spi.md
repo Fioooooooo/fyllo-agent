@@ -325,7 +325,8 @@ type Risk = 'read' | 'draft' | 'reversible' | 'irreversible';
 interface ToolDefinition<A = any> {
   name: string;
   description: string;                       // for the model
-  input: ZodType<A>;                         // validated before invoke
+  input: StandardSchemaV1<unknown, A>;       // validated before invoke (Zod, Valibot, ArkType, …)
+  inputJsonSchema?: JsonSchema;              // sent to the model; derived from `input` when the library can
   risk: Risk | ((args: A) => Risk);          // e.g. a 'kubectl' tool: get → read, rollout restart → reversible
   invoke(args: A, ctx: ToolContext): Promise<ToolResult>;
   describeAction?(args: A): string;          // one line for approval cards: "Restart api-gateway on prod-3"
@@ -347,6 +348,8 @@ interface ToolResult {
   evidence?: { name: string; kind: 'text' | 'log' | 'url' | 'file'; value: string }[];
 }
 ```
+
+**Decision:** tool inputs use the [Standard Schema](https://standardschema.dev) interface, not a specific library. Core copies the `StandardSchemaV1` interface in as a type, so it keeps no runtime dependency, and applications use any library that implements it (Zod, Valibot, ArkType). **Open (M1):** how to get the JSON Schema the model needs: from the library's Standard JSON Schema support where it exists, otherwise from `inputJsonSchema`.
 
 Risk levels and what the engine does with them are defined in [05](05-safety.md). Protocol tools (`report`, `ack`, `handback`, …) are built in and cannot be replaced ([04](04-engine.md)).
 
