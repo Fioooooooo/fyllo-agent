@@ -1,0 +1,20 @@
+{
+  "name": "@fyllo-agent/core",
+  "version": "0.0.0",
+  "description": "Fyllo engine, domain model and SPI. No runtime dependencies.",
+  "license": "UNLICENSED",
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "engines": {
+    "node": ">=22.13"
+  }
+}

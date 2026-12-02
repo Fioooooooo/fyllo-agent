@@ -1,0 +1,122 @@
+# 01 Domain model
+
+This document names the framework's concepts and the rules each one keeps. Code, tool names, prompts and later documents use these terms and no others. It builds on [00 Overview](00-overview.md).
+
+## Flow
+
+```mermaid
+flowchart LR
+  S[Source] -->|Trigger| TH[Thread]
+  TH -->|fan-out to subscribers| K[Ticket]
+  TH -->|unowned trigger| G[Gate]
+  G -->|admitted| M[Playbook match]
+  M -->|start| K
+  M -->|candidate| R[Router]
+  R -->|accept / attach / ignore / stop| K
+  K -->|Assignment| WK[Worker session]
+  WK -->|Report, tool calls| K
+  K -->|Approval request| P[Person]
+  K -->|messages via Channel| S
+```
+
+A Trigger always lands in its Threads first. If a live Ticket subscribes to a Thread, the Trigger is delivered to that Ticket as an Input. A person's message delivered this way belongs to that Ticket and needs no new decision. Every other Trigger goes through the Gate, then playbook matching, and, only if needed, the Router.
+
+## Concepts
+
+| Concept | Definition | Rules it keeps |
+|---|---|---|
+| **Source** | An implementation of the `Source` interface: a stream of events plus a way to write back | Holds its own read position. Drops its own bot's messages. Decides which Threads a Trigger belongs to and which Channel addresses replies go to. Gives each event a stable id. |
+| **Trigger** | One immutable event: kind, actor, text, structured data, threads, reply addresses | Its id is unique within its Source. Receiving the same id twice is a no-op. Never edited after it is stored. |
+| **Actor** | Who caused a Trigger: `human`, `bot` or `system` (e.g. monitoring) | Identities are per Source and never mapped across Sources by the framework. Cross-source identity is prompt or skill text. |
+| **Thread** | Triggers in time order that belong together, as the Source defines | At most one routing decision runs on a Thread at a time. Triggers arriving meanwhile join the next batch. Holds its Subscriptions. |
+| **Channel** | The write side of a Thread (comment on the issue, reply in the chat topic) | Messages to one Channel for one Ticket go out in order. |
+| **Gate** | A deterministic function: does this Trigger's actor have authority, and how much? | Pure code. No LLM. Output: `explicit`, `inferred` or `none` with a reason. |
+| **Playbook** | An application-defined kind of work: what starts it, instructions, tools, stages, approvals, limits | Versioned. The engine enforces everything in it except the free-text instructions. See [03](03-playbooks.md). |
+| **Match** | A playbook's decision for an admitted Trigger: `start`, `candidate` or `no` | `start` creates a Ticket without the Router. `candidate` asks the Router. |
+| **Router** | One long-lived LLM session that routes candidates and handed-back messages | Only routes. Never does technical work. Has no shell. Its decisions are validated by the engine. |
+| **Decision** | The recorded outcome for a Trigger batch: `accept`, `attach`, `ignore`, `stop`, `unavailable`, `would_accept` (observe mode) | Every Trigger that is not fanned out ends with exactly one Decision. |
+| **Mandate** | What an accept grants: playbook id and version, strength, actor, matched-by (`playbook` or `router`), and scope text | Immutable. Re-checked against current configuration before an ended Ticket resumes. |
+| **Ticket** | One unit of authorized work following one playbook | Created only by an accept. Holds its Mandate, Subscriptions' targets, Inputs, Reports, Evidence, Approvals, current Stage, and parent/child links. |
+| **Stage** | A playbook milestone the Ticket is in | Changes only through a validated Report: an allowed transition, with required evidence. |
+| **Assignment** | The binding of a Ticket to one worker session | `pending → running → ended`. A Ticket has several over time (retry, restart). |
+| **Input** | Something delivered to a worker: a fanned-out Trigger, an approval result, an action result, a note, a recovery note | Stored before delivery. Marked consumed when the runtime reports it. Never delivered twice to the same Assignment. |
+| **Report** | A worker's structured statement: `progress`, `ready`, `blocked`, `failed`, `dropped`, plus stage, evidence, an optional message to people, an optional question | The only way a worker changes its Ticket's state. |
+| **Evidence** | A named artifact attached to a Ticket (repro log, test result, query output, root cause) | Required evidence names come from the stage spec. Stored or linked, never only in a transcript. |
+| **Subscription** | A many-to-many link between Tickets and Threads | A Trigger on a subscribed Thread is delivered to every live subscribing Ticket. A subscription grants context, never authority. |
+| **Approval** | A request for a person's decision on a specific action (exact tool + arguments) or stage transition | Bound to those exact arguments. Only approvers allowed by the playbook can decide. Has a timeout. The framework executes the approved action itself. |
+| **Attention** | Anything waiting on a person: a question, an approval, a review, a blocked or failed ticket | What the panel and notifications show first. |
+| **Effect** | A durable side effect queued in the same transaction as the decision that caused it | Retried with backoff. Idempotent by `(kind, key)`. See [04](04-engine.md). |
+
+## The nine questions and v1's answers
+
+Almost every detail of the design answers one of these questions for some case. When a new case comes up, find the question it belongs to first.
+
+| # | Question | v1 answer |
+|---|---|---|
+| 1 | **Identity:** what is one event; what if it arrives twice? | The Source gives a stable Trigger id. A duplicate id is ignored. |
+| 2 | **Grouping:** which events belong together? | The Source assigns Threads. A playbook may also **correlate** Triggers across Threads into one Ticket within a time window (alert storms). |
+| 3 | **Ownership:** new work, or part of existing work? | Subscribed Thread → delivered to that Ticket. A worker can hand a message back. Unowned → Gate → Match → Router. |
+| 4 | **Authority:** who may start work, and how much? | Gate (allowlists per Source; system sources such as monitoring are `inferred`) + playbook mode (`off`/`observe`/`auto`) + action risk levels and approvals ([05](05-safety.md)). |
+| 5 | **Lifecycle:** when is work done; what can wake it? | Terminal stage, a playbook end rule (e.g. PR merged), `dropped`, or a stop. An ended Ticket resumes on a human message on its Threads if its Mandate still holds. Bots and systems never resume it. |
+| 6 | **Durability:** crash between deciding and doing? | Decision and effects commit in one transaction. Effects run after commit and retry. Recovery notes on restart. |
+| 7 | **Concurrency:** what runs in parallel, what in order? | One routing decision per Thread at a time. Worker slots with priority lanes. Per-Ticket-per-Channel message order. |
+| 8 | **Communication:** when do we talk to people, and where? | Acknowledgement (if the playbook wants one), result, question, approval request, failure. Always in the originating conversation. Length limits enforced in code. |
+| 9 | **Context:** what does each agent see? | Cards with size caps plus `read` pointers to the rest. The router sees catalogs and summaries, never transcripts by default. |
+
+## State machines
+
+### Ticket
+
+`status` is the lifecycle. `activity` is derived and drives the panel. `stage` is the playbook milestone.
+
+```mermaid
+stateDiagram-v2
+  [*] --> open: accept
+  open --> ended: terminal stage / end rule / dropped / stopped / failed (give up)
+  ended --> open: human message on its thread (Mandate revalidated, not stopped)
+  ended --> [*]
+```
+
+Ended outcomes: `done`, `dropped`, `stopped` (by a person), `failed`, `closed` (by an end rule, e.g. PR closed without merge).
+
+Derived `activity`. The first matching row wins:
+
+| Activity | Condition |
+|---|---|
+| `needs_person/approval` | An Approval is pending |
+| `needs_person/answer` | The latest Report has an open question |
+| `needs_person/review` | The latest Report is `ready` and the playbook expects a human action (review, merge) |
+| `needs_person/blocked` | The latest Report is `blocked` or `failed` and no human Input has arrived since |
+| `queued` | No running Assignment and waiting for a slot |
+| `idle` | The worker ended its turn without open work and is waiting for a Trigger |
+| `working` | Otherwise |
+
+### Assignment
+
+`pending → running → ended(reason)`. Reasons: `ticket_ended`, `retry`, `host_restart`, `limit_exceeded`, `stopped`. Only the engine ends an Assignment. A runtime error marks the Ticket `failed` after transient retries are used up ([04](04-engine.md)).
+
+### Approval
+
+`pending → approved | denied | expired | withdrawn`. `approved` queues an `execute_action` effect with the stored arguments. Every outcome is delivered to the worker as an Input.
+
+## Identifiers
+
+| Id | Format | Example |
+|---|---|---|
+| Source instance | app-chosen | `github-main`, `alerts-prod` |
+| Trigger | `<source>:<source-local id>` | `github-main:issue-comment/1876543` |
+| Thread | `<source>:<local thread id>` | `github-main:org/repo#123`, `alerts-prod:fp/3f9a…` |
+| Ticket | ULID | `01JEX…`; short name `bugfix-123-null-pointer` for directories and branches |
+| Effect | `(kind, key)` | `(send_message, <message id>)` |
+
+## Deferred or rejected
+
+| Concept | Status | Reason |
+|---|---|---|
+| Cross-source identity mapping | Rejected | Prompt or skill text, as in DeepSeek |
+| Waiting conditions in the engine ("if no response in 2 h…") | Rejected | A timer Source produces a Trigger; the engine never waits |
+| LLM-judged follow-up ownership rules beyond handback | Deferred | v1: deliver to the subscribed worker; it may hand back |
+| Per-cell admission tables (DeepSeek) | Deferred | v1 Gate: allowlists + actor kind |
+| Worker-to-worker messaging | Deferred | v1: through Subscriptions, router notes, and parent/child Tickets |
+| Long-term memory store | Deferred | Tickets, Threads and Evidence are the memory in v1 |
+| Speculative execution | Deferred | `observe` mode covers the safe half |

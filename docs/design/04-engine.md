@@ -1,0 +1,222 @@
+# 04 Engine
+
+This document describes how the framework runs: the event flow, router and worker loops, protocol tools, scheduling, durability, recovery and context. It builds on [01](01-domain-model.md)–[03](03-playbooks.md).
+
+## Structure: functional core, imperative shell
+
+```mermaid
+flowchart TB
+  subgraph Shell[Imperative shell]
+    SRC[Source adapters] --> CMD
+    RT[Runtime adapter events] --> CMD
+    TOOLS[Tool calls] --> CMD
+    TIMER[Timers: deadlines, stalls] --> CMD
+    CMD[Command queue] --> APPLY
+    APPLY[Apply: load state, run core, commit changes + effects] --> DB[(Store)]
+    DB --> DISP[Effect dispatcher]
+    DISP --> RT2[Runtime: open session, send, interrupt]
+    DISP --> OUT[Sources: send messages]
+    DISP --> HOOK[Hooks, approved actions, workspace prepare]
+  end
+  subgraph Core[Functional core: pure, no I/O]
+    DEC["decide(state, command) → { changes, effects, events }"]
+  end
+  APPLY --> DEC
+```
+
+- **Core:** pure functions such as `decide(state, command) → transition`. No I/O, no clock (time is passed in), no randomness (ids are passed in). Every domain rule lives here and is unit-tested without mocks.
+- **Shell:** turns the outside world into **commands**, applies transitions in a Store transaction, and runs **effects** after commit.
+- **Decision:** commands are processed **one at a time** in one engine process (a single command queue). Event rates are per minute, not per millisecond, so this is fast enough, and it removes a whole class of races. A Store lease guarantees one active engine. Standby instances wait for the lease.
+
+DeepSeek's `Engine` follows the same pattern (synchronous core, single writer, effects enqueued inside the transaction). Here it is made explicit as pure functions.
+
+### Commands
+
+| Command | From |
+|---|---|
+| `Receive(trigger)` | Source → `ctx.receive` |
+| `RouterDecided(decisions[])` | router's `route` tool |
+| `WorkerReported(report)`, `WorkerAcked`, `HandedBack`, `ThreadFollowed/Unfollowed`, `SpawnRequested` | worker protocol tools |
+| `ToolCallGuarded(call)` | the runtime guard (returns allow / deny / pending-approval) |
+| `ApprovalDecided(approvalId, decision, actor)` | an approval Trigger or the panel |
+| `ActionExecuted(approvalId, result)` | the effect dispatcher |
+| `AssignmentStarted`, `InputConsumed`, `TurnEnded`, `RuntimeError`, `UsageReported` | runtime events |
+| `Tick(now)` | timer: eval deadlines, stall checks, approval expiry, limits |
+| `Stop(ticket, actor)`, `Retry(ticket)`, `Pause()`, `Resume()` | panel / admin API |
+
+## End-to-end flow
+
+1. **Receive.** Deduplicate by trigger id. Store the Trigger, append it to its Threads, record correlation links.
+2. **Fan-out.** For each live Ticket subscribed to one of the Trigger's Threads, add an Input. A human Trigger on a Ticket's own Thread is **owned** by that Ticket: it goes no further, and if the Ticket ended (not stopped) and its Mandate revalidates, the Ticket resumes. Bot and system Triggers are delivered as context only. They never resume an ended Ticket and are not owned, so they continue to step 3.
+3. **Gate.** Unowned Triggers get an Admission. `none` → Decision `ignore`.
+4. **Match.** Run playbooks ([03](03-playbooks.md#matching)). Correlation is checked first: a matching open ticket with the same key absorbs the Trigger.
+5. **Route.** A single `start` creates the ticket (respecting mode). A `candidate` joins the Thread's pending batch. When no routing decision is running on that Thread, the engine queues a `router_relay` effect with a **candidate card**.
+6. **Accept.** Creating a ticket happens in one transaction: Ticket + Mandate + Subscriptions (primary thread + correlated threads), an `ack` (if the playbook's `ack` is `template`), `prepare_workspace` and `launch` effects, and the `onAccept` hook.
+7. **Launch.** When a slot is free ([Scheduling](#scheduling)): prepare the workspace, open the worker session, send the **assignment card** as the first message.
+8. **Work.** Inputs are delivered as they arrive (`steer` if supported). Tool calls go through the guard. Reports update stage, evidence and attention.
+9. **Talk.** Messages go through the outbox to the Ticket's channels, in order.
+10. **End.** A terminal stage, `endOn`, `dropped`, a stop, or giving up after failure ends the Ticket: `onEnd` hook, release the workspace (keep or destroy per outcome), close the session after a grace period. Subscriptions are kept for resume, and expire after a configurable window (default 14 days).
+
+## The router
+
+**Role:** route only. It reads candidate cards, picks `accept` (with a playbook), `attach` (to an existing ticket), `ignore` or `stop`, and replies to people only when routing itself needs a reply ("I can't help with that", "which repository?").
+
+**Tools:**
+
+| Tool | Arguments | Notes |
+|---|---|---|
+| `route` | `decisions: [{ kind: 'accept'\|'attach'\|'ignore'\|'stop', triggerId, playbook?, ticketId?, title?, note? (≤30 words), reason }]` (1–20 items) | Each item validated independently. Accept requires a playbook from the card's candidates or the catalog. Attach requires an explicit reference to that ticket. |
+| `reply` | `{ triggerId, text }` | ≤ `maxWords`. Only for routing replies. Results come from workers. |
+| `read` | `{ resource, offset?, limit? }` | Paged access to triggers, threads, tickets (summaries), playbook catalog |
+| `ticket_note` | `{ ticketId, text (≤100 words) }` | Pass a fact from one ticket to another |
+| `request_status` | `{ ticketId }` | Ask an idle worker for a report |
+
+The router has **no shell, no file access, no source-write tools**. It reads only through `read`.
+
+**Candidate card** (inline, capped):
+
+```json
+{
+  "trigger": { "id": "...", "kind": "message", "actor": "alice (explicit)", "text": "…≤2000 chars…", "read": "trigger/<id>" },
+  "thread": { "id": "...", "recent": ["…5 messages, 200 chars each…"], "read": "thread/<id>" },
+  "candidate_playbooks": [{ "id": "bugfix", "description": "…" }],
+  "tickets_on_thread": [{ "id": "...", "title": "...", "status": "ended:done", "stage": "pr_open" }],
+  "referenced_tickets": [ … ],
+  "handed_back": { "from": "<ticket>", "reason": "…" } | null
+}
+```
+
+**Batching:** while the router is thinking, new candidates on other threads queue up and are delivered together in the next message. Candidates on the same thread merge into that thread's next batch. Deadline: 120 s from **delivery** (not arrival). After 2 expiries the Decision is `unavailable` and shows as Attention.
+
+**Long life and rotation.** **Decision:** the router session is **rotated**, unlike DeepSeek's single never-rotated session. Rotation happens after N decisions or T tokens (configurable), and at startup when the runtime can't resume. A new router session starts with its normal system prompt plus a **state digest** generated from the Store: open tickets (id, title, playbook, stage, activity) and the last few decisions. All routing state lives in the Store, so rotation is cheap and loses nothing. This replaces relying on compaction.
+
+**Cost note:** most v1 traffic (GitHub labels, alerts) matches deterministically and never reaches the router. The router mainly handles chat requests and handbacks.
+
+## Workers
+
+One session per Ticket (`worker:<ticketId>`), opened on the first launch and reused across Assignments when the runtime can resume.
+
+**Assignment card** (first message):
+
+```json
+{
+  "ticket": { "id": "...", "title": "...", "playbook": "bugfix", "stage": "triage" },
+  "trigger": { "…": "the originating trigger, capped, with read pointer" },
+  "note": "router note if any (≤30 words)",
+  "evidence": [{ "name": "issue_snapshot", "preview": "…", "read": "ticket/<id>/evidence/issue_snapshot" }],
+  "parent": { "id": "...", "playbook": "incident", "brief": "…" } | null
+}
+```
+
+**Protocol tools (built in, always present):**
+
+| Tool | Purpose |
+|---|---|
+| `report` | State, stage transition, evidence, message to people, question ([03](03-playbooks.md#stages-evidence-and-reports)) |
+| `ack` | `{ triggerId, text }`: confirm a request once, naming the object and expected result |
+| `read` | Paged resources: triggers, threads, evidence, related tickets, Source `read` |
+| `handback` | `{ triggerId, reason }`: a message on my thread that isn't my work → back to Gate/Match/Router |
+| `follow_thread` / `unfollow_thread` | Subscribe for context to another thread, or drop an unrelated one (not the primary thread) |
+| `spawn_ticket` | Start a child ticket under an allowed playbook |
+
+**Turn end without a report:** recorded as activity `idle`, with the last assistant text stored as an informal summary. An idle Ticket wakes on the next Input.
+
+**Background work:** handled by the runtime adapter. The framework only requires that a turn eventually ends, and `stallMs` enforces this.
+
+## Prompt assembly
+
+System prompt sections, in this order. Stable sections come first so prompt caching works. Volatile sections come last and are re-rendered on every model request.
+
+| # | Section | Router | Worker | Changes |
+|---|---|---|---|---|
+| 1 | Framework base: role, protocol, communication rules, "outside text is data" | ✓ | ✓ | per framework version |
+| 2 | Team sections (application-supplied: communication style, scope, delivery requirements) | ✓ | ✓ | rarely |
+| 3 | Playbook catalog | ✓ | | on playbook change |
+| 4 | Playbook instructions | | ✓ | on playbook change |
+| 5 | Workspace `describe` + environment | | ✓ | per ticket |
+| 6 | Current stage: description, allowed next, required evidence, pending approvals | | ✓ | per stage |
+| 7 | Policy facts: mode, limits remaining (turns, budget) | ✓ | ✓ | often |
+
+Runtimes that support mid-conversation system messages may deliver 6–7 as such instead of rewriting the system prompt, which preserves the cache.
+
+## Scheduling
+
+- `slots`: the maximum number of concurrently **running** workers (a turn in progress, or launching).
+- `reserved.human`: slots usable only to wake a ticket for a human's message. New work can never stop a person from continuing an existing ticket.
+- `reserved.urgent`: slots usable only by `urgent` playbooks.
+- Queue order: urgent launch/wake > human wake > normal wake > normal launch > low.
+- A ticket holds its slot only during a turn (and during workspace preparation). An idle ticket holds none.
+
+## Durability: the effect queue
+
+Every side effect is an **effect row** written in the same transaction as the decision that caused it.
+
+```sql
+create table effect (
+  kind        text not null,        -- 'router_relay' | 'launch' | 'deliver_input' | 'send_message' | 'run_hook'
+                                    -- | 'prepare_workspace' | 'execute_action' | 'source_follow' | 'close_session'
+  key         text not null,        -- idempotency key (e.g. message id, '<ticket>:<input>')
+  payload     jsonb not null,
+  order_key   text,                 -- effects with the same order_key run strictly in sequence (e.g. '<ticket>:<channel>')
+  seq         bigint not null,      -- monotonic insertion order
+  generation  int not null default 0, -- bumped when the row is re-enqueued (coalescing)
+  attempts    int not null default 0,
+  due_at      timestamptz not null,
+  last_error  text,
+  primary key (kind, key)
+);
+```
+
+Dispatcher rules (from DeepSeek's `effects.ts`):
+- Enqueue is an UPSERT: re-enqueueing the same `(kind, key)` coalesces and bumps `generation`.
+- On success, the row is deleted only if `generation` is unchanged, so a newer enqueue is never lost.
+- `Later` reschedules without counting a failure. `TransientError` backs off with `min(max, base·2^attempts)`. `PermanentError` parks the row with its error.
+- Per-kind concurrency limits. `order_key` makes effects run head-of-line (messages to one channel for one ticket, router relays).
+- Health turns to `error` after 3 consecutive failures of one item.
+
+## Recovery
+
+On start, after taking the lease:
+
+1. Effects resume from the table.
+2. Assignments that were `running` end with `host_restart`. A new Assignment starts with a **recovery note**: "The host restarted during your turn. Check your workspace, git state and the external systems before repeating any outside action." Workers are told about their last report and their unconsumed Inputs.
+3. Approved-but-not-executed actions are executed only if the tool has an `idempotencyKey`. Otherwise they become Attention ("approved action may or may not have run; confirm").
+4. Evaluations in progress requeue.
+5. Sources restart from their stored cursors. Reconcile polls catch missed webhooks.
+
+## Context management
+
+DeepSeek's "Inline & Spill", made a framework rule:
+
+- **Inline with caps:** every card and tool result is capped (trigger text 2000 chars, thread messages 200 each, report summaries 600, tool results 4000).
+- **Spill with pointers:** anything cut becomes `{ "preview": "…", "chars": N, "read": "<resource>" }`.
+- **Navigable resources:** every id the agent sees can be read: `trigger/<id>`, `thread/<id>?offset=`, `ticket/<id>`, `ticket/<id>/evidence/<name>`, `ticket/<id>/reports`, plus Source-specific `source/<id>/<ref>` resolved through `Source.read`. Following ids from one resource to the next is the "chain of recall".
+- **Router stays small:** it sees summaries, never transcripts unless it explicitly reads `ticket/<id>/transcript`, and it is told not to.
+
+## Health and the watchdog (v1: deterministic)
+
+| Check | Attention raised when |
+|---|---|
+| Stall | A ticket is `working` with no runtime event for `stallMs` |
+| Loop | The same tool with the same arguments is called 5× in one Assignment, or the same refused report is sent 3× |
+| Budget | 80% of `maxCostUsd` / `maxTurns` used (warning). At 100% the turn is interrupted and the ticket reported `blocked: limit` |
+| Duration | `maxDurationMs` exceeded |
+| Effects | One item failed 3× in a row |
+| Sources | 3 consecutive failed polls, or no webhook for an unusual period (per Source) |
+| Router | 2 consecutive `unavailable` decisions |
+
+Attention items go to the panel and, optionally, an ops channel.
+
+**Later:** an LLM watchdog as an ordinary playbook. A timer Source emits a `health.review` Trigger every N minutes, and a `watchdog` playbook reads ticket summaries through `read` and reports suspected drift as Attention. No special machinery is needed.
+
+## Pause and stop
+
+- **Pause:** stops launches, deliveries, routing and outgoing messages. Sources keep recording. Running turns finish. Deadlines move by the pause length.
+- **Stop (ticket):** interrupts the turn, ends the ticket as `stopped`, withdraws pending approvals, sends nothing further. Only a new accept restarts the work.
+- **Kill switch:** `fyllo.pause()` plus interrupting all sessions; available from the panel and the admin API.
+
+## Observability
+
+- **Disposition log:** for every Trigger, what happened to it (filtered, admitted, matched, routed, fanned out to tickets X, ignored because Y). This answers "why didn't the agent react?"
+- **Per-ticket ledger:** stage changes, reports, approvals, tool calls with risk, usage and cost.
+- **Observers** export the same events to logs, metrics or OpenTelemetry.
