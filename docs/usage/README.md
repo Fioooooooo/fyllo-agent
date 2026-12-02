@@ -1,0 +1,43 @@
+# Using Fyllo
+
+Everything you need to build an application on Fyllo: what the framework does, how to set up a project, how to implement each part, and the API reference.
+
+These docs are written for developers and for their coding agents. They ship inside `@fyllo-agent/core`, so after installing it you can point an agent at them:
+
+```
+Read node_modules/@fyllo-agent/core/docs/README.md and follow it when building with Fyllo.
+```
+
+**Status:** Fyllo has no public API yet. Pages are added here as each milestone adds features.
+
+## What you build, and what Fyllo does
+
+Fyllo runs the coordination: it takes in events, decides which work they start or belong to, runs isolated agent workers, enforces your rules and approvals, and recovers after crashes. Your application provides the parts that are specific to it:
+
+| You provide | What it is |
+|---|---|
+| Sources | Where events come from and where replies go (GitHub, alerts, chat, …) |
+| Playbooks | The kinds of work that exist, what starts them, their stages and rules |
+| Tools | What workers can do, each with a risk level |
+| Workspaces | Where workers run (a repository checkout, read-only access to logs, …) |
+| A runtime | Which model the agents use, usually through `@fyllo-agent/runtime-ai-sdk` |
+| A store | Where Fyllo keeps its state |
+
+## Guides
+
+Planned, in reading order:
+
+| Guide | Covers |
+|---|---|
+| Getting started | Install the packages, configure a model, run a minimal application |
+| Concepts | Source, Trigger, Thread, Playbook, Ticket, Stage, Approval: what each means for your application |
+| Connecting a system | Write a Source for a system Fyllo doesn't support yet |
+| Writing a playbook | Matching, stages, evidence, approvals, hooks, limits; `observe` before `auto` |
+| Giving workers tools | Host-side tools, risk levels, and why credentials stay out of the model |
+| Choosing a model | Configure `runtime-ai-sdk` for a provider or an internal gateway |
+| Testing your application | Scenario tests with `@fyllo-agent/testing`, without tokens |
+| Running in production | Store, deployment, pause and stop, monitoring |
+
+## API reference
+
+Planned: one page per package and interface (`createFramework`, `Source`, `Gate`, `AgentRuntime`, `ModelClient`, `WorkspaceProvider`, `ToolDefinition`, `Store`, `Observer`, playbook schema).

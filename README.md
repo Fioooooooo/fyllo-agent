@@ -4,9 +4,13 @@ Fyllo is a Node.js / TypeScript framework for building "super-agent" systems: a 
 
 **Status:** scaffold only. No framework code yet. The next step is milestone M0 (walking skeleton), see [docs/design/08-roadmap.md](docs/design/08-roadmap.md).
 
+## Using Fyllo
+
+**Docs for building on Fyllo: [docs/usage/README.md](docs/usage/README.md)**: guides and API reference. They also ship inside `@fyllo-agent/core`, so after installing it you can tell your coding agent to read `node_modules/@fyllo-agent/core/docs/README.md`.
+
 ## Design
 
-Start with [docs/design/README.md](docs/design/README.md) and read the documents in order.
+How Fyllo works inside, and why: start with [docs/design/README.md](docs/design/README.md) and read the documents in order.
 
 ## Layout
 
@@ -14,7 +18,9 @@ Start with [docs/design/README.md](docs/design/README.md) and read the documents
 packages/
   core/       @fyllo-agent/core      engine, domain model, SPI (no runtime dependencies)
   testing/    @fyllo-agent/testing   in-memory store, fake runtime, scripted sources
+docs/usage/   usage docs: guides + API reference (shipped in @fyllo-agent/core)
 docs/design/  design documents
+scripts/      repo scripts
 ```
 
 More packages (stores, `runtime-ai-sdk`, sources, workspaces) are added as the milestones need them. See [02-spi](docs/design/02-spi.md#packages).

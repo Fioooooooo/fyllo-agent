@@ -1,5 +1,7 @@
 node_modules/
 dist/
+# Usage docs copied in at pack time (source: docs/usage)
+packages/core/docs/
 *.tsbuildinfo
 coverage/
 .env

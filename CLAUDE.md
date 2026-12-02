@@ -1,6 +1,6 @@
 # Fyllo
 
-Framework for super-agent systems. The design lives in `docs/design/` (read `README.md` there first); it is the source of truth for concepts and names.
+Framework for super-agent systems. The design lives in `docs/design/` (read `README.md` there first); it is the source of truth for concepts and names. The usage docs for people building on Fyllo live in `docs/usage/`.
 
 ## Rules
 
@@ -11,6 +11,7 @@ Framework for super-agent systems. The design lives in `docs/design/` (read `REA
 - Use the terms from `docs/design/01-domain-model.md` in code, tool names and prompts. Don't invent synonyms.
 - When a design decision changes, update the affected docs in `docs/design/` in the same change and bump the version in `docs/design/README.md`.
 - All `@fyllo-agent/*` packages share one version number.
+- **Usage docs live in `docs/usage/`**, with `docs/usage/README.md` as the entry point. They cover everything needed to build an application on Fyllo: guides (setup, concepts, how to write Sources, playbooks and tools, testing, running in production) and the API reference. They are for developers and their coding agents: `@fyllo-agent/core` ships them (copied in at pack time), so users can tell their agent to read `node_modules/@fyllo-agent/core/docs/README.md`. Write them so an agent can act on them: exact package names, complete code examples, concrete steps. Every change to the public API or to how applications use Fyllo updates `docs/usage/` in the same change. Keep them self-contained: link only to other files in `docs/usage/`, because `docs/design/` is not shipped.
 
 ## Commands
 
