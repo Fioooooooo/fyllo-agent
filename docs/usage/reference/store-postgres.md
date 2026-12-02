@@ -66,7 +66,13 @@ Documents are stored as JSON text, one table per kind (`trigger_doc`, `thread_do
 
 ## Testing
 
-The package's tests run the shared store contract (the `storeContract` suite from `@fyllo-agent/testing/contract`) and a full engine on [PGlite](https://pglite.dev), an in-process Postgres, on every check. To also run them against a real server, set `FYLLO_PG_URL`:
+The package's tests run on [PGlite](https://pglite.dev), an in-process Postgres, on every check:
+
+- the shared store contract (the `storeContract` suite from `@fyllo-agent/testing/contract`);
+- a full engine across a restart;
+- a crash test: an engine process is killed with `SIGKILL` while its worker is mid-turn, and a new process on the same data recovers the ticket with a recovery note and sends every message exactly once (with an idempotent Source, as the Source rules require).
+
+To also run the contract and the crash test against a real server, set `FYLLO_PG_URL`:
 
 ```bash
 FYLLO_PG_URL=postgres://localhost/fyllo_test pnpm test

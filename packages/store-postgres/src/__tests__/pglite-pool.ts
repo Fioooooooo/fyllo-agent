@@ -10,8 +10,9 @@ export interface PgliteDatabase {
   close(): Promise<void>;
 }
 
-export async function pgliteDatabase(): Promise<PgliteDatabase> {
-  const db = await PGlite.create();
+/** In memory, or in `dataDir` on disk (it survives the process, as a server's data would). */
+export async function pgliteDatabase(dataDir?: string): Promise<PgliteDatabase> {
+  const db = await PGlite.create(dataDir);
   let tail: Promise<void> = Promise.resolve();
 
   const checkout = async (): Promise<PgClient> => {

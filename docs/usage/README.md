@@ -8,7 +8,7 @@ These docs are written for developers and for their coding agents. They ship ins
 Read node_modules/@fyllo-agent/core/docs/README.md and follow it when building with Fyllo.
 ```
 
-**Status:** milestone M1 done. Available: the engine with durable stores on SQLite and Postgres, one active engine per store (lease), crash recovery, retried effects, the worker protocol tools, prompt assembly, the model loop (`loopRuntime`) and a model client for AI SDK (`@fyllo-agent/runtime-ai-sdk`). Pages are added here as each milestone adds features.
+**Status:** milestone M1 code complete; checks against a live model and a real PostgreSQL server are pending. Available: the engine with durable stores on SQLite and Postgres, one active engine per store (lease), crash recovery, retried effects, the worker protocol tools, prompt assembly, the model loop (`loopRuntime`) and a model client for AI SDK (`@fyllo-agent/runtime-ai-sdk`). Pages are added here as each milestone adds features.
 
 ## What you build, and what Fyllo does
 
