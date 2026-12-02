@@ -84,7 +84,8 @@ const runtime = fakeRuntime({
 ```
 
 - A message to an idle session starts a turn. Messages that arrive during a turn are played together in the next turn. `send` is idempotent on the message id.
-- A turn is `Step[]` or `(view: TurnView) => Step[] | Promise<Step[]>`, with `TurnView = { messages, spec, history }`.
+- A turn is `Step[]` or `(view: TurnView) => Step[] | Promise<Step[]>`, with `TurnView = { messages, spec, context, history }`. `context` is `spec.context()` at the start of the turn.
+- Like a model loop, the fake runtime calls `spec.context()` once per simulated model request: at the start of the turn and after each tool call. If it throws, the turn fails with a transient runtime `error`.
 - `Step` is one of:
   - `{ tool: string; args: unknown }`: guarded, then invoked through the session's tool binding;
   - `{ text: string }`: the last text becomes the turn's `lastText`;
@@ -95,7 +96,7 @@ const runtime = fakeRuntime({
 | `FakeRuntime` member | |
 |---|---|
 | `sessions` / `session(key)` | `FakeSession { key, spec, turns: TurnRecord[], closed }`. `session(key)` returns the latest session with that key (a relaunch reuses the key). |
-| `TurnRecord` | `{ messages, calls: ToolCallRecord[], lastText?, unscripted?, error?, failed? }` (`failed`: a scripted `error` step ended it); `ToolCallRecord = { tool, args, allowed, result }` |
+| `TurnRecord` | `{ messages, calls: ToolCallRecord[], contexts, lastText?, unscripted?, error?, failed? }` (`contexts`: the volatile sections per simulated model request) (`failed`: a scripted `error` step ended it); `ToolCallRecord = { tool, args, allowed, result }` |
 | `script(turns, key?)` | Append turns to an open session's script, or queue a script for a later session |
 | `busy()` / `settle()` | Is a turn running or waiting? Wait until not. |
 | `unscripted()` | Session keys of turns that found no script left |

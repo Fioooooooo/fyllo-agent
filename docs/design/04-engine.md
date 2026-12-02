@@ -171,6 +171,10 @@ System prompt sections, in this order. Stable sections come first so prompt cach
 
 Runtimes that support mid-conversation system messages may deliver 6–7 as such instead of rewriting the system prompt, which preserves the cache.
 
+**Decision (v0.9):** `SessionSpec.system` carries the stable sections 1–5 as `PromptSection[]`. The volatile sections 6–7 come from `SessionSpec.context()`, which renders them from the current ticket. A runtime calls it before every model request; one that can't hook each request calls it at least at the start of every turn. A report can change the stage in the middle of a turn, so the next request already sees the new stage, its allowed transitions and the evidence still missing. Section 2 is one Markdown text from the application (`createFramework({ prompt: { team } })`). Section 7 holds the mandate until limits exist.
+
+**Cards and Inputs preview, `read` fetches.** Text over 2,000 characters is cut in the assignment card and in Inputs, with a `read` pointer to the whole: `trigger/<id>`. The card always carries pointers for the ticket (`ticket/<id>`), its threads (`thread/<ref>`) and each piece of evidence (`ticket/<id>/evidence/<name>`, with a 200-character preview).
+
 ## Scheduling
 
 - `slots`: the maximum number of concurrently **running** workers (a turn in progress, or launching).

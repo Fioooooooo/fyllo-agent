@@ -40,7 +40,10 @@ describe('createFramework', () => {
 
     const spec = rt.sessions.get('worker:id-1') as SessionSpec;
     expect(spec).toMatchObject({ role: 'worker', builtinTools: [] });
-    expect(spec.system).toContain('Echo the text.');
+    expect(spec.system.map((s) => s.name)).toEqual(['base', 'playbook']);
+    expect(spec.system[1]?.text).toContain('Echo the text.');
+    expect((await spec.context()).map((s) => s.name)).toEqual(['stage', 'policy']);
+    expect((await spec.context())[0]?.text).toContain('# Current stage: received');
     expect(spec.tools.map((t) => t.name)).toEqual(['report']);
     expect(await spec.guard({ session: spec.key, tool: 'report', args: {} })).toEqual({
       allow: true,

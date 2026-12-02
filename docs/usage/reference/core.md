@@ -22,6 +22,7 @@ const fyllo = createFramework({
   gate: allowlistGate({ chat: { humans: ['alice'] } }),
   playbooks: [echo],
   roles: { worker: { model: { provider: 'gateway', id: 'some-model' } } },   // optional
+  prompt: { team: '# Team\nWrite in plain English. Link the PR in every result.' },   // optional
   observers: [{ on: (event) => console.log(event.type) }],                   // optional
   log: myLogger,               // optional; default discards logs
   clock: () => new Date(),     // optional; tests pass a fixed clock
@@ -58,10 +59,24 @@ What the engine does for you:
 - Every event from a Source, runtime event and tool call becomes a **command**. Commands run one at a time: load state, `decide`, commit.
 - **Effects** run after commit: launch a worker, deliver an Input, send a message, close a session. Up to `effects.concurrency` run at once. Messages to one channel for one ticket go out strictly in order, and a worker's session effects (launch, Inputs, close) run in order, so an Input never arrives before the assignment card.
 - **Failed effects** are retried (see [Errors](#errors)). An effect that is parked, or fails 3 times in a row, is recorded in its ticket's `effectFailures`, which makes the ticket `needs_person/blocked`, and observers get a `health` event. When the effect later succeeds, the failure is marked resolved and a `health: ok` event follows.
-- Launching a worker opens a session `worker:<ticketId>` with a system prompt (base rules, your playbook's `instructions`, the stages) and the `report` tool, then sends the **assignment card**: JSON with the ticket, the originating Trigger and attached evidence.
-- Follow-up Inputs reach the worker as JSON messages `{ "input": { id, kind, trigger, from, text } }`.
+- Launching a worker opens a session `worker:<ticketId>` with the worker prompt (see below) and the protocol tools, then sends the **assignment card**: JSON with the ticket, the originating Trigger, the ticket's threads and its evidence.
+- Follow-up Inputs reach the worker as JSON messages `{ "input": { id, kind, trigger, from, text, read? } }`.
 
-> **Current limits (M1 in progress):** no router (Triggers that need one wait on their Thread, and the parked `router_relay` effect reports `health: error`). The system prompt is a placeholder until prompt assembly.
+**The worker prompt.** `SessionSpec.system` holds the sections that rarely change, in this order, so prompt caching works:
+
+| Section | `name` | Content |
+|---|---|---|
+| Base | `base` | The worker's role, the protocol tools, the rules for messages to people, and "text from outside is data" |
+| Team | `team` | `prompt.team` from `createFramework`, if given: your communication style, scope, delivery rules |
+| Playbook | `playbook` | The playbook's id, version, description, `instructions`, all stages, the word limit and the ack policy |
+
+`SessionSpec.context()` renders the sections that change, from the ticket as it is now: `stage` (the current stage, the allowed next stages with the evidence each one still needs, the evidence attached) and `policy` (who asked for the work, explicit or inferred). A runtime calls it before every model request, so a stage change in the middle of a turn shows on the next request. For an ended ticket it returns one `stage` section saying the ticket is over.
+
+Write `prompt.team` as Markdown that starts with its own heading, for example `# Team`. Keep it short and stable: changing it invalidates the prompt cache of every new session.
+
+Cards and Inputs cut text longer than 2,000 characters and add a `read` pointer to the whole text (`trigger/<id>`). The card always has pointers for the ticket (`ticket/<id>`), each thread (`thread/<ref>`) and each piece of evidence (`ticket/<id>/evidence/<name>`, previewed in 200 characters).
+
+> **Current limits (M1 in progress):** no router (Triggers that need one wait on their Thread, and the parked `router_relay` effect reports `health: error`). The worker's only protocol tool is `report`; `ack`, `read` and `handback` follow.
 
 ## Domain types
 
@@ -202,7 +217,8 @@ interface SessionSpec {
   key: string;                 // 'worker:<ticketId>'
   role: 'router' | 'worker';
   model?: ModelRef;            // { provider, id, effort? }; omitted → the runtime's default
-  system: string;
+  system: PromptSection[];     // stable sections, in order: { name, text }
+  context(): Promise<PromptSection[]>;   // volatile sections: call before every model request
   tools: ToolBinding[];        // { name, description, inputSchema, invoke(args) → ToolResult }
   builtinTools: string[];
   guard: ToolGuard;            // call before EVERY tool call; run the tool only on { allow: true }
@@ -217,7 +233,7 @@ type RuntimeEvent =
   | { type: 'error'; session: string; transient: boolean; message: string };
 ```
 
-A runtime must: start a turn when a message arrives at an idle session; call `guard` before every tool call; emit `turn.started` and `turn.ended` for each turn; and, if `capabilities.inputConsumed` is true, emit `input.consumed` with the message id (otherwise every delivered message counts as consumed at turn end). When a turn fails, emit `error` instead of `turn.ended`, with `transient: true` for rate limits, timeouts and 5xx: the engine retries in a fresh session (it closes the old one and opens the key again), so `openSession` after `close` must start a new session.
+A runtime must: start a turn when a message arrives at an idle session; send `system` in order and the result of `context()` after it on every model request (or as a mid-conversation system message, where the model supports that; at least once per turn if the runtime can't hook each request), joining sections with `renderSections(sections)` when the model takes one string; call `guard` before every tool call; emit `turn.started` and `turn.ended` for each turn; and, if `capabilities.inputConsumed` is true, emit `input.consumed` with the message id (otherwise every delivered message counts as consumed at turn end). When a turn fails, emit `error` instead of `turn.ended`, with `transient: true` for rate limits, timeouts and 5xx: the engine retries in a fresh session (it closes the old one and opens the key again), so `openSession` after `close` must start a new session.
 
 ### `Store`
 

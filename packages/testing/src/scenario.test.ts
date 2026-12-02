@@ -272,3 +272,18 @@ describe('runtime errors', () => {
     expect(h.runtime.session('worker:id-1')?.closed).toBe(true);
   });
 });
+
+describe('prompt assembly', () => {
+  test('the stage section follows the ticket from one model request to the next', async () => {
+    h = await createHarness({ playbooks: [echoPlaybook], scripts: [echoWorker] });
+    await h.say('!echo hi');
+    const turn = h.runtime.session('worker:id-1')?.turns[0];
+    const stages = turn?.contexts.map((sections) => sections[0]?.text.split('\n')[0]);
+    // Before the report, then after it (the report moved the ticket to `echoed`).
+    expect(stages).toEqual(['# Current stage: received', '# Current stage: echoed']);
+    expect(h.runtime.session('worker:id-1')?.spec.system.map((s) => s.name)).toEqual([
+      'base',
+      'playbook',
+    ]);
+  });
+});

@@ -222,12 +222,15 @@ interface SessionSpec {
   key: string;                         // 'router:7', 'worker:<ticketId>'
   role: 'router' | 'worker';
   model?: { provider: string; id: string; effort?: string };   // omitted: the runtime's default
-  system: PromptSection[];             // assembled by the framework (see 04)
+  system: PromptSection[];             // stable sections, assembled by the framework (see 04)
+  context(): Promise<PromptSection[]>; // volatile sections (stage, policy): call before every model request
   tools: ToolBinding[];                // host-side tools; invoke() runs in the framework process
   builtinTools: string[];              // subset of capabilities.builtinTools enabled for this session
   workspace?: WorkspaceHandle;         // cwd, env for builtin tools
   guard: ToolGuard;                    // MUST be called before every tool call, builtin or host-side
 }
+
+interface PromptSection { name: string; text: string }   // Markdown with its own heading
 
 interface AgentMessage { id: string; text: string; images?: ImageRef[] }
 

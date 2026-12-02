@@ -54,14 +54,36 @@ export interface SessionSpec {
   role: 'router' | 'worker';
   /** Omitted: the runtime's default model. */
   model?: ModelRef;
-  /** The system prompt, assembled by the framework. */
-  system: string;
+  /**
+   * The stable system prompt sections, assembled by the framework, stablest first (design 04,
+   * "Prompt assembly"). Send them in this order so prompt caching works.
+   */
+  system: PromptSection[];
+  /**
+   * The volatile sections (current stage, policy facts), rendered from the current state. Call
+   * it before every model request and place the result after `system`, or deliver it as a
+   * mid-conversation system message where the model supports that. A runtime that cannot hook
+   * each request calls it at least at the start of every turn.
+   */
+  context(): Promise<PromptSection[]>;
   /** Host-side tools; `invoke` runs in the framework process. */
   tools: ToolBinding[];
   /** Subset of `capabilities.builtinTools` enabled for this session. */
   builtinTools: string[];
   /** Must be called before every tool call, built-in or host-side. */
   guard: ToolGuard;
+}
+
+/** One section of a system prompt: Markdown that starts with its own heading. */
+export interface PromptSection {
+  /** `base`, `team`, `playbook` in `system`; `stage`, `policy` from `context()`. */
+  name: string;
+  text: string;
+}
+
+/** Joins sections into one prompt text, for runtimes that take a single string. */
+export function renderSections(sections: PromptSection[]): string {
+  return sections.map((s) => s.text.trim()).join('\n\n');
 }
 
 export interface SessionHandle {

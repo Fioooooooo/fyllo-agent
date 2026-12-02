@@ -22,7 +22,7 @@ import type { Lease, Store, StoredEffect } from '../spi/store.js';
 import { createDispatcher, type Dispatcher, type EffectOutcome } from './dispatcher.js';
 import { ulid } from './ids.js';
 import { loadState } from './load.js';
-import { assignmentCard, inputMessage, workerSystemPrompt } from './prompt.js';
+import { assignmentCard, inputMessage, workerContext, workerSystem } from './prompt.js';
 import { reportTool } from './protocol.js';
 
 export interface FrameworkOptions {
@@ -33,6 +33,14 @@ export interface FrameworkOptions {
   playbooks: Playbook[];
   /** Model per role. Omitted: the runtime's default. */
   roles?: { worker?: { model?: ModelRef } };
+  /** Application parts of the agents' system prompts (design 04, "Prompt assembly"). */
+  prompt?: {
+    /**
+     * The team section: Markdown, shown to every worker after the framework's base section and
+     * before the playbook. Communication style, scope, delivery requirements.
+     */
+    team?: string;
+  };
   observers?: Observer[];
   log?: Logger;
   /** Defaults to the system clock. Tests pass a fixed or manual clock. */
@@ -114,6 +122,7 @@ export function createFramework(options: FrameworkOptions): Framework {
   const clock = options.clock ?? (() => new Date());
   const newId = options.newId ?? (() => ulid(clock().getTime()));
   const workerModel = options.roles?.worker?.model;
+  const promptOptions = options.prompt?.team ? { team: options.prompt.team } : {};
   const leaseName = options.lease?.name ?? 'engine';
   const leaseOwner =
     options.lease?.owner ?? `${globalThis.process?.pid ?? 'engine'}-${ulid(Date.now())}`;
@@ -231,7 +240,9 @@ export function createFramework(options: FrameworkOptions): Framework {
       const spec: SessionSpec = {
         key: assignment.session,
         role: 'worker',
-        system: workerSystemPrompt(playbook, ticket),
+        system: workerSystem(playbook, promptOptions),
+        context: async () =>
+          workerContext(playbook, await store.transaction((tx) => tx.tickets.get(ticket.id))),
         tools,
         builtinTools: [],
         guard: allowOnly(tools.map((t) => t.name)),

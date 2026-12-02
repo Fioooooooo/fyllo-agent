@@ -5,7 +5,8 @@ import { fakeRuntime, type Turn } from './fake-runtime.js';
 const spec = (key: string, calls: string[] = []): SessionSpec => ({
   key,
   role: 'worker',
-  system: '',
+  system: [],
+  context: async () => [{ name: 'stage', text: 'now' }],
   builtinTools: [],
   tools: [
     {

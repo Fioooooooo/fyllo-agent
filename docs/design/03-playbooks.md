@@ -210,7 +210,7 @@ spawn_ticket({ playbook: 'bugfix', title: string, brief: string, threads?: Threa
 | Role | Sees |
 |---|---|
 | Router | The catalog: `id`, `description`, `priority` for candidate playbooks (all playbooks when nothing matched) |
-| Worker | Framework base prompt → playbook `instructions` → team sections → current stage with its description and allowed next stages and required evidence → workspace `describe` → environment. Tools: protocol tools + the playbook's `tools` + workspace `hostTools` + allowed `builtinTools`. |
+| Worker | Framework base prompt → team sections → playbook `instructions` and stages → current stage with its description and allowed next stages and required evidence → workspace `describe` → environment. Tools: protocol tools + the playbook's `tools` + workspace `hostTools` + allowed `builtinTools`. |
 
 Stage information is re-rendered on every model request, so it is always current (see [04](04-engine.md), prompt assembly).
 

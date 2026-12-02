@@ -1,6 +1,7 @@
 import type {
   AgentMessage,
   AgentRuntime,
+  PromptSection,
   RuntimeCapabilities,
   RuntimeEvent,
   SessionSpec,
@@ -26,6 +27,8 @@ export interface TurnView {
   /** Messages that started or arrived for this turn (the assignment card, Inputs). */
   messages: AgentMessage[];
   spec: SessionSpec;
+  /** `spec.context()` at the start of the turn: current stage and policy sections. */
+  context: PromptSection[];
   /** Earlier turns of this session. */
   history: TurnRecord[];
 }
@@ -43,6 +46,11 @@ export interface ToolCallRecord {
 export interface TurnRecord {
   messages: AgentMessage[];
   calls: ToolCallRecord[];
+  /**
+   * `spec.context()` per simulated model request: one at the start of the turn and one after
+   * each tool call, as a real model loop would request it.
+   */
+  contexts: PromptSection[][];
   lastText?: string;
   /** No scripted turn was left for this one. */
   unscripted?: boolean;
@@ -152,7 +160,7 @@ export function fakeRuntime(options: FakeRuntimeOptions = {}): FakeRuntime {
     if (session.closed || session.inbox.length === 0) return;
     session.inTurn = true;
     const messages = session.inbox.splice(0);
-    const record: TurnRecord = { messages, calls: [] };
+    const record: TurnRecord = { messages, calls: [], contexts: [] };
     session.turns.push(record);
     emit({ type: 'turn.started', session: session.key });
     if (capabilities.inputConsumed) {
@@ -163,11 +171,13 @@ export function fakeRuntime(options: FakeRuntimeOptions = {}): FakeRuntime {
     const turn = session.script.shift();
     if (!turn) record.unscripted = true;
     const history = session.turns.slice(0, -1);
+    if (!(await requestContext(session, record))) return;
+    const context = record.contexts[0] ?? [];
     let steps: Step[] = [];
     try {
       steps =
         typeof turn === 'function'
-          ? await turn({ messages, spec: session.spec, history })
+          ? await turn({ messages, spec: session.spec, context, history })
           : (turn ?? []);
     } catch (error) {
       // A broken script must not hang the test: record it and end the turn.
@@ -197,6 +207,7 @@ export function fakeRuntime(options: FakeRuntimeOptions = {}): FakeRuntime {
         continue;
       }
       record.calls.push(await callTool(session, step.tool, step.args));
+      if (!(await requestContext(session, record))) return;
     }
 
     session.inTurn = false;
@@ -204,6 +215,24 @@ export function fakeRuntime(options: FakeRuntimeOptions = {}): FakeRuntime {
     if (record.lastText !== undefined) ended.lastText = record.lastText;
     emit(ended);
     if (session.inbox.length > 0) schedule(session);
+  }
+
+  /**
+   * One simulated model request: render the volatile sections. If that fails, the turn fails
+   * like a real request would, with a transient runtime error.
+   */
+  async function requestContext(session: Live, record: TurnRecord): Promise<boolean> {
+    try {
+      record.contexts.push(await session.spec.context());
+      return true;
+    } catch (error) {
+      if (killed) return false;
+      record.failed = `context: ${String(error)}`;
+      session.inTurn = false;
+      emit({ type: 'error', session: session.key, transient: true, message: record.failed });
+      if (session.inbox.length > 0) schedule(session);
+      return false;
+    }
   }
 
   async function callTool(session: Live, tool: string, args: unknown): Promise<ToolCallRecord> {

@@ -112,6 +112,12 @@ A message is never posted twice: if the same text (after the `maxWords` cut, ign
 
 `maxWords` counts words with `Intl.Segmenter`. Chinese and Japanese are counted per dictionary word, so 100 words is roughly 150–250 characters.
 
+## What the worker sees
+
+The worker's system prompt has the framework's base rules, your team section (`createFramework({ prompt: { team } })`), and then the playbook: its `description`, `instructions`, every stage with its next stages and required evidence, the word limit and the ack policy. Before every model request the framework adds the current stage, the stages allowed next with the evidence each still needs, and who asked for the work.
+
+So `instructions` doesn't need to repeat the stage map or the evidence rules. Use it for what the stages can't say: how to do the work, what to check, what a good result looks like, and when to give up.
+
 ## Versioning
 
 Bump `version` on every change. Each ticket records the version it was accepted under in its Mandate.

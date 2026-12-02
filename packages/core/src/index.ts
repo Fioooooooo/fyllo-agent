@@ -70,6 +70,7 @@ export type {
   AgentRuntime,
   JsonSchema,
   ModelRef,
+  PromptSection,
   RuntimeCapabilities,
   RuntimeEvent,
   SessionHandle,
@@ -78,6 +79,7 @@ export type {
   ToolGuard,
   ToolResult,
 } from './spi/runtime.js';
+export { renderSections } from './spi/runtime.js';
 export type { OutboundMessage, SendResult, Source, SourceContext } from './spi/source.js';
 export type {
   EffectQueue,
