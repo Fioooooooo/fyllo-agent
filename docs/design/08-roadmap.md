@@ -19,6 +19,20 @@ Design the SPI against real use, not in the abstract. Each milestone ships somet
 | M6 | **Linking** | `spawn_ticket`, parent/child, the incident → bug fix flow. | An incident with a code cause produces a linked bug-fix PR |
 | Later | | Router for chat requests at scale; router rotation tuning; LLM watchdog playbook; PRD and task-breakdown playbooks; more Sources (Confluence, Jira, meeting transcripts); multi-instance engine. | |
 
+### M1 sub-steps
+
+Each step is reviewed and committed on its own.
+
+1. Settle the M0 choices and the durability rules (design v0.5).
+2. Durability: store contract suite; SQLite store; effect retries, backoff, `Later` and `PermanentError`; the outbox and message ledger; the engine lease.
+3. Recovery on start, runtime-error retries, the stored disposition log, crash tests (one kills a real process).
+4. Protocol tools `ack`, `read`, `handback`; prompt assembly in sections.
+5. `ModelClient`, the loop helper, a scripted `ModelClient`, the `ModelClient` contract suite.
+6. `@fyllo-agent/runtime-ai-sdk`.
+7. `@fyllo-agent/store-postgres`.
+
+**Open:** which milestone builds the router. M2 and M3 need it for `candidate` matches (an issue comment that mentions the agent) and for `handback`; until then those Triggers wait in their Thread's batch.
+
 ## Testing strategy
 
 | Level | What | How |
@@ -57,6 +71,7 @@ DeepSeek's paper reported completion times but not attention, the thing the desi
 | 7 | One repository or many? Monorepo? | GitHub Source config, workspace provisioning |
 | 8 | Who owns the framework's deployment and its credentials? | Safety review before M5 |
 | 9 | ~~Name of the framework~~ **Resolved:** Fyllo, packages `@fyllo-agent/*` | Packages |
+| 10 | Which milestone builds the router (M2 or M3)? | Candidate matches and `handback` until then |
 
 ## Where to look in DeepSeek's prototype
 

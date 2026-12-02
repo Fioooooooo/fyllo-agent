@@ -127,7 +127,7 @@ interface TriggerInput {
   text: string;                       // human-readable body (may be long; the framework caps it in cards)
   at: Date;
   replyTo: ChannelAddress[];
-  data?: Record<string, unknown>;     // structured payload for playbook match/correlate (labels, severity, service…)
+  data?: Record<string, unknown>;     // structured payload for playbook match/correlate (labels, severity, service…); JSON values and Dates only
   links?: ThreadRef[];                // threads this event references (correlation, adds context only)
   approval?: { approvalId: string; decision: 'approve' | 'deny'; comment?: string }; // from interactive messages
 }
@@ -154,6 +154,7 @@ type SendResult =
 4. Put routing-relevant facts in `data` (labels, severity, service) so playbooks can match without an LLM.
 5. Webhooks give freshness; a reconcile poll gives completeness. Use both when the system allows.
 6. Raise `TransientError` for retryable failures and `PermanentError` for invalid input. Return `gone: true` when a destination is deleted or locked.
+7. Make `send` idempotent on `msg.id`. After a crash between a successful `send` and the framework recording it, the framework calls `send` again with the same message. If the target system has no idempotency key, check for the message before posting (for example a hidden marker with the id in the comment body).
 
 ## Gate
 
@@ -164,7 +165,6 @@ interface Gate {
 
 interface GateContext {
   threadHasLiveTicket: boolean;
-  sourceConfig: unknown;
 }
 
 type Admission =
@@ -183,7 +183,7 @@ allowlistGate({
 })
 ```
 
-The Gate is pure and synchronous. It cannot call an LLM or the network.
+The Gate is pure and synchronous. It cannot call an LLM or the network. It gets its configuration when it is constructed (as `allowlistGate` does), so the engine passes no configuration in `GateContext`.
 
 ## AgentRuntime
 
@@ -221,7 +221,7 @@ interface RuntimeCapabilities {
 interface SessionSpec {
   key: string;                         // 'router:7', 'worker:<ticketId>'
   role: 'router' | 'worker';
-  model: { provider: string; id: string; effort?: string };
+  model?: { provider: string; id: string; effort?: string };   // omitted: the runtime's default
   system: PromptSection[];             // assembled by the framework (see 04)
   tools: ToolBinding[];                // host-side tools; invoke() runs in the framework process
   builtinTools: string[];              // subset of capabilities.builtinTools enabled for this session
@@ -249,6 +249,8 @@ type ToolGuard = (call: { session: string; tool: string; args: unknown }) =>
 - `send` must be idempotent: deduplicate by `msg.id` against the session's history.
 - Without `inputConsumed`, the framework treats every Input delivered before `turn.ended` as consumed at turn end.
 - Without `resume`, the framework recreates the session on restart and sends a recovery note built from the stored Ticket ([04](04-engine.md)).
+
+**Decision:** the worker's model is resolved in this order: the playbook's `model`, then `roles.worker.model`, then the runtime's default. When none is set, `SessionSpec.model` is omitted. A runtime without a default model refuses `openSession` with `PermanentError`, which parks the `launch` effect and shows on the Ticket as Attention.
 
 **Two kinds of runtime**
 
@@ -359,15 +361,20 @@ Risk levels and what the engine does with them are defined in [05](05-safety.md)
 interface Store {
   /** Serializable unit of work. Effects enqueued inside commit with the domain changes. */
   transaction<T>(fn: (tx: Tx) => Promise<T>): Promise<T>;
-  /** Single active engine: a lease (e.g. Postgres advisory lock). */
-  acquireLease(name: string): Promise<Disposable>;
+  /** Single active engine. Resolves once this owner holds the lease (standby until then). */
+  acquireLease(name: string, options: { owner: string; ttlMs: number; signal?: AbortSignal }): Promise<Lease>;
   close(): Promise<void>;
+}
+
+interface Lease extends Disposable {
+  /** Resolves when the lease is lost (taken over after a missed renewal). */
+  readonly lost: Promise<void>;
 }
 
 interface Tx {
   triggers: Repo<Trigger>;
   threads: Repo<Thread>;
-  tickets: Repo<Ticket>;
+  tickets: Repo<Ticket> & { listOpen(): Promise<Ticket[]> };
   decisions: Repo<Decision>;
   approvals: Repo<Approval>;
   effects: EffectQueue;
@@ -376,6 +383,12 @@ interface Tx {
 ```
 
 **Decision:** domain records are stored as JSON documents plus a few indexed columns for working sets (open tickets, pending effects, subscribed threads), as DeepSeek did. Schema migrations are part of the store package.
+
+**Decision:** documents contain only JSON values and `Date`s. Core exports one codec (`encodeDocument` / `decodeDocument`) that tags Dates, and every store, including the in-memory one, round-trips documents through it. A store therefore fails the same way on data that isn't JSON, whichever store a test uses. A Source's `TriggerInput.data` must follow the same rule.
+
+**Decision: the lease.** One engine is active at a time. `acquireLease` waits until the lease is free or expired, takes it, and renews it every `ttlMs / 3` (default ttl 15 s). Stores **fence** writes: once another owner has taken the lease, every write transaction of the old owner fails, so an engine that stalled (a long GC pause, a suspended VM) and wakes up cannot commit. When the lease is lost, the engine stops its Sources and its effect dispatcher, emits `health: error`, and `lost` resolves; the application should exit and let its supervisor restart it. After a crash, the next engine takes over once the old lease expires (at most one ttl). SQLite implements the lease as a row with an expiry; Postgres as an advisory lock on a dedicated connection.
+
+A shared **contract test suite** in `@fyllo-agent/testing` checks every store: document round trips (including Dates), rollback, the effect queue rules ([04](04-engine.md#durability-the-effect-queue)), `listOpen`, and the lease with fencing.
 
 ## Observers
 
@@ -401,5 +414,8 @@ Uses: audit log, metrics, the panel, an LLM watchdog later.
 | Class | Meaning | Engine behaviour |
 |---|---|---|
 | `TransientError` | Network, rate limit, 5xx, timeout | Retry with backoff; health error after 3 consecutive failures |
-| `Later` | Not now (Source paused, rate window) | Reschedule without counting a failure |
-| `PermanentError` | Invalid input, not found, forbidden | No retry; recorded on the effect and surfaced as Attention when it affects a Ticket |
+| `Later` | Not now (Source paused, rate window). Optional `retryAfterMs` (default 30 s) | Reschedule without counting a failure |
+| `PermanentError` | Invalid input, not found, forbidden | No retry; the effect is parked with its error and surfaced as Attention when it affects a Ticket |
+| Any other error | Unknown | Treated as `TransientError` |
+
+A `SendResult` with `ok: false` maps to these: `retry: true` is transient; `retry: false` or `gone: true` is permanent.

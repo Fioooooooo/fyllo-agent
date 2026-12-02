@@ -40,12 +40,12 @@ A Trigger always lands in its Threads first. If a live Ticket subscribes to a Th
 | **Stage** | A playbook milestone the Ticket is in | Changes only through a validated Report: an allowed transition, with required evidence. |
 | **Assignment** | The binding of a Ticket to one worker session | `pending → running → ended`. A Ticket has several over time (retry, restart). |
 | **Input** | Something delivered to a worker: a fanned-out Trigger, an approval result, an action result, a note, a recovery note | Stored before delivery. Marked consumed when the runtime reports it. Never delivered twice to the same Assignment. |
-| **Report** | A worker's structured statement: `progress`, `ready`, `blocked`, `failed`, `dropped`, plus stage, evidence, an optional message to people, an optional question | The only way a worker changes its Ticket's state. |
+| **Report** | A worker's structured statement: `progress`, `ready`, `blocked`, `failed`, `dropped`, plus stage, evidence, an optional message to people, an optional question | The only way a worker changes its Ticket's state. `ready` means the work waits for a person (review, merge, a decision on a result); work that needs no person reports `progress` or moves to a terminal stage. |
 | **Evidence** | A named artifact attached to a Ticket (repro log, test result, query output, root cause) | Required evidence names come from the stage spec. Stored or linked, never only in a transcript. |
 | **Subscription** | A many-to-many link between Tickets and Threads, of kind `owner` or `context` | A Trigger on a subscribed Thread is delivered to every live subscribing Ticket. A human Trigger on an `owner` Thread belongs to that Ticket and can resume it; on a `context` Thread it is delivered and still goes through the Gate. `owner` comes from the accept, correlation, and threads the work itself creates (its PR); `follow_thread` adds `context`. A subscription grants context, never authority. |
 | **Approval** | A request for a person's decision on a specific action (exact tool + arguments) or stage transition | Bound to those exact arguments. Only approvers allowed by the playbook can decide. Has a timeout. The framework executes the approved action itself. |
-| **Attention** | Anything waiting on a person: a question, an approval, a review, a blocked or failed ticket | What the panel and notifications show first. |
-| **Effect** | A durable side effect queued in the same transaction as the decision that caused it | Retried with backoff. Idempotent by `(kind, key)`. See [04](04-engine.md). |
+| **Attention** | Anything waiting on a person: a question, an approval, a review, a blocked or failed ticket, an effect of the ticket that failed | What the panel and notifications show first. |
+| **Effect** | A durable side effect queued in the same transaction as the decision that caused it | Retried with backoff. Idempotent by `(kind, key)`. A failure that won't go away is recorded on its Ticket as Attention. See [04](04-engine.md#durability-the-effect-queue). |
 
 ## The nine questions and v1's answers
 
@@ -85,8 +85,8 @@ Derived `activity`. The first matching row wins:
 |---|---|
 | `needs_person/approval` | An Approval is pending |
 | `needs_person/answer` | The latest Report has an open question |
-| `needs_person/review` | The latest Report is `ready` and the playbook expects a human action (review, merge) |
-| `needs_person/blocked` | The latest Report is `blocked` or `failed` and no human Input has arrived since |
+| `needs_person/review` | The latest Report is `ready` and no human Input has arrived since |
+| `needs_person/blocked` | The latest Report is `blocked` or `failed`, or one of the Ticket's effects failed ([04](04-engine.md#durability-the-effect-queue)), and no human Input has arrived since |
 | `queued` | No running Assignment and waiting for a slot |
 | `idle` | The worker ended its turn without open work and is waiting for a Trigger |
 | `working` | Otherwise |

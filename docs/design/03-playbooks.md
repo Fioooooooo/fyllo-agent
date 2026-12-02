@@ -95,7 +95,7 @@ interface CommunicationPolicy {
   ack: 'worker' | 'template' | 'none';      // who acknowledges a new ticket (inferred work defaults to 'none')
   ackTemplate?: (t: TicketInfo) => string;
   progress: 'none' | 'stage';               // 'stage': one short message per stage change (use sparingly)
-  maxWords: number;                         // hard cap for chat messages (default 100)
+  maxWords: number;                         // hard cap for chat messages (default 100); see "Message length"
   channel?: 'origin' | ChannelAddress;      // default: the conversation that started the ticket
 }
 ```
@@ -150,8 +150,13 @@ The engine validates every report:
 3. If `stages[stage].approval` is set, an Approval is requested and the stage changes only once it is approved.
 4. Entering a `terminal` stage ends the ticket with that outcome.
 5. `message` is posted only when `state` is `ready`, `blocked` or `failed`, a `question` is present, or `communication.progress = 'stage'` and the stage changed. It is truncated to `maxWords`.
+6. A message identical to one already sent to the same channel for this ticket is not posted again. The report is still accepted, and the reply tells the worker the message was already sent. This keeps a worker that repeats itself after a recovery from messaging people twice.
 
 Because of rule 1, "stage" is reliable data. The panel shows "bugfix #123: reproduced" without anyone reading a transcript.
+
+**Report states.** `ready` means the work waits for a person: review a PR, merge, act on a diagnosis. On an open ticket it always shows as `needs_person/review` until a person writes. Work that needs no person reports `progress`, or moves to a terminal stage, which ends the ticket.
+
+**Message length.** `maxWords` counts words with `Intl.Segmenter`. Text without spaces (Chinese, Japanese) is counted per dictionary word, so 100 words of Chinese is roughly 150–250 characters. Counts can shift slightly between Node.js (ICU) versions. A separate `maxChars` cap may be added when a chat Source needs one.
 
 ## Actions and approvals
 

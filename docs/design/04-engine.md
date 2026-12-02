@@ -70,6 +70,8 @@ interface Transition {
 | `ToolCallGuarded(call)` | the runtime guard (returns allow / deny / pending-approval) |
 | `ApprovalDecided(approvalId, decision, actor)` | an approval Trigger or the panel |
 | `ActionExecuted(approvalId, result)` | the effect dispatcher |
+| `MessageSent(message)`, `EffectFailed(effect, error, permanent)` | the effect dispatcher: a message went out; an effect of a ticket failed for good or 3 times in a row |
+| `Recover(ticket)` | the shell on start, once per open ticket |
 | `AssignmentStarted`, `InputConsumed`, `TurnEnded`, `RuntimeError`, `UsageReported` | runtime events |
 | `Tick(now)` | timer: eval deadlines, stall checks, approval expiry, limits |
 | `Stop(ticket, actor)`, `Retry(ticket)`, `Pause()`, `Resume()` | panel / admin API |
@@ -85,7 +87,7 @@ interface Transition {
 7. **Launch.** When a slot is free ([Scheduling](#scheduling)): prepare the workspace, open the worker session, send the **assignment card** as the first message.
 8. **Work.** Inputs are delivered as they arrive (`steer` if supported). Tool calls go through the guard. Reports update stage, evidence and attention.
 9. **Talk.** Messages go through the outbox to the Ticket's channels, in order.
-10. **End.** A terminal stage, `endOn`, `dropped`, a stop, or giving up after failure ends the Ticket: `onEnd` hook, release the workspace (keep or destroy per outcome), close the session after a grace period. Subscriptions are kept for resume, and expire after a configurable window (default 14 days).
+10. **End.** A terminal stage, `endOn`, `dropped`, a stop, or giving up after failure ends the Ticket: `onEnd` hook, release the workspace (keep or destroy per outcome), close the session when the current turn ends (immediately if no turn is running; there is no grace period). Subscriptions are kept for resume, and expire after a configurable window (default 14 days).
 
 ## The router
 
@@ -191,7 +193,7 @@ create table effect (
   seq         bigint not null,      -- monotonic insertion order
   generation  int not null default 0, -- bumped when the row is re-enqueued (coalescing)
   attempts    int not null default 0,
-  due_at      timestamptz not null,
+  due_at      timestamptz,          -- null: parked after a permanent failure
   last_error  text,
   primary key (kind, key)
 );
@@ -200,16 +202,25 @@ create table effect (
 Dispatcher rules (from DeepSeek's `effects.ts`):
 - Enqueue is an UPSERT: re-enqueueing the same `(kind, key)` coalesces and bumps `generation`.
 - On success, the row is deleted only if `generation` is unchanged, so a newer enqueue is never lost.
-- `Later` reschedules without counting a failure. `TransientError` backs off with `min(max, base·2^attempts)`. `PermanentError` parks the row with its error.
-- Per-kind concurrency limits. `order_key` makes effects run head-of-line (messages to one channel for one ticket, router relays).
-- Health turns to `error` after 3 consecutive failures of one item.
+- `Later` reschedules after its `retryAfterMs` (default 30 s) without counting a failure. `TransientError`, and any error that isn't one of the three classes, backs off with `min(5 min, 1 s·2^attempts)` and retries without a limit. `PermanentError` parks the row (`due_at` null) with its error.
+- **Decision:** a parked row **releases its `order_key`**: later effects with the same key still run. One undeliverable message must not silence a ticket on its channel; the failure itself is visible as Attention (below).
+- **Decision:** when an effect that belongs to a ticket is parked, or fails 3 times in a row, the dispatcher submits `EffectFailed`. The ticket records the failure and shows `needs_person/blocked` until a person's Input arrives or the ticket ends. Each such failure also emits a `health` event (`degraded` after 3 transient failures, `error` when parked).
+- Per-kind concurrency limits. `order_key` makes effects run head-of-line: messages to one channel for one ticket (`<ticket>:<source>:<target>`), router relays, and a worker session's effects (`<ticket>:session`: `launch`, `deliver_input` and `close_session` share it, so an Input never reaches a worker before its assignment card).
+- The dispatcher wakes itself at the earliest `due_at` in the table, and whenever a commit enqueues effects.
+
+### The outbox
+
+`send_message` effects are the outbox. Each message has a framework-generated id that stays the same across retries, and Sources are idempotent on it ([02](02-spi.md#source)). The dispatcher can still call `send` twice for one message, after a crash between `send` returning and the row being deleted; the Source's idempotency makes that harmless.
+
+- **Decision:** every message a ticket queues is recorded in the ticket's **message ledger** (id, channel, text, status `queued`). When `send` succeeds, the dispatcher submits `MessageSent` and the entry becomes `sent`; a parked message becomes `failed`. The ledger feeds the recovery note, the panel and the attention metrics ([08](08-roadmap.md#measuring-what-the-design-claims)).
+- **Decision:** a report's message identical to a `queued` or `sent` ledger entry for the same channel is not posted again ([03](03-playbooks.md#stages-evidence-and-reports), rule 6).
 
 ## Recovery
 
-On start, after taking the lease:
+On start, after taking the lease ([02](02-spi.md#store)):
 
 1. Effects resume from the table.
-2. Assignments that were `running` end with `host_restart`. A new Assignment starts with a **recovery note**: "The host restarted during your turn. Check your workspace, git state and the external systems before repeating any outside action." Workers are told about their last report and their unconsumed Inputs.
+2. Assignments that were `running` end with `host_restart`. A new Assignment starts with a **recovery note**: "The host restarted during your turn. Check your workspace, git state and the external systems before repeating any outside action." Workers are told about their last report, the messages already sent to people (from the ledger), and their unconsumed Inputs. `pending` Assignments keep their queued `launch` effect.
 3. Approved-but-not-executed actions are executed only if the tool has an `idempotencyKey`. Otherwise they become Attention ("approved action may or may not have run; confirm").
 4. Evaluations in progress requeue.
 5. Sources restart from their stored cursors. Reconcile polls catch missed webhooks.
