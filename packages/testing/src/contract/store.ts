@@ -139,6 +139,17 @@ export function storeContract(name: string, create: () => Promise<StoreUnderTest
         expect(row?.dueAt).toBeInstanceOf(Date);
       });
 
+      test('notBefore delays a row; it is stored as dueAt', async () => {
+        const store = await open();
+        await store.transaction((tx) =>
+          tx.effects.enqueue([{ ...send('a'), notBefore: at(30) }, send('b')], T0),
+        );
+        expect(keys(await due(store))).toEqual(['b']);
+        const [row] = await due(store, at(30));
+        expect(row).toMatchObject({ key: 'a', dueAt: at(30) });
+        expect(row).not.toHaveProperty('notBefore');
+      });
+
       test('rows come out in seq order; limit applies', async () => {
         const store = await open();
         await store.transaction((tx) => tx.effects.enqueue([send('a'), send('b')], T0));

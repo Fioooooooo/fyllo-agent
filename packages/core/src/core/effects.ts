@@ -21,6 +21,8 @@ interface EffectOf<K extends string, P> {
   kind: K;
   key: string;
   orderKey?: string;
+  /** Not due before this time (e.g. a relaunch after backoff). Default: due at enqueue. */
+  notBefore?: Date;
   payload: P;
 }
 

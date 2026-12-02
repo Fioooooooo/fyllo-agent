@@ -72,9 +72,10 @@ export type StoredEffect = Effect & {
 
 export interface EffectQueue {
   /**
-   * UPSERT by `(kind, key)`. A new row is due at `now`. Re-enqueueing an existing row keeps
+   * UPSERT by `(kind, key)`. A new row is due at `now`, or at the effect's `notBefore`.
+   * The stored row has no `notBefore`; it becomes `dueAt`. Re-enqueueing an existing row keeps
    * its `seq`, replaces its payload, bumps its `generation`, resets `attempts` and
-   * `lastError`, and makes it due at `now`, even when it was parked.
+   * `lastError`, and makes it due again (at `now` or `notBefore`), even when it was parked.
    */
   enqueue(effects: Effect[], now: Date): Promise<void>;
   /**

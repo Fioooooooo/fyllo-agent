@@ -88,13 +88,14 @@ Derived `activity`. The first matching row wins:
 | `needs_person/answer` | The latest Report has an open question |
 | `needs_person/review` | The latest Report is `ready` and no human Input has arrived since |
 | `needs_person/blocked` | The latest Report is `blocked` or `failed` and no human Input has arrived since |
+| `idle` | The pending Assignment waits for the next Input (after a host restart) |
 | `queued` | No running Assignment and waiting for a slot |
 | `idle` | The worker ended its turn without open work and is waiting for a Trigger |
 | `working` | Otherwise |
 
 ### Assignment
 
-`pending → running → ended(reason)`. Reasons: `ticket_ended`, `retry`, `host_restart`, `limit_exceeded`, `stopped`. Only the engine ends an Assignment. A runtime error marks the Ticket `failed` after transient retries are used up ([04](04-engine.md)).
+`pending → running → ended(reason)`. A `pending` Assignment launches at once, or, after a host restart while the worker was idle, when the next Input arrives. Reasons: `ticket_ended`, `retry`, `host_restart`, `limit_exceeded`, `stopped`. Only the engine ends an Assignment. A runtime error marks the Ticket `failed` after transient retries are used up ([04](04-engine.md)).
 
 ### Approval
 

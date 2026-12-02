@@ -208,7 +208,7 @@ function txOver(d: Data): Tx {
     decisions: repo(d.decisions),
     effects: {
       async enqueue(effects, now) {
-        for (const effect of effects) {
+        for (const { notBefore, ...effect } of effects) {
           const existing = read(rowId(effect));
           if (!existing) d.seq += 1;
           write({
@@ -216,7 +216,7 @@ function txOver(d: Data): Tx {
             seq: existing?.seq ?? d.seq,
             generation: existing ? existing.generation + 1 : 0,
             attempts: 0,
-            dueAt: now,
+            dueAt: notBefore ?? now,
           } as StoredEffect);
         }
       },

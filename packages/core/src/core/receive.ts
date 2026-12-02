@@ -2,13 +2,14 @@ import type { TicketId } from '../domain/common.js';
 import type { Disposition } from '../domain/events.js';
 import type { Admission } from '../domain/gate.js';
 import type { Playbook } from '../domain/playbook.js';
-import { type Assignment, type Input, type Ticket, ticketInfo } from '../domain/ticket.js';
+import { type Input, type Ticket, ticketInfo } from '../domain/ticket.js';
 import type { Trigger } from '../domain/trigger.js';
 import { documentProblem } from '../spi/codec.js';
 import type { TransitionBuilder } from './builder.js';
 import type { Command } from './commands.js';
 import { sessionOrderKey } from './effects.js';
 import { titleFrom } from './text.js';
+import { addAssignment, queueLaunch, wakeIfWaiting } from './worker.js';
 
 type Receive = Extract<Command, { type: 'Receive' }>;
 
@@ -113,6 +114,7 @@ function deliverTrigger(b: TransitionBuilder, ticketId: TicketId, trigger: Trigg
     consumed: false,
   };
   ticket.inputs.push(input);
+  wakeIfWaiting(b, ticket);
   const running = ticket.assignments.find((a) => a.status === 'running');
   if (running) {
     // Inputs for a pending Assignment are delivered when it starts.
@@ -156,13 +158,6 @@ function startTicket(
 
   const id = b.env.newId();
   const title = titleFrom(trigger.text);
-  const assignment: Assignment = {
-    id: b.env.newId(),
-    session: `worker:${id}`,
-    status: 'pending',
-    inTurn: false,
-    createdAt: b.env.now,
-  };
   const primary = trigger.threads[0] as Trigger['threads'][number];
   const ticket: Ticket = {
     id,
@@ -182,7 +177,7 @@ function startTicket(
     data: structuredClone(trigger.data ?? {}),
     threads: [{ thread: primary, kind: 'owner' }],
     channels: structuredClone(trigger.replyTo),
-    assignments: [assignment],
+    assignments: [],
     inputs: [],
     reports: [],
     evidence: [],
@@ -191,6 +186,7 @@ function startTicket(
     createdAt: b.env.now,
   };
   b.addTicket(ticket);
+  const assignment = addAssignment(b, ticket);
   b.thread(primary).subscriptions.push({ ticket: id, kind: 'owner' });
 
   const decision = b.decide({
@@ -212,12 +208,7 @@ function startTicket(
   if (communication.ack === 'template' && communication.ackTemplate) {
     b.sendToTicket(ticket, communication.ackTemplate(ticketInfo(ticket)), communication.maxWords);
   }
-  b.effect({
-    kind: 'launch',
-    key: assignment.id,
-    orderKey: sessionOrderKey(id),
-    payload: { ticket: id, assignment: assignment.id },
-  });
+  queueLaunch(b, ticket, assignment);
   b.event({ type: 'ticket.created', ticket: ticketInfo(ticket) });
 }
 

@@ -21,7 +21,10 @@ export function activityOf(ticket: Ticket): Activity | null {
     if (latest.state === 'blocked' || latest.state === 'failed') return 'needs_person/blocked';
   }
   const running = ticket.assignments.find((a) => a.status === 'running');
-  if (!running) return 'queued';
+  if (!running) {
+    const pending = ticket.assignments.find((a) => a.status === 'pending');
+    return pending?.waitsForInput ? 'idle' : 'queued';
+  }
   if (!running.inTurn) return 'idle';
   return 'working';
 }

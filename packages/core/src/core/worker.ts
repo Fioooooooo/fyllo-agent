@@ -19,6 +19,43 @@ export function liveAssignment(ticket: Ticket): Assignment | undefined {
   return ticket.assignments.find((a) => a.status !== 'ended');
 }
 
+/** Adds a pending Assignment on the ticket's worker session. */
+export function addAssignment(b: TransitionBuilder, ticket: Ticket): Assignment {
+  const assignment: Assignment = {
+    id: b.env.newId(),
+    session: `worker:${ticket.id}`,
+    status: 'pending',
+    inTurn: false,
+    createdAt: b.env.now,
+  };
+  ticket.assignments.push(assignment);
+  return assignment;
+}
+
+/** Queues the effect that opens the session and sends the assignment card. */
+export function queueLaunch(
+  b: TransitionBuilder,
+  ticket: Ticket,
+  assignment: Assignment,
+  notBefore?: Date,
+): void {
+  b.effect({
+    kind: 'launch',
+    key: assignment.id,
+    orderKey: sessionOrderKey(ticket.id),
+    payload: { ticket: ticket.id, assignment: assignment.id },
+    ...(notBefore ? { notBefore } : {}),
+  });
+}
+
+/** An Input arrived: launch an Assignment that was waiting for one. */
+export function wakeIfWaiting(b: TransitionBuilder, ticket: Ticket): void {
+  const live = liveAssignment(ticket);
+  if (live?.status !== 'pending' || !live.waitsForInput) return;
+  delete live.waitsForInput;
+  queueLaunch(b, ticket, live);
+}
+
 /** The launch effect opened the session and sent the assignment card: deliver queued Inputs. */
 export function assignmentStarted(b: TransitionBuilder, cmd: Of<'AssignmentStarted'>): void {
   const ticket = openTicket(b, cmd.ticket);
@@ -30,8 +67,13 @@ export function assignmentStarted(b: TransitionBuilder, cmd: Of<'AssignmentStart
   assignment.status = 'running';
   assignment.startedAt = b.env.now;
   assignment.inTurn = true; // the assignment card starts the first turn
-  for (const input of ticket.inputs) {
-    if (input.assignment || input.consumed) continue;
+  // Recovery notes go first, so the worker reads them before anything that waited.
+  const waiting = ticket.inputs.filter((i) => !i.assignment && !i.consumed);
+  const ordered = [
+    ...waiting.filter((i) => i.kind === 'recovery'),
+    ...waiting.filter((i) => i.kind !== 'recovery'),
+  ];
+  for (const input of ordered) {
     input.assignment = assignment.id;
     b.effect({
       kind: 'deliver_input',

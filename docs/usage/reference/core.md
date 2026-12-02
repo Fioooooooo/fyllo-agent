@@ -48,6 +48,8 @@ If an engine stalls past `ttlMs` (a long pause, a suspended VM) and another engi
 
 `stop()` while `start()` is still waiting for the lease makes `start()` reject.
 
+**Recovery on start.** After taking the lease, and before starting the Sources, the engine recovers every open ticket whose worker was running when the process stopped (crash or normal restart). The old Assignment ends with `host_restart`, and the worker gets a new session with the assignment card and then a **recovery note**: what happened, a reminder to check outside state before repeating any action, its last report, and the messages people already received. Inputs the old session never consumed are delivered again after the note. A worker that was mid-turn is relaunched at once; an idle worker is relaunched when its next Input arrives. Queued effects (messages, deliveries) simply continue from the store.
+
 What the engine does for you:
 
 - Every event from a Source, runtime event and tool call becomes a **command**. Commands run one at a time: load state, `decide`, commit.
@@ -56,7 +58,7 @@ What the engine does for you:
 - Launching a worker opens a session `worker:<ticketId>` with a system prompt (base rules, your playbook's `instructions`, the stages) and the `report` tool, then sends the **assignment card**: JSON with the ticket, the originating Trigger and attached evidence.
 - Follow-up Inputs reach the worker as JSON messages `{ "input": { id, kind, trigger, from, text } }`.
 
-> **Current limits (M1 in progress):** no recovery after a restart yet; no router (Triggers that need one wait on their Thread, and the parked `router_relay` effect reports `health: error`). The system prompt is a placeholder until prompt assembly.
+> **Current limits (M1 in progress):** a runtime error is only logged; no router (Triggers that need one wait on their Thread, and the parked `router_relay` effect reports `health: error`). The system prompt is a placeholder until prompt assembly.
 
 ## Domain types
 
@@ -77,8 +79,8 @@ What the engine does for you:
 | `EffectFailure` | `{ kind, key, error, permanent, at, resolvedAt? }`: an effect of the ticket that was parked (`permanent`) or failed 3 times in a row |
 | `TicketInfo` | Read-only view for your code: `{ id, title, playbook, playbookVersion, stage, status, outcome?, data }`. `ticketInfo(ticket)` builds one. |
 | `Mandate` | What an accept granted: playbook and version, strength, actor, source, `matchedBy`, scope |
-| `Assignment` | Binding of a ticket to a worker session: `status` (`pending → running → ended`), `inTurn` |
-| `Input` | Something delivered to a worker (a Trigger on its thread, later approval results and notes) |
+| `Assignment` | Binding of a ticket to a worker session: `status` (`pending → running → ended`), `inTurn`, `endReason`, and `waitsForInput` (pending, launches when the next Input arrives) |
+| `Input` | Something delivered to a worker: `kind` is `trigger` (a Trigger on its thread) or `recovery` (a recovery note); approval results and notes come later |
 | `ReportInput` | Arguments of the `report` tool: `{ state, stage?, evidence?, summary, message?, question? }` |
 | `Report`, `Evidence`, `EvidenceInput` | Accepted reports and attached evidence |
 | `Decision` | The outcome for a Trigger that went through the Gate: `kind` is `accept`, `attach`, `ignore`, `stop`, `unavailable` or `would_accept` |
@@ -297,9 +299,9 @@ const transition = decide(state, command, env);
 - `decide` is pure: no I/O, and the same `state`, `command` and `env` always give the same transition. It never mutates `state`.
 - `State` is `{ config: { gate, playbooks }, triggers, threads, tickets }`, a snapshot holding what the command needs. A record missing from a map is treated as not existing.
 - `Env` is `{ now: Date; newId(): string }`.
-- `Command`: `Receive`, `AssignmentStarted`, `TurnStarted`, `TurnEnded`, `InputConsumed`, `WorkerReported`, `MessageSent`, `EffectFailed`, `EffectRecovered`.
+- `Command`: `Receive`, `AssignmentStarted`, `TurnStarted`, `TurnEnded`, `InputConsumed`, `WorkerReported`, `Recover`, `MessageSent`, `EffectFailed`, `EffectRecovered`.
 - `parseReportInput(args)` checks untrusted `report` arguments; `reportInputSchema` is their JSON Schema.
-- `Effect` kinds: `launch`, `deliver_input`, `send_message`, `close_session`, `router_relay`. Each has a `key` (idempotency, unique per kind) and an optional `orderKey` (effects with the same `orderKey` run in order). `launch`, `deliver_input` and `close_session` of one ticket share the `orderKey` `<ticket>:session`.
+- `Effect` kinds: `launch`, `deliver_input`, `send_message`, `close_session`, `router_relay`. Each has a `key` (idempotency, unique per kind) and an optional `orderKey` (effects with the same `orderKey` run in order). `launch`, `deliver_input` and `close_session` of one ticket share the `orderKey` `<ticket>:session`. An optional `notBefore` delays an effect; stores save it as `dueAt`.
 
 ### What `Receive` does
 
@@ -314,7 +316,8 @@ const transition = decide(state, command, env);
 
 | Command | Effect on the Ticket |
 |---|---|
-| `AssignmentStarted` | Pending Assignment → running, in its first turn; Inputs that arrived meanwhile are delivered |
+| `AssignmentStarted` | Pending Assignment → running, in its first turn; Inputs that arrived meanwhile are delivered, recovery notes first |
+| `Recover` | The running Assignment ends with `host_restart`; a new one gets a recovery note and launches now (worker was mid-turn) or when the next Input arrives (worker was idle) |
 | `TurnStarted` / `TurnEnded` | Track whether a turn is in progress. `TurnEnded` stores the worker's last text, and closes the session if the Ticket ended during the turn |
 | `InputConsumed` | Marks one Input consumed (`TurnEnded` with `consumeDelivered: true` marks all delivered ones, for runtimes that can't report it) |
 | `MessageSent` | Marks a ledger entry `sent`, with the Source's message id. The dispatcher submits it after `Source.send` succeeds |
@@ -331,6 +334,7 @@ What an open Ticket is doing (`null` once it has ended). The first matching rule
 | `needs_person/answer` | The latest report has a `question` and no person has written since |
 | `needs_person/review` | The latest report is `ready` and no person has written since |
 | `needs_person/blocked` | The latest report is `blocked` or `failed` and no person has written since |
+| `idle` | The pending Assignment waits for the next Input (after a restart) |
 | `queued` | No running Assignment |
 | `idle` | Running, between turns |
 | `working` | Otherwise |

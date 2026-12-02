@@ -207,6 +207,7 @@ Dispatcher rules (from DeepSeek's `effects.ts`):
 - **Decision:** when an effect that belongs to a ticket is parked, or fails 3 times in a row, the dispatcher submits `EffectFailed`. The ticket records the failure and shows `needs_person/blocked` until the effect succeeds (`EffectRecovered`), a person's Input arrives, or the ticket ends. Each such failure also emits a `health` event (`degraded` after 3 transient failures, `error` when parked; `ok` on recovery).
 - Per-kind concurrency limits. `order_key` makes effects run head-of-line: messages to one channel for one ticket (`<ticket>:<source>:<target>`), router relays, and a worker session's effects (`<ticket>:session`: `launch`, `deliver_input` and `close_session` share it, so an Input never reaches a worker before its assignment card).
 - The dispatcher wakes itself at the earliest `due_at` in the table, and whenever a commit enqueues effects.
+- An effect may carry `notBefore` (e.g. a relaunch after backoff); it is stored as its `due_at`.
 
 ### The outbox
 
@@ -220,7 +221,8 @@ Dispatcher rules (from DeepSeek's `effects.ts`):
 On start, after taking the lease ([02](02-spi.md#store)):
 
 1. Effects resume from the table.
-2. Assignments that were `running` end with `host_restart`. A new Assignment starts with a **recovery note**: "The host restarted during your turn. Check your workspace, git state and the external systems before repeating any outside action." Workers are told about their last report, the messages already sent to people (from the ledger), and their unconsumed Inputs. `pending` Assignments keep their queued `launch` effect.
+2. Assignments that were `running` end with `host_restart`. A new Assignment gets a **recovery note** (an Input of kind `recovery`): "The host restarted during your turn. Check your workspace, git state and the external systems before repeating any outside action." Workers are told about their last report and the messages already sent to people (from the ledger); Inputs the old session never consumed are delivered again, after the note. `pending` Assignments keep their queued `launch` effect.
+   - **Decision:** only a worker that was **mid-turn** is relaunched at once. A worker that was **idle** (between turns, e.g. waiting for a review) gets a new Assignment that **waits for its next Input** (`waitsForInput`) and launches then, with the note first. Relaunching every idle ticket on each restart would cost a model turn per ticket and could post messages nobody asked for. The ticket's activity stays `idle`.
 3. Approved-but-not-executed actions are executed only if the tool has an `idempotencyKey`. Otherwise they become Attention ("approved action may or may not have run; confirm").
 4. Evaluations in progress requeue.
 5. Sources restart from their stored cursors. Reconcile polls catch missed webhooks.

@@ -86,8 +86,8 @@ export interface Framework {
 
 /**
  * Assembles a Fyllo engine: one active engine per store (the lease); one command queue;
- * effects run after commit, concurrently per `orderKey`, with retries and backoff.
- * Not yet: recovery, the router.
+ * effects run after commit, concurrently per `orderKey`, with retries and backoff; open
+ * tickets recover on start. Not yet: the router.
  */
 export function createFramework(options: FrameworkOptions): Framework {
   const problems = [
@@ -288,6 +288,23 @@ export function createFramework(options: FrameworkOptions): Framework {
     },
   };
 
+  // ── Recovery on start (design 04, "Recovery") ───────────────────────────────
+
+  /**
+   * Every open ticket whose worker was running when the host stopped gets a new Assignment and
+   * a recovery note. Queued effects resume on their own: they are still in the table.
+   */
+  async function recoverTickets(): Promise<void> {
+    const open = await store.transaction((tx) => tx.tickets.listOpen());
+    let recovered = 0;
+    for (const ticket of open) {
+      if (!ticket.assignments.some((a) => a.status === 'running')) continue;
+      await submit({ type: 'Recover', ticket: ticket.id });
+      recovered += 1;
+    }
+    if (recovered > 0) log.info('recovered tickets after a restart', { count: recovered });
+  }
+
   // ── Lease lost: stop, don't write ────────────────────────────────────────────
 
   /** Another engine took over. Writes now fail (fencing); stop everything and say so. */
@@ -379,6 +396,7 @@ export function createFramework(options: FrameworkOptions): Framework {
         ...options.effects,
       });
       runtimeSubscription = runtime.onEvent(onRuntimeEvent);
+      await recoverTickets();
       for (const source of sources.values()) {
         await source.start({
           log,

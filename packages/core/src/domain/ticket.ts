@@ -34,6 +34,11 @@ export interface Assignment {
   status: AssignmentStatus;
   /** A turn is in progress. */
   inTurn: boolean;
+  /**
+   * Pending, but not launched until the next Input arrives. Set by recovery for a worker
+   * that was idle when the host stopped (design 04, "Recovery").
+   */
+  waitsForInput?: true;
   endReason?: AssignmentEndReason;
   createdAt: Date;
   startedAt?: Date;

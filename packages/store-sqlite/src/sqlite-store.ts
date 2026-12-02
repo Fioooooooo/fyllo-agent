@@ -242,11 +242,12 @@ function queries(db: DatabaseSync) {
         for (const effect of effects) {
           const payload = encodeDocument(effect.payload);
           const orderKey = effect.orderKey ?? null;
+          const dueAt = (effect.notBefore ?? now).getTime();
           if (s.get.get(effect.kind, effect.key)) {
-            s.reenqueue.run(payload, orderKey, now.getTime(), effect.kind, effect.key);
+            s.reenqueue.run(payload, orderKey, dueAt, effect.kind, effect.key);
           } else {
             const { value } = s.nextSeq.get() as { value: number };
-            s.insert.run(effect.kind, effect.key, payload, orderKey, value, now.getTime());
+            s.insert.run(effect.kind, effect.key, payload, orderKey, value, dueAt);
           }
         }
       },

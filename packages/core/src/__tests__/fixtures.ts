@@ -68,9 +68,9 @@ export const gate = allowlistGate({
   chat: { humans: ['alice'], bots: ['dependabot'], systems: 'inferred' },
 });
 
-/** Ids `id-1`, `id-2`, … and a fixed clock. */
-export function testEnv(now: Date = T0): Env {
-  let n = 0;
+/** Ids `id-<start+1>`, `id-<start+2>`, … and a fixed clock. */
+export function testEnv(now: Date = T0, start = 0): Env {
+  let n = start;
   return {
     now,
     newId: () => {
