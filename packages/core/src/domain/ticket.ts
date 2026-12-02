@@ -142,6 +142,8 @@ export interface TicketMessage {
   sentAt?: Date;
   /** The id the Source gave the message. */
   sourceMessageId?: string;
+  /** The message acknowledges this Trigger (an `ack` or the playbook's ack template). */
+  ackOf?: TriggerId;
 }
 
 /** One unit of authorized work following one playbook. */

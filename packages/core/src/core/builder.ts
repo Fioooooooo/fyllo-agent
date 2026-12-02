@@ -1,6 +1,6 @@
-import type { ChannelAddress, ThreadRef, TicketId } from '../domain/common.js';
+import type { ChannelAddress, ThreadRef, TicketId, TriggerId } from '../domain/common.js';
 import type { DispositionRecord, DomainEvent } from '../domain/events.js';
-import type { Decision, Ticket } from '../domain/ticket.js';
+import type { Decision, Ticket, TicketMessage } from '../domain/ticket.js';
 import type { Thread, Trigger } from '../domain/trigger.js';
 import type { Effect } from './effects.js';
 import type { Env, Reply, State, Transition } from './state.js';
@@ -86,18 +86,28 @@ export class TransitionBuilder {
 
   /**
    * Queues `text`, cut to `maxWords`, to the ticket's channels (all, or `channels`), in order
-   * per channel, and records each message in the ticket's ledger.
+   * per channel, and records each message in the ticket's ledger (`ackOf`: it acknowledges
+   * that Trigger).
    */
   sendToTicket(
     ticket: Ticket,
     text: string,
     maxWords: number,
     channels: ChannelAddress[] = ticket.channels,
+    ackOf?: TriggerId,
   ): void {
     const capped = truncateWords(text, maxWords);
     for (const to of channels) {
       const id = this.env.newId();
-      ticket.messages.push({ id, to, text: capped, status: 'queued', queuedAt: this.env.now });
+      const entry: TicketMessage = {
+        id,
+        to,
+        text: capped,
+        status: 'queued',
+        queuedAt: this.env.now,
+      };
+      if (ackOf) entry.ackOf = ackOf;
+      ticket.messages.push(entry);
       this.effect({
         kind: 'send_message',
         key: id,

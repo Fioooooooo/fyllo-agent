@@ -34,6 +34,7 @@ describe('message ledger', () => {
       text: 'On it',
       status: 'queued',
       queuedAt: T0,
+      ackOf: ticketOf(state).origin, // the ack template acknowledges the origin
     });
   });
 

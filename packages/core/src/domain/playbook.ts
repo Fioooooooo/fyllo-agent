@@ -23,8 +23,8 @@ export interface StageSpec {
 
 export interface CommunicationPolicy {
   /**
-   * Who acknowledges a new Ticket. `template` posts `ackTemplate` on accept.
-   * `worker` needs the `ack` protocol tool, which is not available yet (M1).
+   * Who acknowledges a new Ticket. `template` posts `ackTemplate` on accept; `worker`: the
+   * worker is told to call the `ack` protocol tool first; `none`: no acknowledgement.
    */
   ack: 'worker' | 'template' | 'none';
   ackTemplate?: (ticket: TicketInfo) => string;

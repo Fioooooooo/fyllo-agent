@@ -1,4 +1,4 @@
-import type { SourceId, TicketId } from '../domain/common.js';
+import type { SourceId, TicketId, TriggerId } from '../domain/common.js';
 import type { ReportInput } from '../domain/ticket.js';
 import type { TriggerInput } from '../domain/trigger.js';
 
@@ -19,6 +19,8 @@ export type Command =
   | { type: 'InputConsumed'; ticket: TicketId; input: string }
   /** The worker called the `report` protocol tool. */
   | { type: 'WorkerReported'; ticket: TicketId; report: ReportInput }
+  /** The worker called the `ack` protocol tool. */
+  | { type: 'WorkerAcked'; ticket: TicketId; trigger: TriggerId; text: string }
   /** An effect of the ticket was parked (`permanent`) or failed 3 times in a row. */
   | {
       type: 'EffectFailed';

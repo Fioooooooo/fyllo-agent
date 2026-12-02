@@ -1,3 +1,4 @@
+import { workerAcked } from './ack.js';
 import { TransitionBuilder } from './builder.js';
 import type { Command } from './commands.js';
 import { effectFailed, effectRecovered } from './effect-failures.js';
@@ -39,6 +40,9 @@ export function decide(state: State, command: Command, env: Env): Transition {
       break;
     case 'WorkerReported':
       workerReported(b, command);
+      break;
+    case 'WorkerAcked':
+      workerAcked(b, command);
       break;
     case 'RuntimeError':
       runtimeError(b, command);

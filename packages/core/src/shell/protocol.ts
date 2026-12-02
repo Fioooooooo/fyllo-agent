@@ -1,5 +1,6 @@
 import { parseReportInput, reportInputSchema } from '../core/report-input.js';
 import type { Reply } from '../core/state.js';
+import type { TriggerId } from '../domain/common.js';
 import type { ReportInput } from '../domain/ticket.js';
 import type { ToolBinding } from '../spi/runtime.js';
 
@@ -31,6 +32,44 @@ export function reportTool(
         reply.missingEvidence && `Missing evidence: ${reply.missingEvidence.join(', ')}.`,
       ].filter(Boolean);
       return { text: [`Report refused: ${reply.reason}.`, ...hints].join(' '), data: reply };
+    },
+  };
+}
+
+/** The `ack` protocol tool for one ticket's worker. */
+export function ackTool(
+  submit: (trigger: TriggerId, text: string) => Promise<Reply | undefined>,
+): ToolBinding {
+  return {
+    name: 'ack',
+    description:
+      "Confirm a person's request once, before you start on it: name what you will do and the result to expect. Use the request's Trigger id from your card or the Input.",
+    inputSchema: {
+      type: 'object',
+      properties: {
+        triggerId: { type: 'string', description: 'The Trigger id of the request.' },
+        text: { type: 'string', description: 'The acknowledgement, one or two sentences.' },
+      },
+      required: ['triggerId', 'text'],
+      additionalProperties: false,
+    },
+    async invoke(args) {
+      const { triggerId, text } = (typeof args === 'object' && args !== null ? args : {}) as Record<
+        string,
+        unknown
+      >;
+      if (typeof triggerId !== 'string' || typeof text !== 'string') {
+        return { text: 'Ack refused: ack takes { triggerId: string, text: string }.' };
+      }
+      const reply = await submit(triggerId as TriggerId, text);
+      if (reply?.type !== 'ack') return { text: 'Ack refused: no reply', data: reply };
+      if (!reply.ok) return { text: `Ack refused: ${reply.reason}.`, data: reply };
+      return {
+        text: reply.alreadySent
+          ? 'Acknowledged. The text was not posted again: people already received the same text.'
+          : 'Acknowledged. The message is posted.',
+        data: reply,
+      };
     },
   };
 }

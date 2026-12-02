@@ -81,7 +81,15 @@ Cards and Inputs cut text longer than 2,000 characters and add a `read` pointer 
 | Tool | Arguments | What it does |
 |---|---|---|
 | `report` | `{ state, stage?, evidence?, summary, message?, question? }` | Changes the ticket: state, stage transition, evidence, a message or question for people. See [Writing a playbook](../writing-a-playbook.md). |
+| `ack` | `{ triggerId, text }` | Posts a short acknowledgement of a person's request on the ticket's channels, cut to `maxWords`. See below. |
 | `read` | `{ resource, offset?, limit? }` | Returns what cards and Inputs only preview, as JSON. See below. |
+
+`ack` rules. The worker may acknowledge:
+
+- the ticket's origin, only when the playbook has `communication.ack: 'worker'` (with `'template'` the framework already did, and with `'none'` nobody does);
+- a later message from a person that was delivered to the ticket, whatever the playbook's `ack` setting.
+
+Each request is acknowledged at most once (the ack template counts), only requests from people, and only while the ticket is open. A refused ack tells the worker why. An ack with the same text as a message people already received is not posted again.
 
 `read` resources, all within the worker's own ticket:
 
@@ -94,7 +102,7 @@ Cards and Inputs cut text longer than 2,000 characters and add a `read` pointer 
 
 Text comes in pages of `limit` characters (default 8,000, at most 20,000) as `{ resource, offset, total, text, next? }`, and threads in pages of `limit` messages (default 20, at most 50). Pass `next` as the next `offset`. Anything outside the ticket's world returns `{ error: 'not_found' }`, the same as something that doesn't exist, so a worker can't probe for other tickets. An unknown resource or bad arguments return `{ error: 'invalid', message }`.
 
-> **Current limits (M1 in progress):** no router (Triggers that need one wait on their Thread, and the parked `router_relay` effect reports `health: error`). `ack` and `handback` follow. `read` can't read through a Source yet.
+> **Current limits (M1 in progress):** no router (Triggers that need one wait on their Thread, and the parked `router_relay` effect reports `health: error`). `handback` follows. `read` can't read through a Source yet.
 
 ## Domain types
 
@@ -111,7 +119,7 @@ Text comes in pages of `limit` characters (default 8,000, at most 20,000) as `{ 
 | `Thread` | `{ id, triggers, subscriptions, batch }` |
 | `Subscription` | `{ ticket, kind: 'owner' \| 'context' }` |
 | `Ticket` | One unit of work: `mandate`, `status` (`'open' \| 'ended'`), `outcome`, `stage`, `threads`, `channels`, `assignments`, `inputs`, `reports`, `evidence`, `messages`, `effectFailures` |
-| `TicketMessage` | An entry in the ticket's message ledger: `{ id, to, text, status: 'queued' \| 'sent' \| 'failed', queuedAt, sentAt?, sourceMessageId? }`. Every message to people is recorded when it is queued |
+| `TicketMessage` | An entry in the ticket's message ledger: `{ id, to, text, status: 'queued' \| 'sent' \| 'failed', queuedAt, sentAt?, sourceMessageId?, ackOf? }`. Every message to people is recorded when it is queued. `ackOf`: the message acknowledges that Trigger |
 | `EffectFailure` | `{ kind, key, error, permanent, at, resolvedAt? }`: an effect of the ticket that was parked (`permanent`) or failed 3 times in a row |
 | `TicketInfo` | Read-only view for your code: `{ id, title, playbook, playbookVersion, stage, status, outcome?, data }`. `ticketInfo(ticket)` builds one. |
 | `Mandate` | What an accept granted: playbook and version, strength, actor, source, `matchedBy`, scope |
@@ -362,6 +370,7 @@ const transition = decide(state, command, env);
 | `InputConsumed` | Marks one Input consumed (`TurnEnded` with `consumeDelivered: true` marks all delivered ones, for runtimes that can't report it) |
 | `MessageSent` | Marks a ledger entry `sent`, with the Source's message id. The dispatcher submits it after `Source.send` succeeds |
 | `EffectFailed` / `EffectRecovered` | Record a failed effect in `effectFailures` (a newer failure of the same effect replaces the older one), or mark it resolved |
+| `WorkerAcked` | `{ ticket, trigger, text }`: checks the ack rules above, then queues the acknowledgement with `ackOf: trigger`. The reply is `{ type: 'ack', ok: true, alreadySent? }` or `{ type: 'ack', ok: false, reason }` |
 | `WorkerReported` | Validates the transition and evidence; on success stores the Report and evidence, changes the stage, posts the message per the communication policy (skipping channels that already got the same text), and ends the Ticket on a terminal stage or a `dropped` report. The reply is `{ ok: true, stage, status, alreadySent? }` or `{ ok: false, reason, allowedStages?, missingEvidence? }` |
 
 ### `activityOf(ticket): Activity | null`

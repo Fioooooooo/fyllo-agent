@@ -100,7 +100,7 @@ Keep stages coarse: 3–6 per playbook.
 
 | Field | Values |
 |---|---|
-| `ack` | `'template'`: post `ackTemplate(ticket)` when the ticket is created. `'none'`: no acknowledgement. `'worker'`: reserved for the `ack` tool (not available yet; behaves like `'none'`). |
+| `ack` | `'template'`: post `ackTemplate(ticket)` when the ticket is created. `'worker'`: the worker is told to acknowledge the request with the `ack` tool before it starts, in its own words (naming what it will do and the result to expect). `'none'`: no acknowledgement; use it for work nobody asked for directly. |
 | `progress` | `'none'`: post only results and questions. `'stage'`: also post the report's `message` on every stage change. |
 | `maxWords` | Hard cap. Longer messages are cut and end with `…`. |
 

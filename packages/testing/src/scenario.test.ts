@@ -318,3 +318,28 @@ describe('read', () => {
     expect(whole.endsWith(long)).toBe(true);
   });
 });
+
+describe('ack', () => {
+  test('a worker acknowledges the request first; the person sees the ack, then the result', async () => {
+    const playbook = {
+      ...echoPlaybook,
+      communication: { ...echoPlaybook.communication, ack: 'worker' as const },
+    };
+    h = await createHarness({
+      playbooks: [playbook],
+      scripts: [
+        [
+          (view) => [
+            { tool: 'ack', args: { triggerId: card(view).trigger.id, text: 'Echoing "hi" now.' } },
+            ...echoTurn(view),
+          ],
+        ],
+      ],
+    });
+    await h.say('!echo hi');
+    expect(h.cli.sent.map((m) => m.text)).toEqual(['Echoing "hi" now.', 'hi']);
+    expect(h.runtime.session('worker:id-1')?.turns[0]?.calls[0]?.result).toMatchObject({
+      text: 'Acknowledged. The message is posted.',
+    });
+  });
+});

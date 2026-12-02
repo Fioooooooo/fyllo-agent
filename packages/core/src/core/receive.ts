@@ -206,7 +206,13 @@ function startTicket(
 
   const { communication } = playbook;
   if (communication.ack === 'template' && communication.ackTemplate) {
-    b.sendToTicket(ticket, communication.ackTemplate(ticketInfo(ticket)), communication.maxWords);
+    b.sendToTicket(
+      ticket,
+      communication.ackTemplate(ticketInfo(ticket)),
+      communication.maxWords,
+      ticket.channels,
+      trigger.id,
+    );
   }
   queueLaunch(b, ticket, assignment);
   b.event({ type: 'ticket.created', ticket: ticketInfo(ticket) });

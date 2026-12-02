@@ -151,6 +151,8 @@ One session per Ticket (`worker:<ticketId>`), opened on the first launch and reu
 | `follow_thread` / `unfollow_thread` | Subscribe for context (a `context` Subscription) to another thread, or drop an unrelated one (not the primary thread) |
 | `spawn_ticket` | Start a child ticket under an allowed playbook |
 
+**Decision (v0.9): `ack` rules.** A worker may acknowledge the ticket's origin only when the playbook's `communication.ack` is `worker`, and any later Trigger from a person delivered to the ticket, whatever the setting. At most once per Trigger: the ledger entry records `ackOf`, and the ack template sets it too. Only Triggers from people, only on an open ticket. The text goes to the ticket's channels, cut to `maxWords`, under report rule 6 (the same text is not posted twice). `ack` is a command (`WorkerAcked`) with a reply, like `report`.
+
 **Decision (v0.9): what a worker may `read`.** Only its own ticket's world: its ticket (`ticket/<id>`; parent and children once they exist), its evidence (`ticket/<id>/evidence/<name>`), the origin Trigger, Triggers delivered to it and Triggers on its threads (`trigger/<id>`), and the threads it is subscribed to (`thread/<ref>`). Anything else returns `not_found`, the same as a missing item, so a worker can't learn what exists elsewhere. Text pages by characters (default 8,000, at most 20,000), threads by Trigger (default 20, at most 50; without `offset`, the latest page). Reading through a Source comes when the Source SPI gets `read`. `read` is a query: it runs in the shell and changes nothing.
 
 **Turn end without a report:** recorded as activity `idle`, with the last assistant text stored as an informal summary. An idle Ticket wakes on the next Input.

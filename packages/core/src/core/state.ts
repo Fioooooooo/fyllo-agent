@@ -57,6 +57,13 @@ export type Reply =
       allowedStages?: string[];
       missingEvidence?: string[];
     }
+  | {
+      type: 'ack';
+      ok: true;
+      /** Not posted: the same text already went to every channel. */
+      alreadySent?: true;
+    }
+  | { type: 'ack'; ok: false; reason: string }
   | { type: 'ignored'; reason: string };
 
 export interface Transition {
