@@ -27,6 +27,8 @@ export type Command =
       error: string;
       permanent: boolean;
     }
+  /** The runtime reported an error in the ticket's session; the turn is over. */
+  | { type: 'RuntimeError'; ticket: TicketId; transient: boolean; message: string }
   /** On start: the host stopped while the ticket's worker ran (design 04, "Recovery"). */
   | { type: 'Recover'; ticket: TicketId }
   /** The Source accepted a message of the ticket (`OutboundMessage.id`). */

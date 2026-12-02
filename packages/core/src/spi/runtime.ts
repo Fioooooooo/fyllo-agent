@@ -86,6 +86,10 @@ export type RuntimeEvent =
       cacheReadTokens?: number;
       costUsd?: number;
     }
+  /**
+   * The current turn failed and is over: no `turn.ended` follows. `transient` errors (rate
+   * limit, timeout, 5xx) get a new Assignment after a backoff; others fail the ticket.
+   */
   | { type: 'error'; session: string; transient: boolean; message: string };
 
 export type ToolGuard = (call: {

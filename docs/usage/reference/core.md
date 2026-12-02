@@ -58,7 +58,7 @@ What the engine does for you:
 - Launching a worker opens a session `worker:<ticketId>` with a system prompt (base rules, your playbook's `instructions`, the stages) and the `report` tool, then sends the **assignment card**: JSON with the ticket, the originating Trigger and attached evidence.
 - Follow-up Inputs reach the worker as JSON messages `{ "input": { id, kind, trigger, from, text } }`.
 
-> **Current limits (M1 in progress):** a runtime error is only logged; no router (Triggers that need one wait on their Thread, and the parked `router_relay` effect reports `health: error`). The system prompt is a placeholder until prompt assembly.
+> **Current limits (M1 in progress):** no router (Triggers that need one wait on their Thread, and the parked `router_relay` effect reports `health: error`). The system prompt is a placeholder until prompt assembly.
 
 ## Domain types
 
@@ -79,7 +79,7 @@ What the engine does for you:
 | `EffectFailure` | `{ kind, key, error, permanent, at, resolvedAt? }`: an effect of the ticket that was parked (`permanent`) or failed 3 times in a row |
 | `TicketInfo` | Read-only view for your code: `{ id, title, playbook, playbookVersion, stage, status, outcome?, data }`. `ticketInfo(ticket)` builds one. |
 | `Mandate` | What an accept granted: playbook and version, strength, actor, source, `matchedBy`, scope |
-| `Assignment` | Binding of a ticket to a worker session: `status` (`pending → running → ended`), `inTurn`, `endReason`, and `waitsForInput` (pending, launches when the next Input arrives) |
+| `Assignment` | Binding of a ticket to a worker session: `status` (`pending → running → ended`), `inTurn`, `endReason`, `error` (the runtime error that ended it), and `waitsForInput` (pending, launches when the next Input arrives) |
 | `Input` | Something delivered to a worker: `kind` is `trigger` (a Trigger on its thread) or `recovery` (a recovery note); approval results and notes come later |
 | `ReportInput` | Arguments of the `report` tool: `{ state, stage?, evidence?, summary, message?, question? }` |
 | `Report`, `Evidence`, `EvidenceInput` | Accepted reports and attached evidence |
@@ -213,7 +213,7 @@ type RuntimeEvent =
   | { type: 'error'; session: string; transient: boolean; message: string };
 ```
 
-A runtime must: start a turn when a message arrives at an idle session; call `guard` before every tool call; emit `turn.started` and `turn.ended` for each turn; and, if `capabilities.inputConsumed` is true, emit `input.consumed` with the message id (otherwise every delivered message counts as consumed at turn end).
+A runtime must: start a turn when a message arrives at an idle session; call `guard` before every tool call; emit `turn.started` and `turn.ended` for each turn; and, if `capabilities.inputConsumed` is true, emit `input.consumed` with the message id (otherwise every delivered message counts as consumed at turn end). When a turn fails, emit `error` instead of `turn.ended`, with `transient: true` for rate limits, timeouts and 5xx: the engine retries in a fresh session (it closes the old one and opens the key again), so `openSession` after `close` must start a new session.
 
 ### `Store`
 
@@ -299,7 +299,7 @@ const transition = decide(state, command, env);
 - `decide` is pure: no I/O, and the same `state`, `command` and `env` always give the same transition. It never mutates `state`.
 - `State` is `{ config: { gate, playbooks }, triggers, threads, tickets }`, a snapshot holding what the command needs. A record missing from a map is treated as not existing.
 - `Env` is `{ now: Date; newId(): string }`.
-- `Command`: `Receive`, `AssignmentStarted`, `TurnStarted`, `TurnEnded`, `InputConsumed`, `WorkerReported`, `Recover`, `MessageSent`, `EffectFailed`, `EffectRecovered`.
+- `Command`: `Receive`, `AssignmentStarted`, `TurnStarted`, `TurnEnded`, `InputConsumed`, `WorkerReported`, `RuntimeError`, `Recover`, `MessageSent`, `EffectFailed`, `EffectRecovered`.
 - `parseReportInput(args)` checks untrusted `report` arguments; `reportInputSchema` is their JSON Schema.
 - `Effect` kinds: `launch`, `deliver_input`, `send_message`, `close_session`, `router_relay`. Each has a `key` (idempotency, unique per kind) and an optional `orderKey` (effects with the same `orderKey` run in order). `launch`, `deliver_input` and `close_session` of one ticket share the `orderKey` `<ticket>:session`. An optional `notBefore` delays an effect; stores save it as `dueAt`.
 
@@ -317,6 +317,7 @@ const transition = decide(state, command, env);
 | Command | Effect on the Ticket |
 |---|---|
 | `AssignmentStarted` | Pending Assignment → running, in its first turn; Inputs that arrived meanwhile are delivered, recovery notes first |
+| `RuntimeError` | The turn failed. Transient: the Assignment ends with `retry` (and `error`), the session is closed, and a new Assignment launches in a fresh session after 10 s (20 s for the second retry in a row) with a recovery note. A third transient error in a row, or a permanent one: the Ticket ends `failed` and people get a short failure message |
 | `Recover` | The running Assignment ends with `host_restart`; a new one gets a recovery note and launches now (worker was mid-turn) or when the next Input arrives (worker was idle) |
 | `TurnStarted` / `TurnEnded` | Track whether a turn is in progress. `TurnEnded` stores the worker's last text, and closes the session if the Ticket ended during the turn |
 | `InputConsumed` | Marks one Input consumed (`TurnEnded` with `consumeDelivered: true` marks all delivered ones, for runtimes that can't report it) |

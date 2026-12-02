@@ -232,3 +232,43 @@ describe('M0 walking skeleton', () => {
     await framework.stop();
   });
 });
+
+describe('runtime errors', () => {
+  test('a transient error: a fresh session after the backoff, with a recovery note', async () => {
+    h = await createHarness({
+      playbooks: [echoPlaybook],
+      scripts: [
+        [[{ error: 'rate limited' }]],
+        [(view) => [...echoTurn({ ...view, messages: view.messages.slice(0, 1) })]],
+      ],
+    });
+    await h.say('!echo again');
+    expect(h.runtime.sessions).toHaveLength(1);
+    expect(h.store.snapshot().tickets[0]?.assignments.map((a) => a.endReason)).toEqual([
+      'retry',
+      undefined,
+    ]);
+
+    h.advance(10_000);
+    await h.settle();
+    const fresh = h.runtime.sessions[1];
+    expect(fresh?.turns[0]?.messages.map((m) => JSON.parse(m.text).input?.kind ?? 'card')).toEqual([
+      'card',
+      'recovery',
+    ]);
+    expect(h.cli.sent.map((m) => m.text)).toEqual(['again']);
+  });
+
+  test('a permanent error fails the ticket and tells the person', async () => {
+    h = await createHarness({
+      playbooks: [echoPlaybook],
+      scripts: [[[{ error: 'invalid API key', transient: false }]]],
+    });
+    await h.say('!echo hi');
+    expect(h.store.snapshot().tickets[0]).toMatchObject({ status: 'ended', outcome: 'failed' });
+    expect(h.cli.sent.map((m) => m.text)).toEqual([
+      'I stopped working on this: the agent failed and could not recover. A person needs to look at it.',
+    ]);
+    expect(h.runtime.session('worker:id-1')?.closed).toBe(true);
+  });
+});

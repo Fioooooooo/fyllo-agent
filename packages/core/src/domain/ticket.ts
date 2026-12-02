@@ -40,6 +40,8 @@ export interface Assignment {
    */
   waitsForInput?: true;
   endReason?: AssignmentEndReason;
+  /** The runtime error that ended it, if one did. */
+  error?: string;
   createdAt: Date;
   startedAt?: Date;
   endedAt?: Date;

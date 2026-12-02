@@ -12,7 +12,12 @@ export type Step =
   /** Call a tool. The guard runs first. */
   | { tool: string; args: unknown }
   /** Assistant text. The last one becomes the turn's `lastText`. */
-  | { text: string };
+  | { text: string }
+  /**
+   * The turn fails: the runtime emits `error` (transient unless `transient: false`) and the
+   * turn is over, without `turn.ended`. Later steps don't run.
+   */
+  | { error: string; transient?: boolean };
 
 /** What a function turn can see. */
 export interface TurnView {
@@ -41,6 +46,8 @@ export interface TurnRecord {
   unscripted?: boolean;
   /** The scripted function threw. */
   error?: string;
+  /** The turn failed with a scripted `error` step. */
+  failed?: string;
 }
 
 export interface FakeSession {
@@ -58,8 +65,9 @@ export interface FakeRuntimeOptions {
 }
 
 export interface FakeRuntime extends AgentRuntime {
-  /** Sessions in open order. */
+  /** Sessions in open order. A key appears again when a closed session is reopened. */
   readonly sessions: FakeSession[];
+  /** The latest session with this key. */
   session(key: string): FakeSession | undefined;
   /** Add turns to an open session's script (by key), or queue them as the script of a session opened later. */
   script(turns: Turn[], key?: string): void;
@@ -105,7 +113,8 @@ export function fakeRuntime(options: FakeRuntimeOptions = {}): FakeRuntime {
   const emit = (e: RuntimeEvent) => {
     for (const h of handlers) h(e);
   };
-  const find = (key: string) => sessions.find((s) => s.key === key);
+  /** The latest session with this key: a key can be reopened after it was closed. */
+  const find = (key: string) => sessions.findLast((s) => s.key === key);
   const isBusy = () =>
     running > 0 ||
     sessions.some((s) => !s.closed && (s.inTurn || s.scheduled || s.inbox.length > 0));
@@ -156,6 +165,18 @@ export function fakeRuntime(options: FakeRuntimeOptions = {}): FakeRuntime {
     }
 
     for (const step of steps) {
+      if ('error' in step) {
+        record.failed = step.error;
+        session.inTurn = false;
+        emit({
+          type: 'error',
+          session: session.key,
+          transient: step.transient ?? true,
+          message: step.error,
+        });
+        if (session.inbox.length > 0) schedule(session);
+        return;
+      }
       if ('text' in step) {
         record.lastText = step.text;
         continue;

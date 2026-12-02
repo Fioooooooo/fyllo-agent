@@ -95,7 +95,7 @@ Derived `activity`. The first matching row wins:
 
 ### Assignment
 
-`pending → running → ended(reason)`. A `pending` Assignment launches at once, or, after a host restart while the worker was idle, when the next Input arrives. Reasons: `ticket_ended`, `retry`, `host_restart`, `limit_exceeded`, `stopped`. Only the engine ends an Assignment. A runtime error marks the Ticket `failed` after transient retries are used up ([04](04-engine.md)).
+`pending → running → ended(reason)`. A `pending` Assignment launches at once, or, after a host restart while the worker was idle, when the next Input arrives. Reasons: `ticket_ended`, `retry`, `host_restart`, `limit_exceeded`, `stopped`. Only the engine ends an Assignment. A runtime error ends the turn. **Decision:** a transient error ends the Assignment with `retry` and starts a new one in a fresh session, with a recovery note naming the error, after 10 s, and 20 s for a second retry in a row. A third transient error in a row, or a permanent one, ends the Ticket as `failed` and posts a short failure message to its channels (the error itself is recorded on the Assignment, not shown to people).
 
 ### Approval
 

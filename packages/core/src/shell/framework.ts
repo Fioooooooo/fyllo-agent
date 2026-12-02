@@ -358,6 +358,12 @@ export function createFramework(options: FrameworkOptions): Framework {
         break;
       case 'error':
         log.warn('runtime error', { session: event.session, message: event.message });
+        command = {
+          type: 'RuntimeError',
+          ticket,
+          transient: event.transient,
+          message: event.message,
+        };
         break;
     }
     if (command) {

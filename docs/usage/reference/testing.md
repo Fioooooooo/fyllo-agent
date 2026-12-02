@@ -41,13 +41,13 @@ const runtime = fakeRuntime({
 
 - A message to an idle session starts a turn. Messages that arrive during a turn are played together in the next turn. `send` is idempotent on the message id.
 - A turn is `Step[]` or `(view: TurnView) => Step[] | Promise<Step[]>`, with `TurnView = { messages, spec, history }`.
-- `Step` is `{ tool: string; args: unknown }` (guarded, then invoked through the session's tool binding) or `{ text: string }` (the last text becomes the turn's `lastText`).
+- `Step` is `{ tool: string; args: unknown }` (guarded, then invoked through the session's tool binding), `{ text: string }` (the last text becomes the turn's `lastText`), or `{ error: string; transient?: boolean }`: the turn fails with a runtime `error` event (transient unless `transient: false`), no `turn.ended` follows, and later steps don't run.
 - Emits `turn.started`, `input.consumed` (when the capability is on), `tool.called` and `turn.ended`.
 
 | `FakeRuntime` member | |
 |---|---|
 | `sessions` / `session(key)` | `FakeSession { key, spec, turns: TurnRecord[], closed }` |
-| `TurnRecord` | `{ messages, calls: ToolCallRecord[], lastText?, unscripted?, error? }`; `ToolCallRecord = { tool, args, allowed, result }` |
+| `TurnRecord` | `{ messages, calls: ToolCallRecord[], lastText?, unscripted?, error?, failed? }` (`failed`: a scripted `error` step ended it); `ToolCallRecord = { tool, args, allowed, result }` |
 | `script(turns, key?)` | Append turns to an open session's script, or queue a script for a later session |
 | `busy()` / `settle()` | Is a turn running or waiting? Wait until not. |
 | `unscripted()` | Session keys of turns that found no script left |

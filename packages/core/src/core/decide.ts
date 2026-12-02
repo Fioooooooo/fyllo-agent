@@ -4,6 +4,7 @@ import { effectFailed, effectRecovered } from './effect-failures.js';
 import { messageSent } from './outbox.js';
 import { receive } from './receive.js';
 import { recover } from './recover.js';
+import { runtimeError } from './runtime-error.js';
 import type { Env, State, Transition } from './state.js';
 import {
   assignmentStarted,
@@ -38,6 +39,9 @@ export function decide(state: State, command: Command, env: Env): Transition {
       break;
     case 'WorkerReported':
       workerReported(b, command);
+      break;
+    case 'RuntimeError':
+      runtimeError(b, command);
       break;
     case 'Recover':
       recover(b, command);

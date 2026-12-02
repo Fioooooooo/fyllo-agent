@@ -228,7 +228,7 @@ function shouldPost(playbook: Playbook, input: Of<'WorkerReported'>['report'], m
   );
 }
 
-function endTicket(b: TransitionBuilder, ticket: Ticket, outcome: TicketOutcome): void {
+export function endTicket(b: TransitionBuilder, ticket: Ticket, outcome: TicketOutcome): void {
   ticket.status = 'ended';
   ticket.outcome = outcome;
   ticket.endedAt = b.env.now;
@@ -243,7 +243,7 @@ function endTicket(b: TransitionBuilder, ticket: Ticket, outcome: TicketOutcome)
   b.event({ type: 'ticket.ended', ticket: ticketInfo(ticket) });
 }
 
-function closeSession(b: TransitionBuilder, ticket: Ticket, assignment: Assignment): void {
+export function closeSession(b: TransitionBuilder, ticket: Ticket, assignment: Assignment): void {
   b.effect({
     kind: 'close_session',
     key: assignment.session,
