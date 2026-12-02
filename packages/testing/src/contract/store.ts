@@ -1,0 +1,363 @@
+import {
+  type Decision,
+  type Effect,
+  LeaseLostError,
+  type Store,
+  type StoredEffect,
+  type Ticket,
+} from '@fyllo-agent/core';
+import { afterEach, beforeEach, describe, expect, test } from 'vitest';
+
+/** One empty database for one test. */
+export interface StoreUnderTest {
+  /**
+   * A new handle on the database, as a separate process would open it. `clock` is the
+   * handle's clock for lease expiry (default: the system clock).
+   */
+  open(options?: { clock?: () => Date }): Promise<Store>;
+  /** Called after the test, after every opened handle is closed. */
+  cleanup?(): Promise<void>;
+}
+
+/**
+ * The contract every `Store` must pass (design 02, "Store"; 04, "Durability"). Call it in a
+ * test file of the store package:
+ *
+ *   storeContract('sqliteStore', async () => { … return { open, cleanup } });
+ */
+export function storeContract(name: string, create: () => Promise<StoreUnderTest>): void {
+  describe(`${name}: Store contract`, () => {
+    let db: StoreUnderTest;
+    let handles: Store[];
+    const open = async (options?: { clock?: () => Date }) => {
+      const store = await db.open(options);
+      handles.push(store);
+      return store;
+    };
+
+    beforeEach(async () => {
+      db = await create();
+      handles = [];
+    });
+    afterEach(async () => {
+      for (const store of handles) await store.close();
+      await db.cleanup?.();
+    });
+
+    describe('documents', () => {
+      test('round-trip with Dates; get of a missing id is undefined', async () => {
+        const store = await open();
+        const t = ticket('k1', 'open', T0);
+        await store.transaction((tx) => tx.tickets.put(t));
+        const back = await store.transaction((tx) => tx.tickets.get('k1'));
+        expect(back).toEqual(t);
+        expect(back?.createdAt).toBeInstanceOf(Date);
+        expect(await store.transaction((tx) => tx.tickets.get('nope'))).toBeUndefined();
+      });
+
+      test('put replaces the whole document', async () => {
+        const store = await open();
+        await store.transaction((tx) => tx.decisions.put(decision('d1', { playbook: 'echo' })));
+        await store.transaction((tx) => tx.decisions.put(decision('d1')));
+        const back = await store.transaction((tx) => tx.decisions.get('d1'));
+        expect(back).toEqual(decision('d1'));
+      });
+
+      test('documents are copies', async () => {
+        const store = await open();
+        const d = decision('d1');
+        await store.transaction((tx) => tx.decisions.put(d));
+        d.reason = 'changed';
+        const read = await store.transaction((tx) => tx.decisions.get('d1'));
+        expect(read?.reason).toBe('x');
+      });
+
+      test('a failed transaction leaves nothing behind', async () => {
+        const store = await open();
+        await expect(
+          store.transaction(async (tx) => {
+            await tx.decisions.put(decision('d1'));
+            await tx.effects.enqueue([send('a')], T0);
+            throw new Error('boom');
+          }),
+        ).rejects.toThrow('boom');
+        expect(await store.transaction((tx) => tx.decisions.get('d1'))).toBeUndefined();
+        expect(await store.transaction((tx) => tx.effects.due(T0, 10))).toEqual([]);
+      });
+
+      test('a document that is not JSON plus Dates is refused and rolls back', async () => {
+        const store = await open();
+        const bad = { ...decision('d2'), extra: new Map() } as unknown as Decision;
+        await expect(
+          store.transaction(async (tx) => {
+            await tx.decisions.put(decision('d1'));
+            await tx.decisions.put(bad);
+          }),
+        ).rejects.toThrow('Not a storable document');
+        expect(await store.transaction((tx) => tx.decisions.get('d1'))).toBeUndefined();
+      });
+
+      test('listOpen returns open tickets, oldest first', async () => {
+        const store = await open();
+        await store.transaction(async (tx) => {
+          await tx.tickets.put(ticket('k3', 'open', at(3)));
+          await tx.tickets.put(ticket('k1', 'open', at(1)));
+          await tx.tickets.put(ticket('k2', 'ended', at(2)));
+        });
+        const ids = async () =>
+          (await store.transaction((tx) => tx.tickets.listOpen())).map((t) => t.id);
+        expect(await ids()).toEqual(['k1', 'k3']);
+        // Ending a ticket takes it out of the working set.
+        await store.transaction((tx) => tx.tickets.put(ticket('k1', 'ended', at(1))));
+        expect(await ids()).toEqual(['k3']);
+      });
+
+      test('another handle sees committed data', async () => {
+        const a = await open();
+        const b = await open();
+        await a.transaction((tx) => tx.decisions.put(decision('d1')));
+        expect(await b.transaction((tx) => tx.decisions.get('d1'))).toEqual(decision('d1'));
+      });
+    });
+
+    describe('effect queue', () => {
+      const due = (store: Store, now = T0, limit = 10) =>
+        store.transaction((tx) => tx.effects.due(now, limit));
+      const keys = (rows: StoredEffect[]) => rows.map((e) => e.key);
+
+      test('a new row is due at enqueue time with its payload intact', async () => {
+        const store = await open();
+        await store.transaction((tx) => tx.effects.enqueue([send('a', 'k')], at(5)));
+        expect(await due(store, at(4))).toEqual([]);
+        const [row] = await due(store, at(5));
+        expect(row).toMatchObject({
+          ...send('a', 'k'),
+          generation: 0,
+          attempts: 0,
+          dueAt: at(5),
+        });
+        expect(row?.dueAt).toBeInstanceOf(Date);
+      });
+
+      test('rows come out in seq order; limit applies', async () => {
+        const store = await open();
+        await store.transaction((tx) => tx.effects.enqueue([send('a'), send('b')], T0));
+        await store.transaction((tx) => tx.effects.enqueue([send('c')], T0));
+        expect(keys(await due(store))).toEqual(['a', 'b', 'c']);
+        expect(keys(await due(store, T0, 2))).toEqual(['a', 'b']);
+      });
+
+      test('an orderKey runs head-of-line', async () => {
+        const store = await open();
+        await store.transaction((tx) =>
+          tx.effects.enqueue([send('a', 'k'), send('b', 'k'), send('c')], T0),
+        );
+        const first = await due(store);
+        expect(keys(first)).toEqual(['a', 'c']);
+        await store.transaction((tx) => tx.effects.complete(first[0] as StoredEffect));
+        expect(keys(await due(store))).toEqual(['b', 'c']);
+      });
+
+      test('a head waiting for a retry holds back its orderKey', async () => {
+        const store = await open();
+        await store.transaction((tx) => tx.effects.enqueue([send('a', 'k'), send('b', 'k')], T0));
+        const [a] = await due(store);
+        await store.transaction((tx) => tx.effects.fail(a as StoredEffect, 'down', at(60)));
+        expect(await due(store, at(59))).toEqual([]);
+        expect(keys(await due(store, at(60)))).toEqual(['a']);
+      });
+
+      test('fail counts attempts; postpone does not', async () => {
+        const store = await open();
+        await store.transaction((tx) => tx.effects.enqueue([send('a')], T0));
+        let [row] = await due(store);
+        await store.transaction((tx) => tx.effects.fail(row as StoredEffect, 'e1', at(1)));
+        [row] = await due(store, at(1));
+        expect(row).toMatchObject({ attempts: 1, lastError: 'e1', dueAt: at(1) });
+        await store.transaction((tx) => tx.effects.postpone(row as StoredEffect, at(30)));
+        expect(await due(store, at(29))).toEqual([]);
+        [row] = await due(store, at(30));
+        expect(row).toMatchObject({ attempts: 1, lastError: 'e1', dueAt: at(30) });
+      });
+
+      test('a parked row is not due, does not hold its orderKey, and is listed as parked', async () => {
+        const store = await open();
+        await store.transaction((tx) => tx.effects.enqueue([send('a', 'k'), send('b', 'k')], T0));
+        const [a] = await due(store);
+        await store.transaction((tx) => tx.effects.fail(a as StoredEffect, 'gone', null));
+        expect(keys(await due(store, at(1000)))).toEqual(['b']);
+        expect(await store.transaction((tx) => tx.effects.parked(10))).toMatchObject([
+          { key: 'a', attempts: 1, lastError: 'gone', dueAt: null },
+        ]);
+      });
+
+      test('nextDueAt is the earliest due time of rows that are not parked', async () => {
+        const store = await open();
+        const next = () => store.transaction((tx) => tx.effects.nextDueAt());
+        expect(await next()).toBeNull();
+        await store.transaction((tx) => tx.effects.enqueue([send('a'), send('b')], at(10)));
+        const [a, b] = await due(store, at(10));
+        await store.transaction(async (tx) => {
+          await tx.effects.fail(a as StoredEffect, 'x', null);
+          await tx.effects.postpone(b as StoredEffect, at(40));
+        });
+        expect(await next()).toEqual(at(40));
+      });
+
+      test('re-enqueueing coalesces: same seq, new generation, attempts reset, unparked', async () => {
+        const store = await open();
+        await store.transaction((tx) => tx.effects.enqueue([send('a'), send('b')], T0));
+        const [first] = await due(store);
+        await store.transaction((tx) => tx.effects.fail(first as StoredEffect, 'x', null));
+        const updated: Effect = { ...send('a'), orderKey: 'k2' };
+        await store.transaction((tx) => tx.effects.enqueue([updated], at(5)));
+        const rows = await due(store, at(5));
+        expect(keys(rows)).toEqual(['a', 'b']);
+        expect(rows[0]).toMatchObject({ generation: 1, attempts: 0, orderKey: 'k2', dueAt: at(5) });
+        expect(rows[0]?.lastError).toBeUndefined();
+      });
+
+      test('complete, fail and postpone of an older generation keep the newer row', async () => {
+        const store = await open();
+        await store.transaction((tx) => tx.effects.enqueue([send('a')], T0));
+        const [old] = await due(store);
+        await store.transaction((tx) => tx.effects.enqueue([send('a')], T0));
+        await store.transaction(async (tx) => {
+          await tx.effects.fail(old as StoredEffect, 'stale', null);
+          await tx.effects.postpone(old as StoredEffect, at(99));
+          await tx.effects.complete(old as StoredEffect);
+        });
+        expect(await due(store)).toMatchObject([{ key: 'a', generation: 1, attempts: 0 }]);
+      });
+
+      test('complete deletes the row; the same kind with another key is a separate row', async () => {
+        const store = await open();
+        const other: Effect = {
+          kind: 'close_session',
+          key: 'a',
+          payload: { ticket: 't', session: 's' },
+        };
+        await store.transaction((tx) => tx.effects.enqueue([send('a'), other], T0));
+        const [row] = await due(store);
+        await store.transaction((tx) => tx.effects.complete(row as StoredEffect));
+        expect(await due(store)).toMatchObject([{ kind: 'close_session', key: 'a' }]);
+      });
+    });
+
+    describe('lease', () => {
+      const TTL = 60;
+
+      test('the first owner gets it; a second owner waits until it is released', async () => {
+        const a = await open();
+        const b = await open();
+        const lease = await a.acquireLease('engine', { owner: 'A', ttlMs: TTL });
+        expect(lease).toMatchObject({ name: 'engine', owner: 'A' });
+
+        const abort = new AbortController();
+        const waiting = b.acquireLease('engine', { owner: 'B', ttlMs: TTL, signal: abort.signal });
+        let gotIt = false;
+        void waiting.then(() => {
+          gotIt = true;
+        });
+        await sleep(TTL * 2); // A keeps renewing, so B keeps waiting
+        expect(gotIt).toBe(false);
+
+        await lease.dispose();
+        const second = await waiting;
+        expect(second.owner).toBe('B');
+        await second.dispose();
+      });
+
+      test('waiting can be aborted', async () => {
+        const a = await open();
+        const b = await open();
+        await a.acquireLease('engine', { owner: 'A', ttlMs: TTL });
+        const abort = new AbortController();
+        const waiting = b.acquireLease('engine', { owner: 'B', ttlMs: TTL, signal: abort.signal });
+        abort.abort(new Error('shutting down'));
+        await expect(waiting).rejects.toThrow('shutting down');
+      });
+
+      test('after expiry another owner takes over; the old owner is fenced and told', async () => {
+        // A's clock is stuck: it renews into the past, like an engine that stalled.
+        const a = await open({ clock: () => T0 });
+        const b = await open({ clock: () => at(TTL + 1) });
+        const leaseA = await a.acquireLease('engine', { owner: 'A', ttlMs: TTL });
+        await a.transaction((tx) => tx.decisions.put(decision('d1')));
+
+        const leaseB = await b.acquireLease('engine', { owner: 'B', ttlMs: TTL });
+        expect(leaseB.owner).toBe('B');
+
+        await expect(a.transaction((tx) => tx.decisions.put(decision('d2')))).rejects.toThrow(
+          LeaseLostError,
+        );
+        await leaseA.lost; // resolves
+        expect(await b.transaction((tx) => tx.decisions.get('d2'))).toBeUndefined();
+        await b.transaction((tx) => tx.decisions.put(decision('d3')));
+        await leaseB.dispose();
+      });
+
+      test('a renewal that finds another owner marks the lease lost', async () => {
+        const a = await open({ clock: () => T0 });
+        const b = await open({ clock: () => at(TTL + 1) });
+        const leaseA = await a.acquireLease('engine', { owner: 'A', ttlMs: TTL });
+        const leaseB = await b.acquireLease('engine', { owner: 'B', ttlMs: TTL });
+        await leaseA.lost; // no transaction needed: A's next renewal finds B
+        await leaseB.dispose();
+      });
+
+      test('a handle without a lease is not fenced; releasing a lease unfences it', async () => {
+        const a = await open();
+        const lease = await a.acquireLease('engine', { owner: 'A', ttlMs: TTL });
+        await lease.dispose();
+        const b = await open();
+        await b.transaction((tx) => tx.decisions.put(decision('d1')));
+        await a.transaction((tx) => tx.decisions.put(decision('d2')));
+      });
+    });
+  });
+}
+
+const T0 = new Date('2026-12-01T09:00:00.000Z');
+const at = (ms: number) => new Date(T0.getTime() + ms);
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+function send(key: string, orderKey?: string): Effect {
+  return {
+    kind: 'send_message',
+    key,
+    ...(orderKey ? { orderKey } : {}),
+    payload: { message: { id: key, to: { source: 'cli', target: 'main' }, text: key } },
+  };
+}
+
+function decision(id: string, extra: Partial<Decision> = {}): Decision {
+  return { id, kind: 'ignore', triggers: [], by: 'engine', reason: 'x', at: T0, ...extra };
+}
+
+function ticket(id: string, status: Ticket['status'], createdAt: Date): Ticket {
+  return {
+    id,
+    title: id,
+    mandate: {
+      playbook: 'echo',
+      playbookVersion: 1,
+      strength: 'explicit',
+      actor: { id: 'me', kind: 'human' },
+      source: 'cli',
+      matchedBy: 'playbook',
+      scope: id,
+    },
+    status,
+    stage: 'received',
+    origin: 'cli:1',
+    data: { nested: { when: createdAt } },
+    threads: [{ thread: 'cli:main', kind: 'owner' }],
+    channels: [{ source: 'cli', target: 'main' }],
+    assignments: [],
+    inputs: [],
+    reports: [],
+    evidence: [],
+    createdAt,
+  };
+}

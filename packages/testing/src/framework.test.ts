@@ -257,9 +257,13 @@ describe('createFramework', () => {
     ]);
   });
 
-  test('a failed send is parked and holds back later messages to the same channel', async () => {
+  test('a failed send is parked; later messages to the same channel still go', async () => {
+    let calls = 0;
     const { framework, src, rt, store } = setup({
-      sendResult: () => ({ ok: false, retry: true, reason: 'chat down' }),
+      sendResult: () =>
+        ++calls === 1
+          ? { ok: false, retry: false, reason: 'too long' }
+          : { ok: true, messageId: `m${calls}` },
     });
     await framework.start();
     await src.say('!echo hi');
@@ -267,11 +271,9 @@ describe('createFramework', () => {
     const report = (rt.sessions.get('worker:id-1') as SessionSpec).tools[0];
     await report?.invoke({ state: 'blocked', summary: 's', message: 'stuck' });
     await framework.settle();
-    const effects = store.snapshot().effects;
-    expect(effects.map((e) => [e.kind, e.dueAt, e.lastError])).toEqual([
-      ['send_message', null, 'TransientError: chat down'],
-      ['send_message', now, undefined],
+    expect(store.snapshot().effects.map((e) => [e.kind, e.dueAt, e.lastError])).toEqual([
+      ['send_message', null, 'PermanentError: too long'],
     ]);
-    expect(src.sent).toHaveLength(1);
+    expect(calls).toBe(2);
   });
 });

@@ -56,7 +56,10 @@ export type { AllowlistEntry } from './gates/allowlist.js';
 export { allowlistGate } from './gates/allowlist.js';
 export type { Framework, FrameworkOptions } from './shell/framework.js';
 export { createFramework } from './shell/framework.js';
-export { Later, PermanentError, TransientError } from './spi/errors.js';
+export { decodeDocument, documentProblem, encodeDocument } from './spi/codec.js';
+export { Later, LeaseLostError, PermanentError, TransientError } from './spi/errors.js';
+export type { HeldLease, LeaseBackend } from './spi/lease.js';
+export { checkFence, holdLease } from './spi/lease.js';
 export type { Logger } from './spi/logger.js';
 export { silentLogger } from './spi/logger.js';
 export type { Observer } from './spi/observer.js';
@@ -74,4 +77,13 @@ export type {
   ToolResult,
 } from './spi/runtime.js';
 export type { OutboundMessage, SendResult, Source, SourceContext } from './spi/source.js';
-export type { EffectQueue, Repo, Store, StoredEffect, Tx } from './spi/store.js';
+export type {
+  EffectQueue,
+  Lease,
+  LeaseOptions,
+  Repo,
+  Store,
+  StoredEffect,
+  TicketRepo,
+  Tx,
+} from './spi/store.js';

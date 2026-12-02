@@ -1,22 +1,40 @@
-import type {
-  Decision,
-  Effect,
-  Repo,
-  Store,
-  StoredEffect,
-  Thread,
-  Ticket,
-  Trigger,
-  Tx,
+import {
+  checkFence,
+  type Decision,
+  decodeDocument,
+  type Effect,
+  encodeDocument,
+  type HeldLease,
+  holdLease,
+  type Repo,
+  type Store,
+  type StoredEffect,
+  type Thread,
+  type Ticket,
+  type TicketRepo,
+  type Trigger,
+  type Tx,
 } from '@fyllo-agent/core';
 
+/** Encoded documents by id. */
+type Docs = Map<string, string>;
+
 interface Data {
-  triggers: Map<string, Trigger>;
-  threads: Map<string, Thread>;
-  tickets: Map<string, Ticket>;
-  decisions: Map<string, Decision>;
-  effects: Map<string, StoredEffect>;
+  triggers: Docs;
+  threads: Docs;
+  tickets: Docs;
+  decisions: Docs;
+  /** Encoded `StoredEffect`s by `kind\0key`. */
+  effects: Docs;
   seq: number;
+}
+
+/** What all handles on one in-memory database share. */
+interface Database {
+  data: Data;
+  leases: Map<string, { owner: string; expiresAt: Date }>;
+  /** Transactions and lease operations run one at a time, across handles. */
+  tail: Promise<unknown>;
 }
 
 /** Everything in a memory store, for assertions. Documents are copies. */
@@ -31,137 +49,218 @@ export interface MemorySnapshot {
 
 export interface MemoryStore extends Store {
   snapshot(): MemorySnapshot;
+  /**
+   * Another handle on the same data, as a second process opening the same database would
+   * get. Handles hold leases and are fenced independently. `clock` defaults to this handle's.
+   */
+  connect(options?: MemoryStoreOptions): MemoryStore;
+}
+
+export interface MemoryStoreOptions {
+  /** Clock for lease expiry. Default: the system clock. */
+  clock?: () => Date;
 }
 
 /**
  * A `Store` in memory, for tests and local experiments. Transactions run one at a time and
- * roll back when the function throws. Documents are copied on read and write, so callers can
- * never change stored state by accident.
+ * roll back when the function throws. Documents go through the same codec as every other
+ * store (JSON plus Dates), so data that a durable store would refuse is refused here too.
  */
-export function memoryStore(): MemoryStore {
-  let data: Data = {
-    triggers: new Map(),
-    threads: new Map(),
-    tickets: new Map(),
-    decisions: new Map(),
-    effects: new Map(),
-    seq: 0,
+export function memoryStore(options: MemoryStoreOptions = {}): MemoryStore {
+  const db: Database = {
+    data: {
+      triggers: new Map(),
+      threads: new Map(),
+      tickets: new Map(),
+      decisions: new Map(),
+      effects: new Map(),
+      seq: 0,
+    },
+    leases: new Map(),
+    tail: Promise.resolve(),
   };
-  let tail: Promise<unknown> = Promise.resolve();
+  return handle(db, options.clock ?? (() => new Date()));
+}
+
+function handle(db: Database, clock: () => Date): MemoryStore {
+  const leases = new Set<HeldLease>();
   let closed = false;
 
-  async function run<T>(fn: (tx: Tx) => Promise<T>): Promise<T> {
-    if (closed) throw new Error('store is closed');
-    const working: Data = {
-      triggers: new Map(data.triggers),
-      threads: new Map(data.threads),
-      tickets: new Map(data.tickets),
-      decisions: new Map(data.decisions),
-      effects: new Map(data.effects),
-      seq: data.seq,
-    };
-    const result = await fn(txOver(working));
-    data = working; // commit
+  function serial<T>(fn: () => Promise<T>): Promise<T> {
+    const result = db.tail.then(fn);
+    db.tail = result.then(
+      () => undefined,
+      () => undefined,
+    );
     return result;
   }
 
   return {
     transaction<T>(fn: (tx: Tx) => Promise<T>): Promise<T> {
-      const result = tail.then(() => run(fn));
-      tail = result.then(
-        () => undefined,
-        () => undefined,
-      );
-      return result;
+      return serial(async () => {
+        if (closed) throw new Error('store is closed');
+        await checkFence(leases, async (name) => db.leases.get(name)?.owner);
+        const d = db.data;
+        const working: Data = {
+          triggers: new Map(d.triggers),
+          threads: new Map(d.threads),
+          tickets: new Map(d.tickets),
+          decisions: new Map(d.decisions),
+          effects: new Map(d.effects),
+          seq: d.seq,
+        };
+        const result = await fn(txOver(working));
+        db.data = working; // commit
+        return result;
+      });
     },
+
+    async acquireLease(name, leaseOptions) {
+      if (closed) throw new Error('store is closed');
+      const lease = await holdLease(
+        name,
+        leaseOptions,
+        {
+          claim: (n, owner, expiresAt, now) =>
+            serial(async () => {
+              const current = db.leases.get(n);
+              if (current && current.owner !== owner && current.expiresAt > now) return false;
+              db.leases.set(n, { owner, expiresAt });
+              return true;
+            }),
+          release: (n, owner) =>
+            serial(async () => {
+              if (db.leases.get(n)?.owner === owner) db.leases.delete(n);
+            }),
+        },
+        clock,
+      );
+      leases.add(lease);
+      return lease;
+    },
+
     async close() {
       closed = true;
+      for (const lease of leases) await lease.dispose();
     },
+
     snapshot() {
-      return structuredClone({
-        triggers: [...data.triggers.values()],
-        threads: [...data.threads.values()],
-        tickets: [...data.tickets.values()],
-        decisions: [...data.decisions.values()],
-        effects: [...data.effects.values()].sort((a, b) => a.seq - b.seq),
-      });
+      const d = db.data;
+      const all = <T>(docs: Docs) => [...docs.values()].map((s) => decodeDocument<T>(s));
+      return {
+        triggers: all<Trigger>(d.triggers),
+        threads: all<Thread>(d.threads),
+        tickets: all<Ticket>(d.tickets),
+        decisions: all<Decision>(d.decisions),
+        effects: all<StoredEffect>(d.effects).sort((a, b) => a.seq - b.seq),
+      };
+    },
+
+    connect: (o) => handle(db, o?.clock ?? clock),
+  };
+}
+
+function repo<T extends { id: string }>(docs: Docs): Repo<T['id'], T> {
+  return {
+    async get(id) {
+      const doc = docs.get(id);
+      return doc === undefined ? undefined : decodeDocument<T>(doc);
+    },
+    async put(doc) {
+      docs.set(doc.id, encodeDocument(doc));
     },
   };
 }
 
-function repo<T extends { id: string }>(map: Map<string, T>): Repo<T['id'], T> {
+function ticketRepo(docs: Docs): TicketRepo {
   return {
-    async get(id) {
-      const doc = map.get(id);
-      return doc && structuredClone(doc);
-    },
-    async put(doc) {
-      map.set(doc.id, structuredClone(doc));
+    ...repo<Ticket>(docs),
+    async listOpen() {
+      return [...docs.values()]
+        .map((s) => decodeDocument<Ticket>(s))
+        .filter((t) => t.status === 'open')
+        .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime() || cmp(a.id, b.id));
     },
   };
 }
 
 function txOver(d: Data): Tx {
   const rowId = (e: Pick<Effect, 'kind' | 'key'>) => `${e.kind}\u0000${e.key}`;
+  const read = (id: string) => {
+    const row = d.effects.get(id);
+    return row === undefined ? undefined : decodeDocument<StoredEffect>(row);
+  };
+  const write = (row: StoredEffect) => d.effects.set(rowId(row), encodeDocument(row));
+  const rows = () =>
+    [...d.effects.values()]
+      .map((s) => decodeDocument<StoredEffect>(s))
+      .sort((a, b) => a.seq - b.seq);
+  /** The stored row, if it still has the generation the caller saw. */
+  const current = (effect: StoredEffect) => {
+    const row = read(rowId(effect));
+    return row && row.generation === effect.generation ? row : undefined;
+  };
+
   return {
     triggers: repo(d.triggers),
     threads: repo(d.threads),
-    tickets: repo(d.tickets),
+    tickets: ticketRepo(d.tickets),
     decisions: repo(d.decisions),
     effects: {
       async enqueue(effects, now) {
         for (const effect of effects) {
-          const existing = d.effects.get(rowId(effect));
-          if (existing) {
-            const row = {
-              ...structuredClone(effect),
-              seq: existing.seq,
-              generation: existing.generation + 1,
-              attempts: existing.attempts,
-              dueAt: now,
-            } as StoredEffect;
-            d.effects.set(rowId(effect), row);
-          } else {
-            d.seq += 1;
-            const row = {
-              ...structuredClone(effect),
-              seq: d.seq,
-              generation: 0,
-              attempts: 0,
-              dueAt: now,
-            } as StoredEffect;
-            d.effects.set(rowId(effect), row);
-          }
+          const existing = read(rowId(effect));
+          if (!existing) d.seq += 1;
+          write({
+            ...effect,
+            seq: existing?.seq ?? d.seq,
+            generation: existing ? existing.generation + 1 : 0,
+            attempts: 0,
+            dueAt: now,
+          } as StoredEffect);
         }
       },
       async due(now, limit) {
-        const rows = [...d.effects.values()].sort((a, b) => a.seq - b.seq);
-        const blocked = new Set<string>();
+        const waiting = new Set<string>();
         const due: StoredEffect[] = [];
-        for (const row of rows) {
-          if (row.orderKey !== undefined) {
-            if (blocked.has(row.orderKey)) continue;
-            blocked.add(row.orderKey);
-          }
-          if (row.dueAt !== null && row.dueAt <= now) due.push(structuredClone(row));
+        for (const row of rows()) {
           if (due.length >= limit) break;
+          if (row.dueAt === null) continue; // parked rows don't hold their orderKey
+          if (row.orderKey !== undefined) {
+            if (waiting.has(row.orderKey)) continue;
+            waiting.add(row.orderKey);
+          }
+          if (row.dueAt <= now) due.push(row);
         }
         return due;
       },
+      async nextDueAt() {
+        let next: Date | null = null;
+        for (const row of rows()) {
+          if (row.dueAt !== null && (next === null || row.dueAt < next)) next = row.dueAt;
+        }
+        return next;
+      },
+      async parked(limit) {
+        return rows()
+          .filter((row) => row.dueAt === null)
+          .slice(0, limit);
+      },
       async complete(effect) {
-        const row = d.effects.get(rowId(effect));
-        if (row && row.generation === effect.generation) d.effects.delete(rowId(effect));
+        if (current(effect)) d.effects.delete(rowId(effect));
       },
       async fail(effect, error, retryAt) {
-        const row = d.effects.get(rowId(effect));
-        if (!row || row.generation !== effect.generation) return;
-        d.effects.set(rowId(effect), {
-          ...row,
-          attempts: row.attempts + 1,
-          lastError: error,
-          dueAt: retryAt,
-        });
+        const row = current(effect);
+        if (row) write({ ...row, attempts: row.attempts + 1, lastError: error, dueAt: retryAt });
+      },
+      async postpone(effect, until) {
+        const row = current(effect);
+        if (row) write({ ...row, dueAt: until });
       },
     },
   };
+}
+
+function cmp(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
 }

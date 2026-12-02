@@ -85,6 +85,8 @@ interface TriggerInput {
 }
 ```
 
+A Trigger must be JSON values plus `Date`s (no `Map`, `Set`, class instances, functions, `NaN`, or `undefined` inside arrays), because every store saves it as a JSON document. `receive` rejects anything else with a `PermanentError` that names the field, e.g. `trigger.data.labels is a Set`.
+
 ## Gate
 
 ```ts
@@ -199,25 +201,41 @@ A runtime must: start a turn when a message arrives at an idle session; call `gu
 ```ts
 interface Store {
   transaction<T>(fn: (tx: Tx) => Promise<T>): Promise<T>;   // serializable; all or nothing
+  acquireLease(name: string, options: LeaseOptions): Promise<Lease>;
   close(): Promise<void>;
 }
+interface LeaseOptions { owner: string; ttlMs: number; signal?: AbortSignal }
+interface Lease { name: string; owner: string; lost: Promise<void>; dispose(): Promise<void> }
+
 interface Tx {
   triggers: Repo<TriggerId, Trigger>;
   threads: Repo<ThreadRef, Thread>;
-  tickets: Repo<TicketId, Ticket>;
+  tickets: TicketRepo;
   decisions: Repo<string, Decision>;
   effects: EffectQueue;
 }
 interface Repo<K, T> { get(id: K): Promise<T | undefined>; put(doc: T): Promise<void> }
+interface TicketRepo extends Repo<TicketId, Ticket> {
+  listOpen(): Promise<Ticket[]>;                                   // status 'open', oldest first
+}
 interface EffectQueue {
-  enqueue(effects: Effect[], now: Date): Promise<void>;          // upsert by (kind, key); bumps generation
+  enqueue(effects: Effect[], now: Date): Promise<void>;           // upsert by (kind, key), see below
   due(now: Date, limit: number): Promise<StoredEffect[]>;          // seq order; head-of-line per orderKey
+  nextDueAt(): Promise<Date | null>;                               // earliest dueAt, parked rows excluded
+  parked(limit: number): Promise<StoredEffect[]>;                  // rows with dueAt null
   complete(effect: StoredEffect): Promise<void>;                   // delete unless the generation changed
-  fail(effect: StoredEffect, error: string, retryAt: Date | null): Promise<void>;   // null parks it
+  fail(effect: StoredEffect, error: string, retryAt: Date | null): Promise<void>;   // attempts+1; null parks
+  postpone(effect: StoredEffect, until: Date): Promise<void>;      // reschedule, attempts unchanged
 }
 ```
 
-M0 ships only `memoryStore()` in `@fyllo-agent/testing`. SQLite and Postgres stores come in M1.
+**Rules every store keeps.** The contract suite in `@fyllo-agent/testing/contract` checks all of them.
+
+- **Documents** are JSON values plus `Date`s. Encode them with `encodeDocument(doc)` and decode with `decodeDocument(json)`, both exported from core; Dates are stored as `{ "$date": "<ISO>" }`. `encodeDocument` throws on anything else, and the transaction rolls back. `documentProblem(value)` returns the reason without throwing.
+- **Effect queue.** Re-enqueueing an existing `(kind, key)` keeps its place (`seq`), replaces the payload, bumps `generation`, resets `attempts` and `lastError`, and makes it due now, even if it was parked. `complete`, `fail` and `postpone` do nothing when the row's generation changed since it was read. A row waits while an earlier row with the same `orderKey` is waiting; a **parked** row (`dueAt: null`) does not hold its `orderKey`.
+- **Lease.** `acquireLease` waits until the lease is free, expired, or already held by `owner`, then renews it every `ttlMs / 3`. Once another owner has taken it over, `lost` resolves and every transaction on this store handle fails with `LeaseLostError` (fencing). `dispose()` releases it. Implement it with `holdLease(name, options, backend, clock)` and `checkFence(leases, holder)` from core: you provide an atomic `claim` and a `release`.
+
+Stores: `memoryStore()` in `@fyllo-agent/testing`. SQLite and Postgres stores come in later M1 steps.
 
 ### `Observer`
 
@@ -233,11 +251,14 @@ Called after each commit, in order. A throwing observer is logged and never affe
 
 ### Errors
 
-| Class | Throw it when | Engine behaviour (M0) |
+| Class | Throw it when | Engine behaviour (until retries land in the next step) |
 |---|---|---|
-| `TransientError` | Network, rate limit, 5xx, timeout | Parked and logged (retries arrive in M1) |
+| `TransientError` | Network, rate limit, 5xx, timeout | Parked and logged |
 | `PermanentError` | Invalid input, not found, forbidden | Parked and logged |
-| `Later` | Not now | Parked and logged at info level |
+| `Later` | Not now; `new Later(message, { retryAfterMs })` | Parked and logged at info level |
+| `LeaseLostError` | Thrown by stores, not by you | The store handle lost the engine lease |
+
+A parked effect no longer holds back later effects with the same `orderKey`: one failed message doesn't block the next message to the same channel.
 
 ## Engine core (advanced)
 

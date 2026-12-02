@@ -4,6 +4,7 @@ import type { Admission } from '../domain/gate.js';
 import type { Playbook } from '../domain/playbook.js';
 import { type Assignment, type Input, type Ticket, ticketInfo } from '../domain/ticket.js';
 import type { Trigger } from '../domain/trigger.js';
+import { documentProblem } from '../spi/codec.js';
 import type { TransitionBuilder } from './builder.js';
 import type { Command } from './commands.js';
 import { titleFrom } from './text.js';
@@ -94,6 +95,8 @@ function invalidTrigger(source: string, t: Receive['trigger']): string | undefin
   if (t.threads.length === 0) return 'a trigger needs at least one thread';
   const foreign = t.threads.find((ref) => !ref.startsWith(prefix));
   if (foreign) return `thread '${foreign}' must start with '${prefix}'`;
+  const problem = documentProblem(t);
+  if (problem) return `a trigger must be JSON plus Dates: ${problem.replace(/^\$/, 'trigger')}`;
   return undefined;
 }
 

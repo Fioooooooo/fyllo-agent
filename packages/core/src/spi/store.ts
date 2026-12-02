@@ -1,22 +1,47 @@
 import type { Effect } from '../core/effects.js';
-import type { ThreadRef, TicketId, TriggerId } from '../domain/common.js';
+import type { Disposable, ThreadRef, TicketId, TriggerId } from '../domain/common.js';
 import type { Decision, Ticket } from '../domain/ticket.js';
 import type { Thread, Trigger } from '../domain/trigger.js';
 
 /**
- * Where Fyllo keeps its state. M0 subset of the design: the engine lease comes with the
- * durable stores (M1).
+ * Where Fyllo keeps its state. Documents are JSON values plus Dates and go through
+ * `encodeDocument` / `decodeDocument`. Every store passes the contract suite in
+ * `@fyllo-agent/testing/contract`.
  */
 export interface Store {
-  /** Serializable unit of work. Effects enqueued inside commit with the domain changes. */
+  /**
+   * Serializable unit of work: all or nothing. Effects enqueued inside commit with the
+   * domain changes. Once this store has lost a lease it held, every transaction fails with
+   * `LeaseLostError` (fencing).
+   */
   transaction<T>(fn: (tx: Tx) => Promise<T>): Promise<T>;
+  /**
+   * Waits until `options.owner` holds the lease `name`, then keeps renewing it every
+   * `ttlMs / 3`. Rejects with the signal's reason when `options.signal` aborts first.
+   */
+  acquireLease(name: string, options: LeaseOptions): Promise<Lease>;
   close(): Promise<void>;
+}
+
+export interface LeaseOptions {
+  /** Unique per engine process. */
+  owner: string;
+  /** How long the lease lasts without a renewal. */
+  ttlMs: number;
+  signal?: AbortSignal;
+}
+
+export interface Lease extends Disposable {
+  readonly name: string;
+  readonly owner: string;
+  /** Resolves when another owner has taken the lease. `dispose()` releases it without resolving. */
+  readonly lost: Promise<void>;
 }
 
 export interface Tx {
   triggers: Repo<TriggerId, Trigger>;
   threads: Repo<ThreadRef, Thread>;
-  tickets: Repo<TicketId, Ticket>;
+  tickets: TicketRepo;
   decisions: Repo<string, Decision>;
   effects: EffectQueue;
 }
@@ -27,31 +52,47 @@ export interface Repo<K extends string, T extends { id: K }> {
   put(doc: T): Promise<void>;
 }
 
+export interface TicketRepo extends Repo<TicketId, Ticket> {
+  /** Tickets with status `open`, oldest first. */
+  listOpen(): Promise<Ticket[]>;
+}
+
 /** An effect row. */
 export type StoredEffect = Effect & {
   /** Monotonic insertion order. */
   seq: number;
   /** Bumped when the same `(kind, key)` is enqueued again. */
   generation: number;
+  /** Failures since the row was (re-)enqueued. */
   attempts: number;
-  /** `null`: parked after a failure; it runs again only when re-enqueued. */
+  /** `null`: parked after a permanent failure; it runs again only when re-enqueued. */
   dueAt: Date | null;
   lastError?: string;
 };
 
 export interface EffectQueue {
   /**
-   * UPSERT by `(kind, key)`: re-enqueueing an existing row replaces its payload, bumps its
-   * `generation` and makes it due again.
+   * UPSERT by `(kind, key)`. A new row is due at `now`. Re-enqueueing an existing row keeps
+   * its `seq`, replaces its payload, bumps its `generation`, resets `attempts` and
+   * `lastError`, and makes it due at `now`, even when it was parked.
    */
   enqueue(effects: Effect[], now: Date): Promise<void>;
   /**
-   * Rows with `dueAt <= now`, in `seq` order. A row whose `orderKey` has an earlier row still
-   * in the queue (due, waiting or parked) is held back.
+   * Rows with `dueAt <= now`, in `seq` order, at most `limit`. A row is held back while an
+   * earlier row with the same `orderKey` is waiting; parked rows don't hold their `orderKey`.
    */
   due(now: Date, limit: number): Promise<StoredEffect[]>;
+  /** The earliest `dueAt` of a row that isn't parked, or `null` when there is none. */
+  nextDueAt(): Promise<Date | null>;
+  /** Parked rows in `seq` order, at most `limit`. */
+  parked(limit: number): Promise<StoredEffect[]>;
   /** Deletes the row, unless it was re-enqueued (its generation changed) meanwhile. */
   complete(effect: StoredEffect): Promise<void>;
-  /** Records a failure. `retryAt: null` parks the row. */
+  /**
+   * Records a failure: `attempts + 1`, `lastError`, and the row is due again at `retryAt`;
+   * `null` parks it. Ignored when the row was re-enqueued meanwhile.
+   */
   fail(effect: StoredEffect, error: string, retryAt: Date | null): Promise<void>;
+  /** Moves the row to `until` without counting a failure. Ignored when it was re-enqueued. */
+  postpone(effect: StoredEffect, until: Date): Promise<void>;
 }

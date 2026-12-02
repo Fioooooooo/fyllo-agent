@@ -3,6 +3,7 @@
   "compilerOptions": {
     "noEmit": true,
     "paths": {
+      "@fyllo-agent/*/contract": ["./packages/*/src/contract/index.ts"],
       "@fyllo-agent/*": ["./packages/*/src/index.ts"]
     }
   },

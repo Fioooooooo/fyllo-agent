@@ -32,6 +32,11 @@ describe('Receive: identity', () => {
     ['id without local part', trigger({ id: 'chat:' }), "must start with 'chat:'"],
     ['no threads', trigger({ threads: [] }), 'at least one thread'],
     ['thread from another source', trigger({ threads: ['gh:1'] }), "thread 'gh:1'"],
+    [
+      'data that is not JSON',
+      trigger({ data: { labels: new Set(['bug']) } }),
+      'a trigger must be JSON plus Dates: trigger.data.labels is a Set',
+    ],
   ])('rejects %s', (_name, t, reason) => {
     const result = receive(emptyState(), t);
     expect(result.reply).toMatchObject({

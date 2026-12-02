@@ -76,16 +76,39 @@ const cli = cliSource({
 
 A toy `Playbook` for tests and demos. `!echo <text>` starts it (`mode: 'auto'`). Stages: `received` → `echoed` (requires evidence `echo_text`) → `done`, or `received` → `gave_up` (dropped). `communication`: no ack, no progress messages, `maxWords: 50`.
 
-## `memoryStore(): MemoryStore`
+## `memoryStore(options?): MemoryStore`
 
-A `Store` in memory. Transactions run one at a time and roll back when the function throws. Documents are copied on read and write.
+A `Store` in memory. Transactions run one at a time and roll back when the function throws. Documents go through the same codec as every durable store (JSON plus Dates), so data a durable store would refuse is refused here too.
 
 ```ts
 import { memoryStore } from '@fyllo-agent/testing';
 
-const store = memoryStore();
+const store = memoryStore();                 // options: { clock?: () => Date } for lease expiry
 // … run the framework …
 const { triggers, threads, tickets, decisions, effects } = store.snapshot();
+
+const second = store.connect();              // another handle on the same data, like a second process
 ```
 
-`snapshot()` returns copies of everything stored, for assertions. `effects` is in queue order and includes parked rows (`dueAt: null`, with `lastError`).
+- `snapshot()` returns copies of everything stored, for assertions. `effects` is in queue order and includes parked rows (`dueAt: null`, with `lastError`).
+- `connect(options?)` opens another handle on the same data. Handles hold leases and are fenced separately, so two handles behave like two engine processes sharing one database. Use it for restart and failover tests.
+
+## Store contract suite: `@fyllo-agent/testing/contract`
+
+`storeContract(name, create)` registers the Vitest tests every `Store` must pass: document round trips with Dates, rollback, refused non-JSON documents, `listOpen`, the effect queue rules, and the lease with fencing. Run it from the test files of a store package. `vitest` is a peer dependency of this entry point.
+
+```ts
+import { storeContract } from '@fyllo-agent/testing/contract';
+import { myStore } from './my-store.js';
+
+storeContract('myStore', async () => {
+  const url = await createEmptyDatabase();
+  return {
+    // A new handle per call, as a separate process would open it.
+    open: async ({ clock } = {}) => myStore({ url, clock }),
+    cleanup: async () => dropDatabase(url),
+  };
+});
+```
+
+The lease tests give each handle its own clock, so a store must take the lease-expiry clock as an option.
