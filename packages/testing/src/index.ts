@@ -18,3 +18,5 @@ export { createHarness } from './harness.js';
 export type { MemorySnapshot, MemoryStore } from './memory-store.js';
 export { memoryStore } from './memory-store.js';
 export { echoPlaybook } from './playbooks/echo.js';
+export type { ModelStep, RecordedRequest, ScriptedModel } from './scripted-model.js';
+export { scriptedModel } from './scripted-model.js';

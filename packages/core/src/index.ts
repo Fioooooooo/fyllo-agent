@@ -56,6 +56,8 @@ export type { Subscription, Thread, Trigger, TriggerInput } from './domain/trigg
 export { validatePlaybooks } from './domain/validate-playbook.js';
 export type { AllowlistEntry } from './gates/allowlist.js';
 export { allowlistGate } from './gates/allowlist.js';
+export type { LoopOptions, LoopRuntime } from './loop/loop-runtime.js';
+export { loopRuntime } from './loop/loop-runtime.js';
 export type { Framework, FrameworkOptions } from './shell/framework.js';
 export { createFramework } from './shell/framework.js';
 export { decodeDocument, documentProblem, encodeDocument } from './spi/codec.js';
@@ -64,6 +66,15 @@ export type { HeldLease, LeaseBackend } from './spi/lease.js';
 export { checkFence, holdLease } from './spi/lease.js';
 export type { Logger } from './spi/logger.js';
 export { silentLogger } from './spi/logger.js';
+export type {
+  ModelClient,
+  ModelMessage,
+  ModelRequest,
+  ModelResponse,
+  ModelToolCall,
+  ModelToolSchema,
+  ModelUsage,
+} from './spi/model.js';
 export type { Observer } from './spi/observer.js';
 export type {
   AgentMessage,

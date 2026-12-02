@@ -103,6 +103,27 @@ const runtime = fakeRuntime({
 | `scriptErrors()` | Errors thrown by function turns, as `'<session>: <error>'`. The turn still ends. |
 | `kill()` | Simulate the process dying: no more events are emitted, turns stop where they are, `busy()` is false, and `send` and tool calls fail. Used by `harness.crash()`. |
 
+## `scriptedModel(steps?): ScriptedModel`
+
+A `ModelClient` that answers from a script, one step per request: no model, no tokens. Pair it with `loopRuntime` from `@fyllo-agent/core` to test the real loop (guard, steering, events) or a whole application with the real runtime.
+
+```ts
+import { loopRuntime } from '@fyllo-agent/core';
+import { scriptedModel } from '@fyllo-agent/testing';
+
+const model = scriptedModel([
+  { text: 'Looking.', toolCalls: [{ name: 'read', args: { resource: 'ticket/t1' } }] },
+  (request) => ({ text: `I saw ${request.messages.length} messages.` }),   // decide from the request
+  { error: 'rate limited' },                     // throws TransientError ({ transient: false }: PermanentError)
+  { hang: true },                                // never answers; rejects when the request is aborted
+]);
+const runtime = loopRuntime(model, { model: { provider: 'test', id: 'm' } });
+```
+
+- A step is `{ text?, toolCalls?, usage?, finish? }`, `{ error, transient? }`, `{ hang: true }`, or a function of the `ModelRequest` that returns a step. Tool call ids default to `call-1`, `call-2`, …; `usage` defaults to 1 input and 1 output token; `finish` defaults to `tool_calls` when there are tool calls, else `stop`.
+- Steps are used in order across all sessions. When none is left, requests fail with `PermanentError`.
+- `requests` records every request without its signal: `model`, `system`, `context` (the sections rendered for that request), `messages`, `tools`. `script(...steps)` appends steps; `remaining()` counts unused ones.
+
 ## `cliSource(options?): CliSource`
 
 A Source for a terminal conversation.
@@ -144,7 +165,9 @@ const second = store.connect();              // another handle on the same data,
 - `connect(options?)` opens another handle on the same data. Handles hold leases and are fenced separately, so two handles behave like two engine processes sharing one database. Use it for restart and failover tests.
 - `kill()` simulates the handle's process dying: every later call on it fails, and its leases are neither renewed nor released, so they expire after their `ttlMs`. The data and other handles are untouched. Used by `harness.crash()`.
 
-## Store contract suite: `@fyllo-agent/testing/contract`
+## Contract suites: `@fyllo-agent/testing/contract`
+
+### `storeContract(name, create)`
 
 `storeContract(name, create)` registers the Vitest tests every `Store` must pass: document round trips with Dates, rollback, refused non-JSON documents, `listOpen`, the effect queue rules, and the lease with fencing. Run it from the test files of a store package. `vitest` is a peer dependency of this entry point.
 
@@ -163,3 +186,27 @@ storeContract('myStore', async () => {
 ```
 
 The lease tests give each handle its own clock, so a store must take the lease-expiry clock as an option.
+
+### `modelClientContract(name, create)`
+
+Registers the Vitest tests every `ModelClient` must pass. `create(scenario)` returns a client whose model behaves as the scenario says. Connect each scenario to your client's mock layer (a mock provider, a fake HTTP server), so the suite runs without tokens:
+
+| `scenario.kind` | The model must | The suite checks |
+|---|---|---|
+| `echo_last_message` | Answer with the text of the last message it received (user or tool result) | Text answers, and that a conversation with tool calls and results (also failed ones) translates both ways |
+| `echo_prompt` | Answer with all system and context text it received, in order | `system` and `context` reach the model, in order |
+| `tool_call` | Call tool `scenario.name` with `scenario.args` | The call comes back with an id, the name and the parsed arguments; `finish: 'tool_calls'` |
+| `usage` | Answer "ok" with `scenario.inputTokens` / `outputTokens` | Usage is reported |
+| `hang` | Never answer | Aborting the signal rejects the request |
+| `fail` | Fail with HTTP `scenario.status` | 400 and 401 throw `PermanentError`; 429, 500 and 503 throw something else |
+
+```ts
+import { modelClientContract } from '@fyllo-agent/testing/contract';
+import { myClient } from './my-client.js';
+import { fakeServerFor } from './fake-server.js';   // your mock layer
+
+modelClientContract('myClient', async (scenario) => {
+  const server = await fakeServerFor(scenario);   // answers every request as the scenario says
+  return myClient({ baseUrl: server.url, apiKey: 'test' });
+});
+```

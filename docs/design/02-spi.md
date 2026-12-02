@@ -275,30 +275,43 @@ type ToolGuard = (call: { session: string; tool: string; args: unknown }) =>
 ```ts
 // @fyllo-agent/core. Fyllo's own types, no dependencies.
 interface ModelClient {
-  /** One model step. Never runs tools and never loops. */
+  /** One model step. Never runs tools and never loops. Throws TransientError / PermanentError. */
   complete(req: {
     model: { provider: string; id: string; effort?: string };
-    system: string;
-    messages: FylloMessage[];          // Fyllo's message type, incl. tool calls and tool results
-    tools: FylloToolSchema[];          // name, description, JSON schema
+    system: PromptSection[];           // stable sections: the client may mark their end for caching
+    context: PromptSection[];          // volatile sections for this request, placed after `system`
+    messages: ModelMessage[];          // user | assistant (text, tool calls) | tool (result, isError?)
+    tools: ModelToolSchema[];          // name, description, JSON schema
     signal: AbortSignal;               // interrupt
   }): Promise<{
     text?: string;
     toolCalls: { id: string; name: string; args: unknown }[];
-    usage: { inputTokens: number; outputTokens: number; cacheReadTokens?: number };
+    usage: { inputTokens: number; outputTokens: number; cacheReadTokens?: number; costUsd?: number };
     finish: 'stop' | 'tool_calls' | 'length' | 'error';
   }>;
 }
 
-function loopRuntime(client: ModelClient, options: LoopOptions): AgentRuntime;
+function loopRuntime(client: ModelClient, options?: { model?: ModelRef; maxSteps?: number; log?: Logger }): LoopRuntime;
 ```
+
+**Decision (v0.10): sections, not a string.** `system` and `context` stay separate `PromptSection[]`, so a client can put a cache breakpoint after the stable sections and keep the volatile ones out of the cached prefix. A string would break the cache on every stage change.
+
+**Decision (v0.10): the M1 loop helper.**
+
+- Per turn: call `context()`, request one step, run the tool calls in order (guard first; a refused or unknown tool, or one that throws, becomes a tool result with `isError`), repeat until a step has no tool calls. `turn.ended` carries the last text.
+- Steering: a `steer` message that arrives during a turn joins the conversation before the next request; a `queue` message starts the next turn. `input.consumed` is emitted when a message joins the conversation.
+- `usage` is emitted after every step. `maxSteps` (default 50) caps the steps of one turn; reaching it fails the turn with a permanent `error`.
+- Errors: a `PermanentError` from the client is permanent; anything else, and `finish: 'error'`, is transient. A failed turn emits `error` instead of `turn.ended`, and the session takes no more messages until the framework closes and reopens it. `interrupt` aborts the request and ends the turn normally.
+- The model is `SessionSpec.model`, else `options.model`; with neither, `openSession` throws `PermanentError`.
+- Transcripts live in memory: `capabilities.resume` is false. After a restart the framework opens a fresh session with a recovery note ([04](04-engine.md#recovery)). Stored transcripts and resume come later.
+- `LoopRuntime` adds `busy()` and `idle()` for tests and graceful shutdown.
 
 **Decision:** v1 ships one model client, `@fyllo-agent/runtime-ai-sdk`, built on [AI SDK](https://ai-sdk.dev). AI SDK handles provider differences, streaming, tool-call parsing and retries; Fyllo keeps the loop. Rules for the adapter:
 
 - **One step per call.** The adapter makes one AI SDK call per `complete()` and passes tools without `execute`, so AI SDK returns tool calls instead of running them. AI SDK's own multi-step loop is not used, because the guard, steering, `input.consumed` and budget checks must run between steps.
 - **AI SDK types stay inside the adapter.** Core and the SPI use only Fyllo's types; the adapter translates. Replacing AI SDK, or adding a plain `fetch` client for an internal gateway, then touches one package.
 - **`ai` is a peer dependency;** provider packages (`@ai-sdk/openai-compatible`, `@ai-sdk/anthropic`, …) are installed by the application and passed to `aiSdkClient({ providers })`.
-- **Contract tests.** `@fyllo-agent/testing` provides a `ModelClient` contract suite (tool calls round-trip, usage reported, abort works, errors classified as transient or not). Every model client must pass it; run it again on each AI SDK upgrade.
+- **Contract tests.** `@fyllo-agent/testing/contract` provides `modelClientContract(name, scenario => client)`. The adapter's test connects each scenario to its own mock layer (a mock provider, a fake server): echo the last message, echo the prompt sections (order checked), return a tool call, report usage, hang until aborted, fail with 400/401 (must be `PermanentError`) or 429/500/503 (must not be). Echo scenarios check the translation both ways without tokens. Every model client must pass it; run it again on each AI SDK upgrade.
 
 ## Workspace
 

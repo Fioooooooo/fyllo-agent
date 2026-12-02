@@ -8,7 +8,7 @@ These docs are written for developers and for their coding agents. They ship ins
 Read node_modules/@fyllo-agent/core/docs/README.md and follow it when building with Fyllo.
 ```
 
-**Status:** milestone M1 in progress. Done: the engine with a durable SQLite store, one active engine per store (lease), crash recovery, and retried effects. Not yet: a real model runtime. Pages are added here as each milestone adds features.
+**Status:** milestone M1 in progress. Done: the engine with a durable SQLite store, one active engine per store (lease), crash recovery, retried effects, the worker protocol tools, prompt assembly, and the model loop (`loopRuntime`). Not yet: a packaged model client (`@fyllo-agent/runtime-ai-sdk`). Pages are added here as each milestone adds features.
 
 ## What you build, and what Fyllo does
 
@@ -42,8 +42,8 @@ In reading order. Guides without a link are planned.
 
 | Page | Covers |
 |---|---|
-| [`@fyllo-agent/core`](reference/core.md) | `createFramework`, the `Source`, `AgentRuntime`, `Store` and `Observer` interfaces, domain types, `allowlistGate`, `validatePlaybooks`, the engine core |
+| [`@fyllo-agent/core`](reference/core.md) | `createFramework`, the `Source`, `AgentRuntime`, `ModelClient`, `Store` and `Observer` interfaces, `loopRuntime`, domain types, `allowlistGate`, `validatePlaybooks`, the engine core |
 | [`@fyllo-agent/store-sqlite`](reference/store-sqlite.md) | `sqliteStore`: the Store on `node:sqlite` for one machine |
-| [`@fyllo-agent/testing`](reference/testing.md) | `createHarness`, `fakeRuntime`, `cliSource`, `echoPlaybook`, `memoryStore`, the store contract suite |
+| [`@fyllo-agent/testing`](reference/testing.md) | `createHarness`, `fakeRuntime`, `scriptedModel`, `cliSource`, `echoPlaybook`, `memoryStore`, the store and model client contract suites |
 
-Planned: `ModelClient`, `WorkspaceProvider`, `ToolDefinition`.
+Planned: `WorkspaceProvider`, `ToolDefinition`.
