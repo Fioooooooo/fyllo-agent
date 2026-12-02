@@ -8,6 +8,42 @@ Core has no runtime dependencies. All exports are listed here; types are exporte
 
 > **Status (M0):** in-memory walking skeleton. The API will change until the bug-fix and incident scenarios run on it.
 
+## `createFramework(options)`
+
+Assembles an engine from your parts.
+
+```ts
+import { allowlistGate, createFramework } from '@fyllo-agent/core';
+
+const fyllo = createFramework({
+  store,                       // Store: where state lives (M0: memoryStore() from @fyllo-agent/testing)
+  runtime,                     // AgentRuntime: runs worker sessions
+  sources: [chat],             // Source[]: ids must be unique
+  gate: allowlistGate({ chat: { humans: ['alice'] } }),
+  playbooks: [echo],
+  roles: { worker: { model: { provider: 'gateway', id: 'some-model' } } },   // optional
+  observers: [{ on: (event) => console.log(event.type) }],                   // optional
+  log: myLogger,               // optional; default discards logs
+  clock: () => new Date(),     // optional; tests pass a fixed clock
+  newId: () => myUlid(),       // optional; default ULIDs; tests pass a counter
+});
+
+await fyllo.start();   // starts Sources, subscribes to runtime events, runs queued effects
+await fyllo.settle();  // waits until no command is queued and no effect is due
+await fyllo.stop();    // stops Sources, waits for queued work
+```
+
+`createFramework` throws when `validatePlaybooks` reports problems or two Sources share an id.
+
+What the engine does for you:
+
+- Every event from a Source, runtime event and tool call becomes a **command**. Commands run one at a time: load state, `decide`, commit.
+- **Effects** run after commit, in order: launch a worker, deliver an Input, send a message, close a session. Messages to one channel for one ticket go out strictly in order.
+- Launching a worker opens a session `worker:<ticketId>` with a system prompt (base rules, your playbook's `instructions`, the stages) and the `report` tool, then sends the **assignment card**: JSON with the ticket, the originating Trigger and attached evidence.
+- Follow-up Inputs reach the worker as JSON messages `{ "input": { id, kind, trigger, from, text } }`.
+
+> **M0 limits:** no retries (a failed effect is parked with its error and logged), no recovery after a restart, no lease, no router (Triggers that need one wait on their Thread). The system prompt is a placeholder until prompt assembly (M1).
+
 ## Domain types
 
 | Type | What it is |
@@ -90,6 +126,119 @@ const gate = allowlistGate({
 
 Returns one message per problem (empty when valid). `createFramework` runs it and refuses to start on errors; call it yourself in a unit test to catch mistakes early.
 
+## Interfaces you implement
+
+### `Source`
+
+```ts
+interface Source {
+  readonly id: SourceId;      // instance id; Trigger ids and thread refs start with '<id>:'
+  readonly kind: string;      // implementation name, e.g. 'github'
+  start(ctx: SourceContext): Promise<void>;
+  stop(): Promise<void>;
+  send(msg: OutboundMessage): Promise<SendResult>;   // must be idempotent on msg.id
+}
+
+interface SourceContext {
+  receive(trigger: TriggerInput): Promise<'accepted' | 'duplicate'>;   // throws PermanentError on a bad id
+  log: Logger;
+}
+
+interface OutboundMessage { id: string; to: ChannelAddress; text: string; ticket?: TicketId; format?: 'plain' | 'markdown' }
+type SendResult =
+  | { ok: true; messageId: string }
+  | { ok: false; retry: boolean; gone?: boolean; reason: string };
+```
+
+Rules:
+
+1. Give every event a stable id that survives redelivery and refetching, prefixed with your Source id: `chat:msg-123`.
+2. Put every Trigger on at least one Thread of your own (`chat:room-1`). The first is primary.
+3. Drop events your agent's own identity authored.
+4. Never decide authority: report the actor faithfully; the Gate decides.
+5. Put routing-relevant facts in `data` so playbooks can match without an LLM.
+6. Return `{ ok: false, retry: true }` for temporary send failures and `retry: false` for permanent ones.
+
+### `AgentRuntime`
+
+Runs agent sessions. Applications normally use a packaged runtime; `@fyllo-agent/testing` has a scripted fake.
+
+```ts
+interface AgentRuntime {
+  readonly capabilities: RuntimeCapabilities;   // { steer, resume, builtinTools, subagents, usage, inputConsumed }
+  openSession(spec: SessionSpec): Promise<SessionHandle>;       // idempotent on spec.key
+  send(session: SessionHandle, msg: AgentMessage, mode: 'steer' | 'queue'): Promise<void>;  // idempotent on msg.id
+  interrupt(session: SessionHandle): Promise<void>;
+  close(session: SessionHandle): Promise<void>;
+  onEvent(handler: (e: RuntimeEvent) => void): Disposable;
+}
+
+interface SessionSpec {
+  key: string;                 // 'worker:<ticketId>'
+  role: 'router' | 'worker';
+  model?: ModelRef;            // { provider, id, effort? }; omitted → the runtime's default
+  system: string;
+  tools: ToolBinding[];        // { name, description, inputSchema, invoke(args) → ToolResult }
+  builtinTools: string[];
+  guard: ToolGuard;            // call before EVERY tool call; run the tool only on { allow: true }
+}
+
+type RuntimeEvent =
+  | { type: 'turn.started'; session: string }
+  | { type: 'input.consumed'; session: string; messageId: string }
+  | { type: 'turn.ended'; session: string; lastText?: string }
+  | { type: 'tool.called'; session: string; tool: string; ok: boolean }
+  | { type: 'usage'; session: string; inputTokens: number; outputTokens: number; cacheReadTokens?: number; costUsd?: number }
+  | { type: 'error'; session: string; transient: boolean; message: string };
+```
+
+A runtime must: start a turn when a message arrives at an idle session; call `guard` before every tool call; emit `turn.started` and `turn.ended` for each turn; and, if `capabilities.inputConsumed` is true, emit `input.consumed` with the message id (otherwise every delivered message counts as consumed at turn end).
+
+### `Store`
+
+```ts
+interface Store {
+  transaction<T>(fn: (tx: Tx) => Promise<T>): Promise<T>;   // serializable; all or nothing
+  close(): Promise<void>;
+}
+interface Tx {
+  triggers: Repo<TriggerId, Trigger>;
+  threads: Repo<ThreadRef, Thread>;
+  tickets: Repo<TicketId, Ticket>;
+  decisions: Repo<string, Decision>;
+  effects: EffectQueue;
+}
+interface Repo<K, T> { get(id: K): Promise<T | undefined>; put(doc: T): Promise<void> }
+interface EffectQueue {
+  enqueue(effects: Effect[], now: Date): Promise<void>;          // upsert by (kind, key); bumps generation
+  due(now: Date, limit: number): Promise<StoredEffect[]>;          // seq order; head-of-line per orderKey
+  complete(effect: StoredEffect): Promise<void>;                   // delete unless the generation changed
+  fail(effect: StoredEffect, error: string, retryAt: Date | null): Promise<void>;   // null parks it
+}
+```
+
+M0 ships only `memoryStore()` in `@fyllo-agent/testing`. SQLite and Postgres stores come in M1.
+
+### `Observer`
+
+```ts
+interface Observer { on(event: DomainEvent): void | Promise<void> }
+```
+
+Called after each commit, in order. A throwing observer is logged and never affects the engine.
+
+### `Logger`
+
+`{ debug, info, warn, error }`, each `(message: string, fields?: Record<string, unknown>) => void`. `silentLogger` discards everything.
+
+### Errors
+
+| Class | Throw it when | Engine behaviour (M0) |
+|---|---|---|
+| `TransientError` | Network, rate limit, 5xx, timeout | Parked and logged (retries arrive in M1) |
+| `PermanentError` | Invalid input, not found, forbidden | Parked and logged |
+| `Later` | Not now | Parked and logged at info level |
+
 ## Engine core (advanced)
 
 You don't call these to build an application: `createFramework` runs them. They are exported for store adapters, replay tools and tests.
@@ -108,6 +257,7 @@ const transition = decide(state, command, env);
 - `State` is `{ config: { gate, playbooks }, triggers, threads, tickets }`, a snapshot holding what the command needs. A record missing from a map is treated as not existing.
 - `Env` is `{ now: Date; newId(): string }`.
 - `Command` (M0): `Receive`, `AssignmentStarted`, `TurnStarted`, `TurnEnded`, `InputConsumed`, `WorkerReported`.
+- `parseReportInput(args)` checks untrusted `report` arguments; `reportInputSchema` is their JSON Schema.
 - `Effect` kinds (M0): `launch`, `deliver_input`, `send_message`, `close_session`, `router_relay`. Each has a `key` (idempotency, unique per kind) and an optional `orderKey` (effects with the same `orderKey` run in order).
 
 ### What `Receive` does

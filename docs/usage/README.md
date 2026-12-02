@@ -8,7 +8,7 @@ These docs are written for developers and for their coding agents. They ship ins
 Read node_modules/@fyllo-agent/core/docs/README.md and follow it when building with Fyllo.
 ```
 
-**Status:** milestone M0 (walking skeleton): domain types, the Gate and playbooks. Pages are added here as each milestone adds features.
+**Status:** milestone M0 (walking skeleton): an in-memory engine you can run and test end to end. Pages are added here as each milestone adds features.
 
 ## What you build, and what Fyllo does
 
@@ -42,6 +42,7 @@ Planned, in reading order:
 
 | Page | Covers |
 |---|---|
-| [`@fyllo-agent/core`](reference/core.md) | Domain types, `allowlistGate`, `validatePlaybooks` |
+| [`@fyllo-agent/core`](reference/core.md) | `createFramework`, the `Source`, `AgentRuntime`, `Store` and `Observer` interfaces, domain types, `allowlistGate`, `validatePlaybooks`, the engine core |
+| [`@fyllo-agent/testing`](reference/testing.md) | `memoryStore` |
 
-Planned: `createFramework`, `Source`, `AgentRuntime`, `ModelClient`, `WorkspaceProvider`, `ToolDefinition`, `Store`, `Observer`.
+Planned: `ModelClient`, `WorkspaceProvider`, `ToolDefinition`.

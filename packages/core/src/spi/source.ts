@@ -1,4 +1,33 @@
-import type { ChannelAddress, TicketId } from '../domain/common.js';
+import type { ChannelAddress, SourceId, TicketId } from '../domain/common.js';
+import type { TriggerInput } from '../domain/trigger.js';
+import type { Logger } from './logger.js';
+
+/**
+ * A system that produces events and receives replies. M0 subset of the design: `read`,
+ * `follow`/`unfollow`, and the context's `state`, `http`, `every`, `followedThreads` and
+ * `health` come in later milestones.
+ */
+export interface Source {
+  /** Instance id, e.g. `github-main`. Trigger ids and thread refs start with `<id>:`. */
+  readonly id: SourceId;
+  /** Implementation, e.g. `github`. */
+  readonly kind: string;
+
+  start(ctx: SourceContext): Promise<void>;
+  stop(): Promise<void>;
+
+  /** Write side. Must be idempotent on `msg.id`: the framework may retry. */
+  send(msg: OutboundMessage): Promise<SendResult>;
+}
+
+export interface SourceContext {
+  /**
+   * Hand an event to the framework. Idempotent by `trigger.id`. Throws `PermanentError` when
+   * the id or a thread doesn't start with `<source id>:`.
+   */
+  receive(trigger: TriggerInput): Promise<'accepted' | 'duplicate'>;
+  log: Logger;
+}
 
 /** A message to people, sent through a Source's write side. */
 export interface OutboundMessage {
@@ -10,3 +39,8 @@ export interface OutboundMessage {
   ticket?: TicketId;
   format?: 'plain' | 'markdown';
 }
+
+export type SendResult =
+  | { ok: true; messageId: string }
+  /** `gone`: the destination can never receive it (deleted, locked). */
+  | { ok: false; retry: boolean; gone?: boolean; reason: string };

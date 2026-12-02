@@ -1,2 +1,4 @@
-// Placeholder until the M0 testing slice: in-memory store, fake runtime, CLI Source, scenario harness.
-export {};
+// Public API of @fyllo-agent/testing. See docs/usage/reference/testing.md.
+
+export type { MemorySnapshot, MemoryStore } from './memory-store.js';
+export { memoryStore } from './memory-store.js';

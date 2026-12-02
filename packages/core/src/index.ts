@@ -4,6 +4,7 @@ export { activityOf } from './core/activity.js';
 export type { Command, CommandType } from './core/commands.js';
 export { decide } from './core/decide.js';
 export type { Effect, EffectKind } from './core/effects.js';
+export { parseReportInput, reportInputSchema } from './core/report-input.js';
 export type { Changes, CoreConfig, Env, Reply, State, Transition } from './core/state.js';
 export { truncateWords } from './core/text.js';
 
@@ -53,4 +54,24 @@ export type { Subscription, Thread, Trigger, TriggerInput } from './domain/trigg
 export { validatePlaybooks } from './domain/validate-playbook.js';
 export type { AllowlistEntry } from './gates/allowlist.js';
 export { allowlistGate } from './gates/allowlist.js';
-export type { OutboundMessage } from './spi/source.js';
+export type { Framework, FrameworkOptions } from './shell/framework.js';
+export { createFramework } from './shell/framework.js';
+export { Later, PermanentError, TransientError } from './spi/errors.js';
+export type { Logger } from './spi/logger.js';
+export { silentLogger } from './spi/logger.js';
+export type { Observer } from './spi/observer.js';
+export type {
+  AgentMessage,
+  AgentRuntime,
+  JsonSchema,
+  ModelRef,
+  RuntimeCapabilities,
+  RuntimeEvent,
+  SessionHandle,
+  SessionSpec,
+  ToolBinding,
+  ToolGuard,
+  ToolResult,
+} from './spi/runtime.js';
+export type { OutboundMessage, SendResult, Source, SourceContext } from './spi/source.js';
+export type { EffectQueue, Repo, Store, StoredEffect, Tx } from './spi/store.js';
