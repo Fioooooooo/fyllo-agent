@@ -43,4 +43,7 @@ export const migrations: readonly string[] = [
   create table counter (name text primary key, value integer not null) strict;
   insert into counter (name, value) values ('effect_seq', 0);
   `,
+  `
+  create table disposition_doc (id text primary key, doc text not null) strict;
+  `,
 ];

@@ -239,5 +239,6 @@ function decideIgnore(
 }
 
 function dispose(b: TransitionBuilder, trigger: Trigger, disposition: Disposition): void {
+  b.disposition({ id: trigger.id, at: trigger.receivedAt, ...structuredClone(disposition) });
   b.event({ type: 'trigger.disposed', trigger: trigger.id, disposition });
 }

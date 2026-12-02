@@ -2,8 +2,8 @@ import type { Command } from '../core/commands.js';
 import { decide } from '../core/decide.js';
 import { type EffectKind, ticketOfEffect } from '../core/effects.js';
 import type { CoreConfig, Transition } from '../core/state.js';
-import type { Disposable, SourceId, TicketId } from '../domain/common.js';
-import type { DomainEvent } from '../domain/events.js';
+import type { Disposable, SourceId, TicketId, TriggerId } from '../domain/common.js';
+import type { DispositionRecord, DomainEvent } from '../domain/events.js';
 import type { Gate } from '../domain/gate.js';
 import type { Playbook } from '../domain/playbook.js';
 import { validatePlaybooks } from '../domain/validate-playbook.js';
@@ -77,6 +77,11 @@ export interface Framework {
    */
   readonly lost: Promise<void>;
   /**
+   * What happened to a Trigger: delivered to which tickets, owned, the Gate's admission, the
+   * Decision, or waiting for the router. Answers "why didn't the agent react?".
+   */
+  disposition(trigger: TriggerId): Promise<DispositionRecord | undefined>;
+  /**
    * Resolves once no command is queued and no effect is due. Runtime turns that are still
    * running can submit more commands afterwards; see `@fyllo-agent/testing` for a harness
    * that waits for both.
@@ -149,6 +154,7 @@ export function createFramework(options: FrameworkOptions): Framework {
       for (const doc of t.changes.threads) await tx.threads.put(doc);
       for (const doc of t.changes.tickets) await tx.tickets.put(doc);
       for (const doc of t.changes.decisions) await tx.decisions.put(doc);
+      for (const doc of t.changes.dispositions) await tx.dispositions.put(doc);
       if (t.effects.length > 0) await tx.effects.enqueue(t.effects, env.now);
       return t;
     });
@@ -377,6 +383,10 @@ export function createFramework(options: FrameworkOptions): Framework {
 
   return {
     lost,
+
+    disposition(trigger) {
+      return store.transaction((tx) => tx.dispositions.get(trigger));
+    },
 
     async start() {
       if (started || waitingForLease) throw new Error('already started');

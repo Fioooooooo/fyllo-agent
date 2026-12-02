@@ -112,6 +112,48 @@ export function storeContract(name: string, create: () => Promise<StoreUnderTest
         expect(await ids()).toEqual(['k3']);
       });
 
+      test('every repo stores its documents: triggers, threads, decisions, dispositions', async () => {
+        const store = await open();
+        const trigger = {
+          id: 'cli:1' as const,
+          source: 'cli',
+          kind: 'message',
+          threads: ['cli:main' as const],
+          actor: { id: 'me', kind: 'human' as const },
+          addressed: 'direct' as const,
+          text: 'hi',
+          at: T0,
+          receivedAt: T0,
+          replyTo: [{ source: 'cli', target: 'main' }],
+          data: { labels: ['bug'] },
+        };
+        const thread = {
+          id: 'cli:main' as const,
+          triggers: ['cli:1' as const],
+          subscriptions: [],
+          batch: [],
+        };
+        const disposition = {
+          id: 'cli:1' as const,
+          at: T0,
+          deliveredTo: [],
+          admission: { strength: 'none' as const, reason: 'not allowed' },
+          decision: { kind: 'ignore' as const, reason: 'gate: not allowed' },
+        };
+        await store.transaction(async (tx) => {
+          await tx.triggers.put(trigger);
+          await tx.threads.put(thread);
+          await tx.decisions.put(decision('d1'));
+          await tx.dispositions.put(disposition);
+        });
+        await store.transaction(async (tx) => {
+          expect(await tx.triggers.get('cli:1')).toEqual(trigger);
+          expect(await tx.threads.get('cli:main')).toEqual(thread);
+          expect(await tx.decisions.get('d1')).toEqual(decision('d1'));
+          expect(await tx.dispositions.get('cli:1')).toEqual(disposition);
+        });
+      });
+
       test('another handle sees committed data', async () => {
         const a = await open();
         const b = await open();

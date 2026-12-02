@@ -376,6 +376,7 @@ interface Tx {
   threads: Repo<Thread>;
   tickets: Repo<Ticket> & { listOpen(): Promise<Ticket[]> };
   decisions: Repo<Decision>;
+  dispositions: Repo<DispositionRecord>;   // the disposition log, keyed by Trigger id
   approvals: Repo<Approval>;
   effects: EffectQueue;
   kv: KeyValue;

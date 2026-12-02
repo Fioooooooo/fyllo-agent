@@ -1,5 +1,5 @@
 import type { ThreadRef, TicketId, TriggerId } from '../domain/common.js';
-import type { DomainEvent } from '../domain/events.js';
+import type { DispositionRecord, DomainEvent } from '../domain/events.js';
 import type { Gate } from '../domain/gate.js';
 import type { Playbook } from '../domain/playbook.js';
 import type { Decision, Ticket, TicketStatus } from '../domain/ticket.js';
@@ -36,6 +36,7 @@ export interface Changes {
   threads: Thread[];
   tickets: Ticket[];
   decisions: Decision[];
+  dispositions: DispositionRecord[];
 }
 
 export type Reply =

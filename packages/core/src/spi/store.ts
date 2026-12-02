@@ -1,5 +1,6 @@
 import type { Effect } from '../core/effects.js';
 import type { Disposable, ThreadRef, TicketId, TriggerId } from '../domain/common.js';
+import type { DispositionRecord } from '../domain/events.js';
 import type { Decision, Ticket } from '../domain/ticket.js';
 import type { Thread, Trigger } from '../domain/trigger.js';
 
@@ -43,6 +44,8 @@ export interface Tx {
   threads: Repo<ThreadRef, Thread>;
   tickets: TicketRepo;
   decisions: Repo<string, Decision>;
+  /** The disposition log: what happened to each Trigger. */
+  dispositions: Repo<TriggerId, DispositionRecord>;
   effects: EffectQueue;
 }
 

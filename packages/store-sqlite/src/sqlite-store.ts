@@ -2,6 +2,7 @@ import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import {
   checkFence,
   type Decision,
+  type DispositionRecord,
   decodeDocument,
   type Effect,
   encodeDocument,
@@ -237,6 +238,7 @@ function queries(db: DatabaseSync) {
     threads: docRepo<Thread>('thread_doc'),
     tickets,
     decisions: docRepo<Decision>('decision_doc'),
+    dispositions: docRepo<DispositionRecord>('disposition_doc'),
     effects: {
       async enqueue(effects: Effect[], now) {
         for (const effect of effects) {

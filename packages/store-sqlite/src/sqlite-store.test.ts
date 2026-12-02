@@ -16,6 +16,24 @@ storeContract('sqliteStore', async () => {
   };
 });
 
+test('an older database is upgraded in place and keeps its data', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'fyllo-sqlite-'));
+  const path = join(dir, 'fyllo.db');
+  try {
+    const raw = new DatabaseSync(path);
+    raw.exec(migrations[0] as string);
+    raw.exec('pragma user_version = 1');
+    raw.prepare('insert into decision_doc (id, doc) values (?, ?)').run('d1', '{"id":"d1"}');
+    raw.close();
+    const store = sqliteStore({ path });
+    expect(await store.transaction((tx) => tx.decisions.get('d1'))).toEqual({ id: 'd1' });
+    expect(await store.transaction((tx) => tx.dispositions.get('cli:1'))).toBeUndefined();
+    await store.close();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('opening applies migrations once; a newer schema is refused', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'fyllo-sqlite-'));
   const path = join(dir, 'fyllo.db');

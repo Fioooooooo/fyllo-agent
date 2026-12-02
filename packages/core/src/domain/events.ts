@@ -16,6 +16,16 @@ export interface Disposition {
   routing?: { thread: ThreadRef; candidates: string[] };
 }
 
+/**
+ * The stored disposition log entry for one Trigger (design 04, "Observability"), keyed by the
+ * Trigger id. Later steps (a router decision) update it.
+ */
+export interface DispositionRecord extends Disposition {
+  id: TriggerId;
+  /** When the Trigger was received. */
+  at: Date;
+}
+
 /** Emitted after commit and given to Observers. M0 subset of the design's events. */
 export type DomainEvent =
   | { type: 'trigger.disposed'; trigger: TriggerId; disposition: Disposition }

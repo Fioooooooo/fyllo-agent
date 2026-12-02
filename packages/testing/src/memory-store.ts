@@ -1,6 +1,7 @@
 import {
   checkFence,
   type Decision,
+  type DispositionRecord,
   decodeDocument,
   type Effect,
   encodeDocument,
@@ -24,6 +25,7 @@ interface Data {
   threads: Docs;
   tickets: Docs;
   decisions: Docs;
+  dispositions: Docs;
   /** Encoded `StoredEffect`s by `kind\0key`. */
   effects: Docs;
   seq: number;
@@ -43,6 +45,7 @@ export interface MemorySnapshot {
   threads: Thread[];
   tickets: Ticket[];
   decisions: Decision[];
+  dispositions: DispositionRecord[];
   /** In queue order. Includes parked rows. */
   effects: StoredEffect[];
 }
@@ -73,6 +76,7 @@ export function memoryStore(options: MemoryStoreOptions = {}): MemoryStore {
       threads: new Map(),
       tickets: new Map(),
       decisions: new Map(),
+      dispositions: new Map(),
       effects: new Map(),
       seq: 0,
     },
@@ -106,6 +110,7 @@ function handle(db: Database, clock: () => Date): MemoryStore {
           threads: new Map(d.threads),
           tickets: new Map(d.tickets),
           decisions: new Map(d.decisions),
+          dispositions: new Map(d.dispositions),
           effects: new Map(d.effects),
           seq: d.seq,
         };
@@ -152,6 +157,7 @@ function handle(db: Database, clock: () => Date): MemoryStore {
         threads: all<Thread>(d.threads),
         tickets: all<Ticket>(d.tickets),
         decisions: all<Decision>(d.decisions),
+        dispositions: all<DispositionRecord>(d.dispositions),
         effects: all<StoredEffect>(d.effects).sort((a, b) => a.seq - b.seq),
       };
     },
@@ -206,6 +212,7 @@ function txOver(d: Data): Tx {
     threads: repo(d.threads),
     tickets: ticketRepo(d.tickets),
     decisions: repo(d.decisions),
+    dispositions: repo(d.dispositions),
     effects: {
       async enqueue(effects, now) {
         for (const { notBefore, ...effect } of effects) {

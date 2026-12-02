@@ -18,7 +18,7 @@ export type {
   TicketId,
   TriggerId,
 } from './domain/common.js';
-export type { Disposition, DomainEvent } from './domain/events.js';
+export type { Disposition, DispositionRecord, DomainEvent } from './domain/events.js';
 export type { Admission, Gate, GateContext, Strength } from './domain/gate.js';
 export type {
   CommunicationPolicy,

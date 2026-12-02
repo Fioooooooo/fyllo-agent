@@ -260,6 +260,6 @@ Attention items go to the panel and, optionally, an ops channel.
 
 ## Observability
 
-- **Disposition log:** for every Trigger, what happened to it (filtered, admitted, matched, routed, fanned out to tickets X, ignored because Y). This answers "why didn't the agent react?"
+- **Disposition log:** for every Trigger, what happened to it (filtered, admitted, matched, routed, fanned out to tickets X, ignored because Y). This answers "why didn't the agent react?" It is stored per Trigger in the same transaction as the decision, and read with `fyllo.disposition(triggerId)`.
 - **Per-ticket ledger:** stage changes, reports, approvals, tool calls with risk, usage and cost.
 - **Observers** export the same events to logs, metrics or OpenTelemetry.

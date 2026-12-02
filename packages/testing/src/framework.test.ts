@@ -145,3 +145,31 @@ describe('createFramework', () => {
     expect(calls).toBe(2);
   });
 });
+
+describe('disposition log', () => {
+  test('fyllo.disposition answers what happened to a trigger', async () => {
+    const { framework, src } = setup();
+    await framework.start();
+    await src.say('!echo hi', { id: 'cli:started' });
+    await src.say('hello?', { id: 'cli:owned' });
+    await src.say('stranger', {
+      id: 'cli:gated',
+      threads: ['cli:other'],
+      actor: { id: 'eve', kind: 'human' },
+    });
+    await framework.settle();
+    expect(await framework.disposition('cli:started')).toMatchObject({
+      decision: { kind: 'accept', playbook: 'echo', ticket: 'id-1' },
+    });
+    expect(await framework.disposition('cli:owned')).toMatchObject({
+      deliveredTo: ['id-1'],
+      ownedBy: 'id-1',
+    });
+    expect(await framework.disposition('cli:gated')).toMatchObject({
+      admission: { strength: 'none' },
+      decision: { kind: 'ignore' },
+    });
+    expect(await framework.disposition('cli:nope')).toBeUndefined();
+    await framework.stop();
+  });
+});

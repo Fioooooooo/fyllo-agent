@@ -51,9 +51,29 @@ describe('Receive: identity', () => {
     const state = apply(emptyState(), receive(emptyState(), t));
     const again = receive(state, t);
     expect(again.reply).toEqual({ type: 'receive', result: 'duplicate' });
-    expect(again.changes).toEqual({ triggers: [], threads: [], tickets: [], decisions: [] });
+    expect(again.changes).toEqual({
+      triggers: [],
+      threads: [],
+      tickets: [],
+      decisions: [],
+      dispositions: [],
+    });
     expect(again.effects).toEqual([]);
     expect(again.events).toEqual([]);
+  });
+
+  test('records the disposition in the log, keyed by the trigger id', () => {
+    const t = trigger({ text: 'just chatting', addressed: null });
+    const result = receive(emptyState(), t);
+    expect(result.changes.dispositions).toEqual([
+      {
+        id: t.id,
+        at: T0,
+        deliveredTo: [],
+        admission: { strength: 'inferred', reason: "listed human 'alice'" },
+        decision: { kind: 'ignore', reason: 'no playbook matched' },
+      },
+    ]);
   });
 
   test('stores the trigger and appends it to every thread', () => {

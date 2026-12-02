@@ -36,6 +36,7 @@ const fyllo = createFramework({
 
 await fyllo.start();   // waits for the engine lease, then starts Sources and runs queued effects
 await fyllo.settle();  // waits until no command is queued and no effect is running or due now
+await fyllo.disposition('chat:msg-123');   // what happened to a Trigger (see below)
 await fyllo.stop();    // stops Sources, waits for queued work, releases the lease
 fyllo.lost.then(() => process.exit(1));   // another engine took over: exit and restart
 ```
@@ -47,6 +48,8 @@ fyllo.lost.then(() => process.exit(1));   // another engine took over: exit and 
 If an engine stalls past `ttlMs` (a long pause, a suspended VM) and another engine takes over, the old engine can no longer commit anything: the store refuses its transactions with `LeaseLostError`. It stops its Sources and effects, emits `health` with component `engine` and status `error`, and resolves `fyllo.lost`. Exit the process when `lost` resolves and let your supervisor (systemd, Kubernetes) start a new one, which becomes the standby.
 
 `stop()` while `start()` is still waiting for the lease makes `start()` reject.
+
+**Why didn't the agent react?** `fyllo.disposition(triggerId)` returns the stored `DispositionRecord` for a Trigger: `{ id, at, deliveredTo, ownedBy?, admission?, decision?, routing? }`. `deliveredTo` lists tickets that got it as an Input, `ownedBy` the ticket it belongs to, `admission` the Gate's answer, `decision` the outcome (accept, ignore, would_accept, … with the reason), and `routing` that it waits for the router. It returns `undefined` for an id that never arrived.
 
 **Recovery on start.** After taking the lease, and before starting the Sources, the engine recovers every open ticket whose worker was running when the process stopped (crash or normal restart). The old Assignment ends with `host_restart`, and the worker gets a new session with the assignment card and then a **recovery note**: what happened, a reminder to check outside state before repeating any action, its last report, and the messages people already received. Inputs the old session never consumed are delivered again after the note. A worker that was mid-turn is relaunched at once; an idle worker is relaunched when its next Input arrives. Queued effects (messages, deliveries) simply continue from the store.
 
@@ -86,6 +89,7 @@ What the engine does for you:
 | `Decision` | The outcome for a Trigger that went through the Gate: `kind` is `accept`, `attach`, `ignore`, `stop`, `unavailable` or `would_accept` |
 | `DomainEvent` | Events given to observers: `trigger.disposed`, `ticket.created`, `ticket.stage`, `ticket.ended`, and `health` (`{ component, status: 'ok' \| 'degraded' \| 'error', detail? }`, e.g. component `effect:send_message`) |
 | `Disposition` | What happened to a Trigger: `deliveredTo`, `ownedBy`, `admission`, `decision`, `routing` |
+| `DispositionRecord` | A stored `Disposition` plus `id` (the Trigger id) and `at` (when it was received) |
 
 ### `TriggerInput`
 
@@ -231,6 +235,7 @@ interface Tx {
   threads: Repo<ThreadRef, Thread>;
   tickets: TicketRepo;
   decisions: Repo<string, Decision>;
+  dispositions: Repo<TriggerId, DispositionRecord>;               // the disposition log
   effects: EffectQueue;
 }
 interface Repo<K, T> { get(id: K): Promise<T | undefined>; put(doc: T): Promise<void> }
