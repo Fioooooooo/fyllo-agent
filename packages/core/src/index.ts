@@ -47,6 +47,7 @@ export type {
   ReportState,
   Ticket,
   TicketInfo,
+  TicketMessage,
   TicketOutcome,
   TicketStatus,
 } from './domain/ticket.js';

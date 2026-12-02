@@ -9,8 +9,21 @@ type Of<T extends Command['type']> = Extract<Command, { type: T }>;
  * same effect replaces the older record. Ended Tickets are left alone.
  */
 export function effectFailed(b: TransitionBuilder, cmd: Of<'EffectFailed'>): void {
-  if (b.peekTicket(cmd.ticket)?.status !== 'open') {
-    b.reply = { type: 'ignored', reason: 'no open ticket' };
+  const existing = b.peekTicket(cmd.ticket);
+  if (!existing) {
+    b.reply = { type: 'ignored', reason: 'no such ticket' };
+    return;
+  }
+  // A parked message stays in the ledger as failed, even when the ticket has ended.
+  if (cmd.permanent && cmd.effect.kind === 'send_message') {
+    const message = existing.messages.find((m) => m.id === cmd.effect.key);
+    if (message?.status === 'queued') {
+      const writable = b.ticket(cmd.ticket)?.messages.find((m) => m.id === cmd.effect.key);
+      if (writable) writable.status = 'failed';
+    }
+  }
+  if (existing.status !== 'open') {
+    b.reply = { type: 'ignored', reason: 'the ticket has ended' };
     return;
   }
   const ticket = b.ticket(cmd.ticket);

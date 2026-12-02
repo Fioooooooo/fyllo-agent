@@ -86,6 +86,6 @@ describe('EffectFailed / EffectRecovered', () => {
     });
     expect(r.last.changes.tickets).toEqual([]);
     const missing = run(state, [{ ...failed('m1', true), ticket: 'nope' } as Command]);
-    expect(missing.last.reply).toEqual({ type: 'ignored', reason: 'no open ticket' });
+    expect(missing.last.reply).toEqual({ type: 'ignored', reason: 'no such ticket' });
   });
 });

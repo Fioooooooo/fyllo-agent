@@ -358,6 +358,7 @@ function ticket(id: string, status: Ticket['status'], createdAt: Date): Ticket {
     inputs: [],
     reports: [],
     evidence: [],
+    messages: [],
     effectFailures: [],
     createdAt,
   };

@@ -64,7 +64,8 @@ What the engine does for you:
 | `Trigger` | A stored `TriggerInput` plus `source` and `receivedAt` |
 | `Thread` | `{ id, triggers, subscriptions, batch }` |
 | `Subscription` | `{ ticket, kind: 'owner' \| 'context' }` |
-| `Ticket` | One unit of work: `mandate`, `status` (`'open' \| 'ended'`), `outcome`, `stage`, `threads`, `channels`, `assignments`, `inputs`, `reports`, `evidence`, `effectFailures` |
+| `Ticket` | One unit of work: `mandate`, `status` (`'open' \| 'ended'`), `outcome`, `stage`, `threads`, `channels`, `assignments`, `inputs`, `reports`, `evidence`, `messages`, `effectFailures` |
+| `TicketMessage` | An entry in the ticket's message ledger: `{ id, to, text, status: 'queued' \| 'sent' \| 'failed', queuedAt, sentAt?, sourceMessageId? }`. Every message to people is recorded when it is queued |
 | `EffectFailure` | `{ kind, key, error, permanent, at, resolvedAt? }`: an effect of the ticket that was parked (`permanent`) or failed 3 times in a row |
 | `TicketInfo` | Read-only view for your code: `{ id, title, playbook, playbookVersion, stage, status, outcome?, data }`. `ticketInfo(ticket)` builds one. |
 | `Mandate` | What an accept granted: playbook and version, strength, actor, source, `matchedBy`, scope |
@@ -166,7 +167,8 @@ Rules:
 3. Drop events your agent's own identity authored.
 4. Never decide authority: report the actor faithfully; the Gate decides.
 5. Put routing-relevant facts in `data` so playbooks can match without an LLM.
-6. Return `{ ok: false, retry: true }` for temporary send failures and `retry: false` for permanent ones.
+6. Return `{ ok: false, retry: true }` for temporary send failures and `retry: false` for permanent ones. Set `gone: true` when the destination no longer exists (deleted, archived, locked); it is never retried.
+7. Make `send` idempotent on `msg.id`. The framework may call `send` again with the same message after a crash between your `send` returning and the framework recording it. If your system has no idempotency key, look for the message before posting, e.g. a hidden marker containing `msg.id` in the comment body. Then a message is never posted twice, even across a crash.
 
 ### `AgentRuntime`
 
@@ -287,7 +289,7 @@ const transition = decide(state, command, env);
 - `decide` is pure: no I/O, and the same `state`, `command` and `env` always give the same transition. It never mutates `state`.
 - `State` is `{ config: { gate, playbooks }, triggers, threads, tickets }`, a snapshot holding what the command needs. A record missing from a map is treated as not existing.
 - `Env` is `{ now: Date; newId(): string }`.
-- `Command`: `Receive`, `AssignmentStarted`, `TurnStarted`, `TurnEnded`, `InputConsumed`, `WorkerReported`, `EffectFailed`, `EffectRecovered`.
+- `Command`: `Receive`, `AssignmentStarted`, `TurnStarted`, `TurnEnded`, `InputConsumed`, `WorkerReported`, `MessageSent`, `EffectFailed`, `EffectRecovered`.
 - `parseReportInput(args)` checks untrusted `report` arguments; `reportInputSchema` is their JSON Schema.
 - `Effect` kinds: `launch`, `deliver_input`, `send_message`, `close_session`, `router_relay`. Each has a `key` (idempotency, unique per kind) and an optional `orderKey` (effects with the same `orderKey` run in order). `launch`, `deliver_input` and `close_session` of one ticket share the `orderKey` `<ticket>:session`.
 
@@ -307,8 +309,9 @@ const transition = decide(state, command, env);
 | `AssignmentStarted` | Pending Assignment → running, in its first turn; Inputs that arrived meanwhile are delivered |
 | `TurnStarted` / `TurnEnded` | Track whether a turn is in progress. `TurnEnded` stores the worker's last text, and closes the session if the Ticket ended during the turn |
 | `InputConsumed` | Marks one Input consumed (`TurnEnded` with `consumeDelivered: true` marks all delivered ones, for runtimes that can't report it) |
+| `MessageSent` | Marks a ledger entry `sent`, with the Source's message id. The dispatcher submits it after `Source.send` succeeds |
 | `EffectFailed` / `EffectRecovered` | Record a failed effect in `effectFailures` (a newer failure of the same effect replaces the older one), or mark it resolved |
-| `WorkerReported` | Validates the transition and evidence; on success stores the Report and evidence, changes the stage, posts the message per the communication policy, and ends the Ticket on a terminal stage or a `dropped` report. The reply is `{ ok: true, stage, status }` or `{ ok: false, reason, allowedStages?, missingEvidence? }` |
+| `WorkerReported` | Validates the transition and evidence; on success stores the Report and evidence, changes the stage, posts the message per the communication policy (skipping channels that already got the same text), and ends the Ticket on a terminal stage or a `dropped` report. The reply is `{ ok: true, stage, status, alreadySent? }` or `{ ok: false, reason, allowedStages?, missingEvidence? }` |
 
 ### `activityOf(ticket): Activity | null`
 

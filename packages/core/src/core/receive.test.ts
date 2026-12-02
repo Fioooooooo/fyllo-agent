@@ -206,6 +206,7 @@ describe('Receive: accept', () => {
       inputs: [],
       reports: [],
       evidence: [],
+      messages: [],
       effectFailures: [],
       createdAt: T0,
     });

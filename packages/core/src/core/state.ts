@@ -41,7 +41,14 @@ export interface Changes {
 export type Reply =
   | { type: 'receive'; result: 'accepted' | 'duplicate' }
   | { type: 'receive'; result: 'rejected'; reason: string }
-  | { type: 'report'; ok: true; stage: string; status: TicketStatus }
+  | {
+      type: 'report';
+      ok: true;
+      stage: string;
+      status: TicketStatus;
+      /** The report's message was not posted: the same text already went to every channel. */
+      alreadySent?: true;
+    }
   | {
       type: 'report';
       ok: false;

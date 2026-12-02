@@ -1,4 +1,4 @@
-import type { ThreadRef, TicketId } from '../domain/common.js';
+import type { ChannelAddress, ThreadRef, TicketId } from '../domain/common.js';
 import type { DomainEvent } from '../domain/events.js';
 import type { Decision, Ticket } from '../domain/ticket.js';
 import type { Thread, Trigger } from '../domain/trigger.js';
@@ -76,11 +76,20 @@ export class TransitionBuilder {
     this.events.push(event);
   }
 
-  /** Queues `text`, cut to `maxWords`, to every channel of the ticket, in order per channel. */
-  sendToTicket(ticket: Ticket, text: string, maxWords: number): void {
+  /**
+   * Queues `text`, cut to `maxWords`, to the ticket's channels (all, or `channels`), in order
+   * per channel, and records each message in the ticket's ledger.
+   */
+  sendToTicket(
+    ticket: Ticket,
+    text: string,
+    maxWords: number,
+    channels: ChannelAddress[] = ticket.channels,
+  ): void {
     const capped = truncateWords(text, maxWords);
-    for (const to of ticket.channels) {
+    for (const to of channels) {
       const id = this.env.newId();
+      ticket.messages.push({ id, to, text: capped, status: 'queued', queuedAt: this.env.now });
       this.effect({
         kind: 'send_message',
         key: id,

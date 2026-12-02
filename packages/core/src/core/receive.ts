@@ -186,6 +186,7 @@ function startTicket(
     inputs: [],
     reports: [],
     evidence: [],
+    messages: [],
     effectFailures: [],
     createdAt: b.env.now,
   };

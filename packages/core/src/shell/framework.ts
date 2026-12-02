@@ -232,7 +232,17 @@ export function createFramework(options: FrameworkOptions): Framework {
       if (!source) throw new PermanentError(`no source '${message.to.source}'`);
       const result = await source.send(message);
       if (!result.ok) {
-        throw result.retry ? new TransientError(result.reason) : new PermanentError(result.reason);
+        throw result.retry && !result.gone
+          ? new TransientError(result.reason)
+          : new PermanentError(result.reason);
+      }
+      if (message.ticket) {
+        await submit({
+          type: 'MessageSent',
+          ticket: message.ticket,
+          message: message.id,
+          sourceMessageId: result.messageId,
+        });
       }
     },
 

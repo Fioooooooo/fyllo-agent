@@ -10,6 +10,7 @@ import {
 import type { TransitionBuilder } from './builder.js';
 import type { Command } from './commands.js';
 import { sessionOrderKey } from './effects.js';
+import { channelsWithout } from './outbox.js';
 
 type Of<T extends Command['type']> = Extract<Command, { type: T }>;
 
@@ -154,9 +155,16 @@ export function workerReported(b: TransitionBuilder, cmd: Of<'WorkerReported'>):
   }
 
   // 5. Messages to people.
+  // 6. …unless the same text already went to that channel.
+  let alreadySent = false;
   if (shouldPost(playbook, input, to !== from)) {
     const text = [input.message, input.question].filter(Boolean).join('\n\n');
-    if (text) b.sendToTicket(ticket, text, playbook.communication.maxWords);
+    if (text) {
+      const { maxWords } = playbook.communication;
+      const channels = channelsWithout(ticket, text, maxWords);
+      if (channels.length > 0) b.sendToTicket(ticket, text, maxWords, channels);
+      else alreadySent = true;
+    }
   }
 
   // 4. Terminal stage, or a dropped report, ends the ticket.
@@ -165,6 +173,7 @@ export function workerReported(b: TransitionBuilder, cmd: Of<'WorkerReported'>):
   if (outcome) endTicket(b, ticket, outcome);
 
   b.reply = { type: 'report', ok: true, stage: ticket.stage, status: ticket.status };
+  if (alreadySent) b.reply.alreadySent = true;
 }
 
 function shouldPost(playbook: Playbook, input: Of<'WorkerReported'>['report'], moved: boolean) {

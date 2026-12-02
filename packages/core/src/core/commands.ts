@@ -27,6 +27,8 @@ export type Command =
       error: string;
       permanent: boolean;
     }
+  /** The Source accepted a message of the ticket (`OutboundMessage.id`). */
+  | { type: 'MessageSent'; ticket: TicketId; message: string; sourceMessageId: string }
   /** An effect recorded by `EffectFailed` has since succeeded. */
   | { type: 'EffectRecovered'; ticket: TicketId; effect: { kind: string; key: string } };
 

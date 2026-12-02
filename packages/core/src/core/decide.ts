@@ -1,6 +1,7 @@
 import { TransitionBuilder } from './builder.js';
 import type { Command } from './commands.js';
 import { effectFailed, effectRecovered } from './effect-failures.js';
+import { messageSent } from './outbox.js';
 import { receive } from './receive.js';
 import type { Env, State, Transition } from './state.js';
 import {
@@ -36,6 +37,9 @@ export function decide(state: State, command: Command, env: Env): Transition {
       break;
     case 'WorkerReported':
       workerReported(b, command);
+      break;
+    case 'MessageSent':
+      messageSent(b, command);
       break;
     case 'EffectFailed':
       effectFailed(b, command);

@@ -18,8 +18,11 @@ export function reportTool(
       const reply = await submit(parsed.value);
       if (reply?.type !== 'report') return { text: 'Report refused: no reply', data: reply };
       if (reply.ok) {
+        const note = reply.alreadySent
+          ? ' Your message was not posted again: people already received the same text.'
+          : '';
         return {
-          text: `Report accepted. Stage: ${reply.stage}. Ticket: ${reply.status}.`,
+          text: `Report accepted. Stage: ${reply.stage}. Ticket: ${reply.status}.${note}`,
           data: reply,
         };
       }

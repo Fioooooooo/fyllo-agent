@@ -215,3 +215,43 @@ describe('effect dispatcher', () => {
     await framework.stop();
   });
 });
+
+describe('outbox', () => {
+  test('a sent message is marked sent in the ledger with the id the Source gave it', async () => {
+    const { framework, src, store } = setup({
+      sendResult: (m) => ({ ok: true, messageId: `src-${m.id}` }),
+    });
+    await framework.start();
+    await src.say('!echo hi');
+    await framework.settle();
+    expect(store.snapshot().tickets[0]?.messages).toMatchObject([
+      { text: 'On it: !echo hi', status: 'sent', sourceMessageId: `src-${src.sent[0]?.id}` },
+    ]);
+  });
+
+  test('a repeated report message is not posted; the worker is told', async () => {
+    const { framework, src, rt } = setup();
+    await framework.start();
+    await src.say('!echo hi');
+    await framework.settle();
+    const report = (rt.sessions.get('worker:id-1') as SessionSpec).tools[0];
+    const args = { state: 'blocked', summary: 's', message: 'Need access to the repo' };
+    await report?.invoke(args);
+    const second = await report?.invoke(args);
+    await framework.settle();
+    expect(second?.text).toBe(
+      'Report accepted. Stage: received. Ticket: open. Your message was not posted again: people already received the same text.',
+    );
+    expect(src.sent.map((m) => m.text)).toEqual(['On it: !echo hi', 'Need access to the repo']);
+  });
+
+  test('gone counts as permanent even when the Source says retry', async () => {
+    const { framework, src, store } = setup({
+      sendResult: () => ({ ok: false, retry: true, gone: true, reason: 'archived' }),
+    });
+    await framework.start();
+    await src.say('!echo hi');
+    await framework.settle();
+    expect(store.snapshot().tickets[0]?.messages[0]?.status).toBe('failed');
+  });
+});

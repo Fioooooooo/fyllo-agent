@@ -120,6 +120,23 @@ export interface EffectFailure {
   resolvedAt?: Date;
 }
 
+/**
+ * A message to people in the Ticket's message ledger (design 04, "The outbox"). Recorded when
+ * it is queued; `sent` once the Source accepted it; `failed` when it was parked.
+ */
+export interface TicketMessage {
+  /** The `OutboundMessage` id: stable across retries. */
+  id: string;
+  to: ChannelAddress;
+  /** As sent: already cut to `maxWords`. */
+  text: string;
+  status: 'queued' | 'sent' | 'failed';
+  queuedAt: Date;
+  sentAt?: Date;
+  /** The id the Source gave the message. */
+  sourceMessageId?: string;
+}
+
 /** One unit of authorized work following one playbook. */
 export interface Ticket {
   id: TicketId;
@@ -139,6 +156,8 @@ export interface Ticket {
   inputs: Input[];
   reports: Report[];
   evidence: Evidence[];
+  /** Every message to people, in the order it was queued. */
+  messages: TicketMessage[];
   /** Effects of this Ticket that failed; see `EffectFailure`. */
   effectFailures: EffectFailure[];
   /** The worker's last text when a turn ended without a report. */

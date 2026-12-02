@@ -106,6 +106,12 @@ Keep stages coarse: 3–6 per playbook.
 
 A report's `message` is posted when its `state` is `ready`, `blocked` or `failed`, when it has a `question`, or when `progress` is `'stage'` and the stage changed. A `question` is posted after the message.
 
+A message is never posted twice: if the same text (after the `maxWords` cut, ignoring whitespace differences) was already queued or sent to a channel for this ticket, it isn't posted there again. The report is still accepted, and the worker is told. This matters after a crash, when a recovered worker may repeat its last report.
+
+`ready` means the work waits for a person (review, merge, a decision on a result): the ticket shows `needs_person/review` until someone writes. If no person needs to act, have the worker report `progress` or move to a terminal stage.
+
+`maxWords` counts words with `Intl.Segmenter`. Chinese and Japanese are counted per dictionary word, so 100 words is roughly 150–250 characters.
+
 ## Versioning
 
 Bump `version` on every change. Each ticket records the version it was accepted under in its Mandate.
