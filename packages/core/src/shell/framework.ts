@@ -18,7 +18,7 @@ import type {
   ToolGuard,
 } from '../spi/runtime.js';
 import type { Source } from '../spi/source.js';
-import type { Store, StoredEffect } from '../spi/store.js';
+import type { Lease, Store, StoredEffect } from '../spi/store.js';
 import { createDispatcher, type Dispatcher, type EffectOutcome } from './dispatcher.js';
 import { ulid } from './ids.js';
 import { loadState } from './load.js';
@@ -48,13 +48,34 @@ export interface FrameworkOptions {
     /** Delay after a `Later` without `retryAfterMs`. Default 30 s. */
     laterMs?: number;
   };
+  /** The engine lease (design 02, "the lease"): one active engine per store. */
+  lease?: {
+    /** Default `'engine'`. Engines with different names don't exclude each other. */
+    name?: string;
+    /** Unique per process. Default: the process id plus a random ULID. */
+    owner?: string;
+    /** Default 15 s. A standby takes over at most this long after the active engine died. */
+    ttlMs?: number;
+  };
 }
 
 export interface Framework {
-  /** Starts the Sources, subscribes to runtime events and runs pending effects. */
+  /**
+   * Waits for the engine lease (a standby waits here while another engine is active), then
+   * starts the Sources, subscribes to runtime events and runs pending effects.
+   */
   start(): Promise<void>;
-  /** Stops the Sources and waits for queued commands and running effects. */
+  /**
+   * Stops the Sources, waits for queued commands and running effects, and releases the
+   * lease. Called while `start()` still waits for the lease, it makes `start()` reject.
+   */
   stop(): Promise<void>;
+  /**
+   * Resolves if another engine took the lease over (after this one missed its renewals). The
+   * engine has then stopped itself and can no longer write; exit the process and let your
+   * supervisor restart it.
+   */
+  readonly lost: Promise<void>;
   /**
    * Resolves once no command is queued and no effect is due. Runtime turns that are still
    * running can submit more commands afterwards; see `@fyllo-agent/testing` for a harness
@@ -64,8 +85,9 @@ export interface Framework {
 }
 
 /**
- * Assembles a Fyllo engine: one command queue; effects run after commit, concurrently per
- * `orderKey`, with retries and backoff. Not yet: recovery, the engine lease, the router.
+ * Assembles a Fyllo engine: one active engine per store (the lease); one command queue;
+ * effects run after commit, concurrently per `orderKey`, with retries and backoff.
+ * Not yet: recovery, the router.
  */
 export function createFramework(options: FrameworkOptions): Framework {
   const problems = [
@@ -87,6 +109,16 @@ export function createFramework(options: FrameworkOptions): Framework {
   const clock = options.clock ?? (() => new Date());
   const newId = options.newId ?? (() => ulid(clock().getTime()));
   const workerModel = options.roles?.worker?.model;
+  const leaseName = options.lease?.name ?? 'engine';
+  const leaseOwner =
+    options.lease?.owner ?? `${globalThis.process?.pid ?? 'engine'}-${ulid(Date.now())}`;
+  const leaseTtlMs = options.lease?.ttlMs ?? 15_000;
+  let lease: Lease | undefined;
+  let waitingForLease: AbortController | undefined;
+  let resolveLost!: () => void;
+  const lost = new Promise<void>((resolve) => {
+    resolveLost = resolve;
+  });
 
   let started = false;
   let runtimeSubscription: Disposable | undefined;
@@ -256,6 +288,34 @@ export function createFramework(options: FrameworkOptions): Framework {
     },
   };
 
+  // ── Lease lost: stop, don't write ────────────────────────────────────────────
+
+  /** Another engine took over. Writes now fail (fencing); stop everything and say so. */
+  async function onLeaseLost(held: Lease): Promise<void> {
+    if (lease !== held || !started) return;
+    started = false;
+    lease = undefined;
+    log.error('engine lease lost; stopping', { lease: leaseName, owner: leaseOwner });
+    await emit([
+      {
+        type: 'health',
+        component: 'engine',
+        status: 'error',
+        detail: `lease '${leaseName}' was taken over; this engine stopped`,
+      },
+    ]);
+    for (const source of sources.values()) {
+      try {
+        await source.stop();
+      } catch (error) {
+        log.error('source failed to stop', { source: source.id, error: String(error) });
+      }
+    }
+    await dispatcher?.stop();
+    await runtimeSubscription?.dispose();
+    resolveLost();
+  }
+
   // ── Runtime events → commands ────────────────────────────────────────────────
 
   function onRuntimeEvent(event: RuntimeEvent): void {
@@ -293,8 +353,22 @@ export function createFramework(options: FrameworkOptions): Framework {
   // ── Lifecycle ────────────────────────────────────────────────────────────────
 
   return {
+    lost,
+
     async start() {
-      if (started) throw new Error('already started');
+      if (started || waitingForLease) throw new Error('already started');
+      waitingForLease = new AbortController();
+      try {
+        lease = await store.acquireLease(leaseName, {
+          owner: leaseOwner,
+          ttlMs: leaseTtlMs,
+          signal: waitingForLease.signal,
+        });
+      } finally {
+        waitingForLease = undefined;
+      }
+      const held = lease;
+      void held.lost.then(() => onLeaseLost(held));
       started = true;
       dispatcher = createDispatcher({
         store,
@@ -320,11 +394,18 @@ export function createFramework(options: FrameworkOptions): Framework {
     },
 
     async stop() {
+      if (waitingForLease) {
+        waitingForLease.abort(new Error('stopped while waiting for the engine lease'));
+        return;
+      }
+      if (!started) return;
       for (const source of sources.values()) await source.stop();
       await this.settle();
       await dispatcher?.stop();
       await runtimeSubscription?.dispose();
       started = false;
+      await lease?.dispose();
+      lease = undefined;
     },
 
     async settle() {
