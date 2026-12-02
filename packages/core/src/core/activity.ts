@@ -4,11 +4,13 @@ import type { Activity, Ticket } from '../domain/ticket.js';
  * What an open Ticket is doing, for the panel (design 01, "Derived activity"). The first
  * matching rule wins. Returns `null` for an ended Ticket.
  *
- * A person "has answered" when a human Input arrived after the latest report.
+ * A person "has answered" when a human Input arrived after the latest report. An Input the
+ * worker handed back doesn't count: it wasn't for this Ticket.
  */
 export function activityOf(ticket: Ticket): Activity | null {
   if (ticket.status === 'ended') return null;
-  const humanSince = (at: Date) => ticket.inputs.some((i) => i.fromHuman && i.at > at);
+  const humanSince = (at: Date) =>
+    ticket.inputs.some((i) => i.fromHuman && !i.handedBack && i.at > at);
   // A failed effect comes before questions and reviews: the person may never have received them.
   if (ticket.effectFailures.some((f) => !f.resolvedAt && !humanSince(f.at))) {
     return 'needs_person/blocked';

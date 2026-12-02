@@ -51,10 +51,21 @@ export function receive(b: TransitionBuilder, { source, trigger: input }: Receiv
   const owner = trigger.actor.kind === 'human' ? [...owners][0] : undefined;
   if (owner) {
     disposition.ownedBy = owner;
-    dispose(b, trigger, disposition);
-    return;
+  } else {
+    admitAndRoute(b, trigger, disposition);
   }
+  dispose(b, trigger, disposition);
+}
 
+/**
+ * Steps 3–5 for a Trigger no Ticket owns: Gate → Match → accept / route / ignore. Fills in
+ * `disposition`. Also used when a worker hands a Trigger back.
+ */
+export function admitAndRoute(
+  b: TransitionBuilder,
+  trigger: Trigger,
+  disposition: Disposition,
+): void {
   // 3. Gate.
   const admission = b.state.config.gate.admit(trigger, {
     threadHasLiveTicket: disposition.deliveredTo.length > 0,
@@ -62,7 +73,6 @@ export function receive(b: TransitionBuilder, { source, trigger: input }: Receiv
   disposition.admission = admission;
   if (admission.strength === 'none') {
     decideIgnore(b, trigger, disposition, `gate: ${admission.reason}`);
-    dispose(b, trigger, disposition);
     return;
   }
 
@@ -86,7 +96,6 @@ export function receive(b: TransitionBuilder, { source, trigger: input }: Receiv
   } else {
     decideIgnore(b, trigger, disposition, 'no playbook matched');
   }
-  dispose(b, trigger, disposition);
 }
 
 function invalidTrigger(source: string, t: Receive['trigger']): string | undefined {
@@ -244,7 +253,7 @@ function decideIgnore(
   disposition.decision = { kind: decision.kind, reason };
 }
 
-function dispose(b: TransitionBuilder, trigger: Trigger, disposition: Disposition): void {
+export function dispose(b: TransitionBuilder, trigger: Trigger, disposition: Disposition): void {
   b.disposition({ id: trigger.id, at: trigger.receivedAt, ...structuredClone(disposition) });
   b.event({ type: 'trigger.disposed', trigger: trigger.id, disposition });
 }

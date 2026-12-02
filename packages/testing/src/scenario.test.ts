@@ -343,3 +343,37 @@ describe('ack', () => {
     });
   });
 });
+
+describe('handback', () => {
+  test('a new request on a busy thread is handed back and starts its own ticket', async () => {
+    const handBack: Turn = (view) => [
+      {
+        tool: 'handback',
+        args: { triggerId: input(view).trigger, reason: 'A new echo request, not this one' },
+      },
+    ];
+    h = await createHarness({
+      playbooks: [echoPlaybook],
+      scripts: [[echoTurn, handBack], [echoTurn]],
+    });
+    await h.say('!echo hi');
+    await h.say('!echo other'); // same thread: owned by the first ticket
+
+    expect(h.cli.sent.map((m) => m.text)).toEqual(['hi', 'other']);
+    const tickets = h.store.snapshot().tickets;
+    expect(tickets.map((t) => [t.origin, t.stage])).toEqual([
+      ['cli:line-1', 'echoed'],
+      ['cli:line-2', 'echoed'],
+    ]);
+    expect(activityOf(tickets[0] as Ticket)).toBe('needs_person/review');
+    expect(await h.framework.disposition('cli:line-2')).toMatchObject({
+      deliveredTo: [tickets[0]?.id],
+      handedBackBy: [tickets[0]?.id],
+      decision: { kind: 'accept', ticket: tickets[1]?.id },
+    });
+    const call = h.runtime.sessions[0]?.turns[1]?.calls[0];
+    expect(call?.result).toMatchObject({
+      text: `Handed back. It started ticket ${tickets[1]?.id} (playbook echo).`,
+    });
+  });
+});

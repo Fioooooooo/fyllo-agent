@@ -23,7 +23,7 @@ import { createDispatcher, type Dispatcher, type EffectOutcome } from './dispatc
 import { ulid } from './ids.js';
 import { loadState } from './load.js';
 import { assignmentCard, inputMessage, workerContext, workerSystem } from './prompt.js';
-import { ackTool, reportTool } from './protocol.js';
+import { ackTool, handbackTool, reportTool } from './protocol.js';
 import { readTool } from './read.js';
 
 export interface FrameworkOptions {
@@ -239,6 +239,10 @@ export function createFramework(options: FrameworkOptions): Framework {
         }),
         ackTool(async (trigger, text) => {
           const t = await submit({ type: 'WorkerAcked', ticket: ticket.id, trigger, text });
+          return t.reply;
+        }),
+        handbackTool(async (trigger, reason) => {
+          const t = await submit({ type: 'HandedBack', ticket: ticket.id, trigger, reason });
           return t.reply;
         }),
         readTool((run) =>

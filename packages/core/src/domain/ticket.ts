@@ -62,6 +62,8 @@ export interface Input {
   /** The Assignment it was delivered to. */
   assignment?: string;
   consumed: boolean;
+  /** The worker handed it back as not this Ticket's work (`handback`). */
+  handedBack?: { reason: string; at: Date };
 }
 
 export type EvidenceKind = 'text' | 'log' | 'url' | 'file';

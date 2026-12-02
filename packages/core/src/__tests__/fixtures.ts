@@ -86,6 +86,7 @@ export function emptyState(playbooks: Playbook[] = [echoPlaybook()]): State {
     triggers: new Map(),
     threads: new Map(),
     tickets: new Map(),
+    dispositions: new Map(),
   };
 }
 
@@ -97,7 +98,9 @@ export function apply(state: State, t: Transition): State {
   for (const x of t.changes.triggers) triggers.set(x.id, x);
   for (const x of t.changes.threads) threads.set(x.id, x);
   for (const x of t.changes.tickets) tickets.set(x.id, x);
-  return { config: state.config, triggers, threads, tickets };
+  const dispositions = new Map(state.dispositions);
+  for (const x of t.changes.dispositions) dispositions.set(x.id, x);
+  return { config: state.config, triggers, threads, tickets, dispositions };
 }
 
 /** Runs commands in order, applying each transition. Returns the final state and the last transition. */

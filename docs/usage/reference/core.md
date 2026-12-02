@@ -50,7 +50,7 @@ If an engine stalls past `ttlMs` (a long pause, a suspended VM) and another engi
 
 `stop()` while `start()` is still waiting for the lease makes `start()` reject.
 
-**Why didn't the agent react?** `fyllo.disposition(triggerId)` returns the stored `DispositionRecord` for a Trigger: `{ id, at, deliveredTo, ownedBy?, admission?, decision?, routing? }`. `deliveredTo` lists tickets that got it as an Input, `ownedBy` the ticket it belongs to, `admission` the Gate's answer, `decision` the outcome (accept, ignore, would_accept, … with the reason), and `routing` that it waits for the router. It returns `undefined` for an id that never arrived.
+**Why didn't the agent react?** `fyllo.disposition(triggerId)` returns the stored `DispositionRecord` for a Trigger: `{ id, at, deliveredTo, ownedBy?, handedBackBy?, admission?, decision?, routing? }`. `deliveredTo` lists tickets that got it as an Input, `ownedBy` the ticket it belongs to, `handedBackBy` the tickets whose workers handed it back, `admission` the Gate's answer, `decision` the outcome (accept, ignore, would_accept, … with the reason), and `routing` that it waits for the router. It returns `undefined` for an id that never arrived.
 
 **Recovery on start.** After taking the lease, and before starting the Sources, the engine recovers every open ticket whose worker was running when the process stopped (crash or normal restart). The old Assignment ends with `host_restart`, and the worker gets a new session with the assignment card and then a **recovery note**: what happened, a reminder to check outside state before repeating any action, its last report, and the messages people already received. Inputs the old session never consumed are delivered again after the note. A worker that was mid-turn is relaunched at once; an idle worker is relaunched when its next Input arrives. Queued effects (messages, deliveries) simply continue from the store.
 
@@ -82,6 +82,7 @@ Cards and Inputs cut text longer than 2,000 characters and add a `read` pointer 
 |---|---|---|
 | `report` | `{ state, stage?, evidence?, summary, message?, question? }` | Changes the ticket: state, stage transition, evidence, a message or question for people. See [Writing a playbook](../writing-a-playbook.md). |
 | `ack` | `{ triggerId, text }` | Posts a short acknowledgement of a person's request on the ticket's channels, cut to `maxWords`. See below. |
+| `handback` | `{ triggerId, reason }` | Gives back an Input that isn't this ticket's work. See below. |
 | `read` | `{ resource, offset?, limit? }` | Returns what cards and Inputs only preview, as JSON. See below. |
 
 `ack` rules. The worker may acknowledge:
@@ -90,6 +91,15 @@ Cards and Inputs cut text longer than 2,000 characters and add a `read` pointer 
 - a later message from a person that was delivered to the ticket, whatever the playbook's `ack` setting.
 
 Each request is acknowledged at most once (the ack template counts), only requests from people, and only while the ticket is open. A refused ack tells the worker why. An ack with the same text as a message people already received is not posted again.
+
+`handback` rules. A message from a person on a thread that a ticket owns belongs to that ticket, so a new request in the same chat reaches the busy worker, not a new ticket. The worker hands it back:
+
+- The Input is marked `handedBack` and consumed. The original ticket's activity ignores it.
+- If another open ticket owns one of the message's threads and hasn't handed it back, the message now belongs to that ticket (it was already delivered there).
+- Otherwise the message goes through the Gate and Match as if no ticket owned it: one `start` creates a new ticket (which also owns the thread), candidates wait for the router, and anything else is ignored.
+- The disposition record gets `handedBackBy`, and the worker's tool result says where the message went.
+
+A worker can't hand back its ticket's origin (it reports `dropped` instead), an Input it already handed back, or one with an empty reason. Handing back a message the ticket never owned (a bot's message on its thread, say) is only recorded.
 
 `read` resources, all within the worker's own ticket:
 
@@ -102,7 +112,7 @@ Each request is acknowledged at most once (the ack template counts), only reques
 
 Text comes in pages of `limit` characters (default 8,000, at most 20,000) as `{ resource, offset, total, text, next? }`, and threads in pages of `limit` messages (default 20, at most 50). Pass `next` as the next `offset`. Anything outside the ticket's world returns `{ error: 'not_found' }`, the same as something that doesn't exist, so a worker can't probe for other tickets. An unknown resource or bad arguments return `{ error: 'invalid', message }`.
 
-> **Current limits (M1 in progress):** no router (Triggers that need one wait on their Thread, and the parked `router_relay` effect reports `health: error`). `handback` follows. `read` can't read through a Source yet.
+> **Current limits (M1 in progress):** no router (Triggers that need one wait on their Thread, and the parked `router_relay` effect reports `health: error`). `read` can't read through a Source yet.
 
 ## Domain types
 
@@ -124,12 +134,12 @@ Text comes in pages of `limit` characters (default 8,000, at most 20,000) as `{ 
 | `TicketInfo` | Read-only view for your code: `{ id, title, playbook, playbookVersion, stage, status, outcome?, data }`. `ticketInfo(ticket)` builds one. |
 | `Mandate` | What an accept granted: playbook and version, strength, actor, source, `matchedBy`, scope |
 | `Assignment` | Binding of a ticket to a worker session: `status` (`pending → running → ended`), `inTurn`, `endReason`, `error` (the runtime error that ended it), and `waitsForInput` (pending, launches when the next Input arrives) |
-| `Input` | Something delivered to a worker: `kind` is `trigger` (a Trigger on its thread) or `recovery` (a recovery note); approval results and notes come later |
+| `Input` | Something delivered to a worker: `kind` is `trigger` (a Trigger on its thread) or `recovery` (a recovery note); approval results and notes come later. `handedBack?: { reason, at }` when the worker handed it back |
 | `ReportInput` | Arguments of the `report` tool: `{ state, stage?, evidence?, summary, message?, question? }` |
 | `Report`, `Evidence`, `EvidenceInput` | Accepted reports and attached evidence |
 | `Decision` | The outcome for a Trigger that went through the Gate: `kind` is `accept`, `attach`, `ignore`, `stop`, `unavailable` or `would_accept` |
 | `DomainEvent` | Events given to observers: `trigger.disposed`, `ticket.created`, `ticket.stage`, `ticket.ended`, and `health` (`{ component, status: 'ok' \| 'degraded' \| 'error', detail? }`, e.g. component `effect:send_message`) |
-| `Disposition` | What happened to a Trigger: `deliveredTo`, `ownedBy`, `admission`, `decision`, `routing` |
+| `Disposition` | What happened to a Trigger: `deliveredTo`, `ownedBy`, `handedBackBy`, `admission`, `decision`, `routing` |
 | `DispositionRecord` | A stored `Disposition` plus `id` (the Trigger id) and `at` (when it was received) |
 
 ### `TriggerInput`
@@ -370,6 +380,7 @@ const transition = decide(state, command, env);
 | `InputConsumed` | Marks one Input consumed (`TurnEnded` with `consumeDelivered: true` marks all delivered ones, for runtimes that can't report it) |
 | `MessageSent` | Marks a ledger entry `sent`, with the Source's message id. The dispatcher submits it after `Source.send` succeeds |
 | `EffectFailed` / `EffectRecovered` | Record a failed effect in `effectFailures` (a newer failure of the same effect replaces the older one), or mark it resolved |
+| `HandedBack` | `{ ticket, trigger, reason }`: applies the handback rules above, updating the Trigger's disposition record. The reply is `{ type: 'handback', ok: true, result }` (where it went, in words) or `{ type: 'handback', ok: false, reason }` |
 | `WorkerAcked` | `{ ticket, trigger, text }`: checks the ack rules above, then queues the acknowledgement with `ackOf: trigger`. The reply is `{ type: 'ack', ok: true, alreadySent? }` or `{ type: 'ack', ok: false, reason }` |
 | `WorkerReported` | Validates the transition and evidence; on success stores the Report and evidence, changes the stage, posts the message per the communication policy (skipping channels that already got the same text), and ends the Ticket on a terminal stage or a `dropped` report. The reply is `{ ok: true, stage, status, alreadySent? }` or `{ ok: false, reason, allowedStages?, missingEvidence? }` |
 
@@ -381,7 +392,7 @@ What an open Ticket is doing (`null` once it has ended). The first matching rule
 |---|---|
 | `needs_person/blocked` | An unresolved `effectFailures` entry and no person has written since it failed. This comes first: the person may never have received the question or result |
 | `needs_person/answer` | The latest report has a `question` and no person has written since |
-| `needs_person/review` | The latest report is `ready` and no person has written since |
+| `needs_person/review` | The latest report is `ready` and no person has written since (a message the worker handed back doesn't count as writing) |
 | `needs_person/blocked` | The latest report is `blocked` or `failed` and no person has written since |
 | `idle` | The pending Assignment waits for the next Input (after a restart) |
 | `queued` | No running Assignment |

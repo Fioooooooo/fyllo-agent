@@ -2,6 +2,7 @@ import { workerAcked } from './ack.js';
 import { TransitionBuilder } from './builder.js';
 import type { Command } from './commands.js';
 import { effectFailed, effectRecovered } from './effect-failures.js';
+import { handedBack } from './handback.js';
 import { messageSent } from './outbox.js';
 import { receive } from './receive.js';
 import { recover } from './recover.js';
@@ -40,6 +41,9 @@ export function decide(state: State, command: Command, env: Env): Transition {
       break;
     case 'WorkerReported':
       workerReported(b, command);
+      break;
+    case 'HandedBack':
+      handedBack(b, command);
       break;
     case 'WorkerAcked':
       workerAcked(b, command);

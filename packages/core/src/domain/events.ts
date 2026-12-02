@@ -8,6 +8,11 @@ export interface Disposition {
   deliveredTo: TicketId[];
   /** Set when a Ticket owns the Trigger (a human Trigger on an `owner` Thread). It went no further. */
   ownedBy?: TicketId;
+  /**
+   * Tickets whose workers handed the Trigger back as not their work, in order. A Trigger handed
+   * back by its owner passes to the next owner, or goes through the Gate and Match.
+   */
+  handedBackBy?: TicketId[];
   /** Set when the Trigger went through the Gate. */
   admission?: Admission;
   /** Set when the Trigger ended with a Decision. */

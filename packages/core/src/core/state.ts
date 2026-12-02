@@ -22,6 +22,8 @@ export interface State {
   triggers: ReadonlyMap<TriggerId, Trigger>;
   threads: ReadonlyMap<ThreadRef, Thread>;
   tickets: ReadonlyMap<TicketId, Ticket>;
+  /** Disposition log entries; loaded only for commands that update one (`HandedBack`). */
+  dispositions: ReadonlyMap<TriggerId, DispositionRecord>;
 }
 
 /** Everything non-deterministic, passed in so `decide` stays pure. */
@@ -64,6 +66,9 @@ export type Reply =
       alreadySent?: true;
     }
   | { type: 'ack'; ok: false; reason: string }
+  /** `result`: where the Trigger went, in words for the worker. */
+  | { type: 'handback'; ok: true; result: string }
+  | { type: 'handback'; ok: false; reason: string }
   | { type: 'ignored'; reason: string };
 
 export interface Transition {

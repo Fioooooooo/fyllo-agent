@@ -57,6 +57,8 @@ The framework combines the results of all playbooks:
 | All `no`, admission `explicit` and the agent was addressed | The Trigger waits for the router with the whole catalog |
 | All `no`, otherwise | Decision `ignore` |
 
+A message from a person on a thread that an open ticket owns (the thread the ticket started on) belongs to that ticket and skips matching. If it is really a new request, the worker hands it back with `handback`, and then it goes through matching like any other message.
+
 The router itself is not available yet. A Trigger waiting for it is recorded on its Thread and shows up in its disposition (`routing`), but nothing decides it.
 
 ## Mode

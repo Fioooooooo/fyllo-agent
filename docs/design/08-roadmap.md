@@ -31,7 +31,7 @@ Each step is reviewed and committed on its own.
 6. `@fyllo-agent/runtime-ai-sdk`.
 7. `@fyllo-agent/store-postgres`.
 
-**Open:** which milestone builds the router. M2 and M3 need it for `candidate` matches (an issue comment that mentions the agent) and for `handback`; until then those Triggers wait in their Thread's batch.
+**Open:** which milestone builds the router. M2 and M3 need it for `candidate` matches (an issue comment that mentions the agent) and for handed-back Triggers that match no single playbook; until then those Triggers wait in their Thread's batch. A handed-back Trigger with exactly one `start` match already gets its own ticket without the router (v0.9).
 
 ## Testing strategy
 

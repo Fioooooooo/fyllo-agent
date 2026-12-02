@@ -19,6 +19,8 @@ export type Command =
   | { type: 'InputConsumed'; ticket: TicketId; input: string }
   /** The worker called the `report` protocol tool. */
   | { type: 'WorkerReported'; ticket: TicketId; report: ReportInput }
+  /** The worker called the `handback` protocol tool: the Trigger is not this ticket's work. */
+  | { type: 'HandedBack'; ticket: TicketId; trigger: TriggerId; reason: string }
   /** The worker called the `ack` protocol tool. */
   | { type: 'WorkerAcked'; ticket: TicketId; trigger: TriggerId; text: string }
   /** An effect of the ticket was parked (`permanent`) or failed 3 times in a row. */

@@ -73,3 +73,38 @@ export function ackTool(
     },
   };
 }
+
+/** The `handback` protocol tool for one ticket's worker. */
+export function handbackTool(
+  submit: (trigger: TriggerId, reason: string) => Promise<Reply | undefined>,
+): ToolBinding {
+  return {
+    name: 'handback',
+    description:
+      "Hand back a message that is not part of this ticket's work, such as an unrelated request. Don't act on it; the framework passes it on. Use the Input's Trigger id.",
+    inputSchema: {
+      type: 'object',
+      properties: {
+        triggerId: { type: 'string', description: 'The Trigger id of the Input.' },
+        reason: {
+          type: 'string',
+          description: 'Why it is not part of this ticket, in one sentence.',
+        },
+      },
+      required: ['triggerId', 'reason'],
+      additionalProperties: false,
+    },
+    async invoke(args) {
+      const { triggerId, reason } = (
+        typeof args === 'object' && args !== null ? args : {}
+      ) as Record<string, unknown>;
+      if (typeof triggerId !== 'string' || typeof reason !== 'string') {
+        return { text: 'Handback refused: handback takes { triggerId: string, reason: string }.' };
+      }
+      const reply = await submit(triggerId as TriggerId, reason);
+      if (reply?.type !== 'handback') return { text: 'Handback refused: no reply', data: reply };
+      if (!reply.ok) return { text: `Handback refused: ${reply.reason}.`, data: reply };
+      return { text: `Handed back. ${reply.result}`, data: reply };
+    },
+  };
+}
