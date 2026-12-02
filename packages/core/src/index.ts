@@ -1,5 +1,6 @@
 // Public API of @fyllo-agent/core. See docs/usage/reference/core.md.
 
+export { activityOf } from './core/activity.js';
 export type { Command, CommandType } from './core/commands.js';
 export { decide } from './core/decide.js';
 export type { Effect, EffectKind } from './core/effects.js';

@@ -2,6 +2,13 @@ import { TransitionBuilder } from './builder.js';
 import type { Command } from './commands.js';
 import { receive } from './receive.js';
 import type { Env, State, Transition } from './state.js';
+import {
+  assignmentStarted,
+  inputConsumed,
+  turnEnded,
+  turnStarted,
+  workerReported,
+} from './worker.js';
 
 /**
  * The functional core: given a state snapshot, one command and the environment, return what
@@ -14,8 +21,21 @@ export function decide(state: State, command: Command, env: Env): Transition {
     case 'Receive':
       receive(b, command);
       break;
-    default:
-      b.reply = { type: 'ignored', reason: `command '${command.type}' is not implemented yet` };
+    case 'AssignmentStarted':
+      assignmentStarted(b, command);
+      break;
+    case 'TurnStarted':
+      turnStarted(b, command);
+      break;
+    case 'TurnEnded':
+      turnEnded(b, command);
+      break;
+    case 'InputConsumed':
+      inputConsumed(b, command);
+      break;
+    case 'WorkerReported':
+      workerReported(b, command);
+      break;
   }
   return b.build();
 }

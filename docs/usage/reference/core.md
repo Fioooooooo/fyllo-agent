@@ -119,4 +119,28 @@ const transition = decide(state, command, env);
 5. Runs every playbook's `match` and applies `mode` (see [Writing a playbook](../writing-a-playbook.md#matching)).
 6. On accept: creates the Ticket (stage = `initialStage`, an `owner` Subscription on the primary Thread, a pending Assignment), posts the template acknowledgement if configured, and queues `launch`.
 
+### What the worker commands do
+
+| Command | Effect on the Ticket |
+|---|---|
+| `AssignmentStarted` | Pending Assignment → running, in its first turn; Inputs that arrived meanwhile are delivered |
+| `TurnStarted` / `TurnEnded` | Track whether a turn is in progress. `TurnEnded` stores the worker's last text, and closes the session if the Ticket ended during the turn |
+| `InputConsumed` | Marks one Input consumed (`TurnEnded` with `consumeDelivered: true` marks all delivered ones, for runtimes that can't report it) |
+| `WorkerReported` | Validates the transition and evidence; on success stores the Report and evidence, changes the stage, posts the message per the communication policy, and ends the Ticket on a terminal stage or a `dropped` report. The reply is `{ ok: true, stage, status }` or `{ ok: false, reason, allowedStages?, missingEvidence? }` |
+
+### `activityOf(ticket): Activity | null`
+
+What an open Ticket is doing (`null` once it has ended). The first matching rule wins:
+
+| Activity | When |
+|---|---|
+| `needs_person/answer` | The latest report has a `question` and no person has written since |
+| `needs_person/review` | The latest report is `ready` and no person has written since |
+| `needs_person/blocked` | The latest report is `blocked` or `failed` and no person has written since |
+| `queued` | No running Assignment |
+| `idle` | Running, between turns |
+| `working` | Otherwise |
+
+`needs_person/approval` is part of the type but not produced until approvals exist.
+
 `truncateWords(text, maxWords)` is the cut the framework applies to every message to people. It counts words with `Intl.Segmenter`, so Chinese and Japanese text is counted by word, not by character.

@@ -94,8 +94,8 @@ export class TransitionBuilder {
     const transition: Transition = {
       changes: {
         triggers: this.triggers,
-        threads: [...this.threads.values()],
-        tickets: [...this.tickets.values()],
+        threads: [...this.threads.values()].filter((t) => changed(t, this.state.threads.get(t.id))),
+        tickets: [...this.tickets.values()].filter((t) => changed(t, this.state.tickets.get(t.id))),
         decisions: this.decisions,
       },
       effects: this.effects,
@@ -104,4 +104,13 @@ export class TransitionBuilder {
     if (this.reply) transition.reply = this.reply;
     return transition;
   }
+}
+
+/**
+ * Documents are cloned for writing before a handler knows whether it will change them (a
+ * refused report reads the ticket first). Unchanged copies are not upserted. Documents are
+ * plain JSON-like data, so comparing their JSON is exact.
+ */
+function changed<T>(doc: T, original: T | undefined): boolean {
+  return original === undefined || JSON.stringify(doc) !== JSON.stringify(original);
 }
