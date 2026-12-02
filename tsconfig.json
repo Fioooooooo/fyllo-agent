@@ -12,6 +12,9 @@
     },
     {
       "path": "packages/runtime-ai-sdk"
+    },
+    {
+      "path": "packages/store-postgres"
     }
   ]
 }
