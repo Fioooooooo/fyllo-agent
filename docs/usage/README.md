@@ -43,6 +43,7 @@ In reading order. Guides without a link are planned.
 | Page | Covers |
 |---|---|
 | [`@fyllo-agent/core`](reference/core.md) | `createFramework`, the `Source`, `AgentRuntime`, `Store` and `Observer` interfaces, domain types, `allowlistGate`, `validatePlaybooks`, the engine core |
+| [`@fyllo-agent/store-sqlite`](reference/store-sqlite.md) | `sqliteStore`: the Store on `node:sqlite` for one machine |
 | [`@fyllo-agent/testing`](reference/testing.md) | `createHarness`, `fakeRuntime`, `cliSource`, `echoPlaybook`, `memoryStore`, the store contract suite |
 
 Planned: `ModelClient`, `WorkspaceProvider`, `ToolDefinition`.

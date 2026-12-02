@@ -1,0 +1,34 @@
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { storeContract } from '@fyllo-agent/testing/contract';
+import { expect, test } from 'vitest';
+import { migrations } from './schema.js';
+import { sqliteStore } from './sqlite-store.js';
+
+storeContract('sqliteStore', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'fyllo-sqlite-'));
+  const path = join(dir, 'fyllo.db');
+  return {
+    open: async (options) => sqliteStore({ path, ...options }),
+    cleanup: async () => rmSync(dir, { recursive: true, force: true }),
+  };
+});
+
+test('opening applies migrations once; a newer schema is refused', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'fyllo-sqlite-'));
+  const path = join(dir, 'fyllo.db');
+  try {
+    await sqliteStore({ path }).close();
+    await sqliteStore({ path }).close(); // reopening runs nothing again
+    const raw = new DatabaseSync(path);
+    expect(raw.prepare('pragma user_version').get()).toEqual({ user_version: migrations.length });
+    expect(raw.prepare('pragma journal_mode').get()).toEqual({ journal_mode: 'wal' });
+    raw.exec(`pragma user_version = ${migrations.length + 1}`);
+    raw.close();
+    expect(() => sqliteStore({ path })).toThrow('is newer than this');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

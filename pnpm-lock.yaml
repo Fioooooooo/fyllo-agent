@@ -181,6 +181,16 @@ importers:
 
   packages/core: {}
 
+  packages/store-sqlite:
+    dependencies:
+      '@fyllo-agent/core':
+        specifier: workspace:*
+        version: link:../core
+    devDependencies:
+      '@fyllo-agent/testing':
+        specifier: workspace:*
+        version: link:../testing
+
   packages/testing:
     dependencies:
       '@fyllo-agent/core':

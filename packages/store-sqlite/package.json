@@ -1,0 +1,26 @@
+{
+  "name": "@fyllo-agent/store-sqlite",
+  "version": "0.0.0",
+  "description": "Fyllo Store on node:sqlite, for one machine.",
+  "license": "UNLICENSED",
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "engines": {
+    "node": ">=22.13"
+  },
+  "dependencies": {
+    "@fyllo-agent/core": "workspace:*"
+  },
+  "devDependencies": {
+    "@fyllo-agent/testing": "workspace:*"
+  }
+}

@@ -235,7 +235,7 @@ interface EffectQueue {
 - **Effect queue.** Re-enqueueing an existing `(kind, key)` keeps its place (`seq`), replaces the payload, bumps `generation`, resets `attempts` and `lastError`, and makes it due now, even if it was parked. `complete`, `fail` and `postpone` do nothing when the row's generation changed since it was read. A row waits while an earlier row with the same `orderKey` is waiting; a **parked** row (`dueAt: null`) does not hold its `orderKey`.
 - **Lease.** `acquireLease` waits until the lease is free, expired, or already held by `owner`, then renews it every `ttlMs / 3`. Once another owner has taken it over, `lost` resolves and every transaction on this store handle fails with `LeaseLostError` (fencing). `dispose()` releases it. Implement it with `holdLease(name, options, backend, clock)` and `checkFence(leases, holder)` from core: you provide an atomic `claim` and a `release`.
 
-Stores: `memoryStore()` in `@fyllo-agent/testing`. SQLite and Postgres stores come in later M1 steps.
+Stores: `memoryStore()` in `@fyllo-agent/testing` for tests; `sqliteStore()` in [`@fyllo-agent/store-sqlite`](store-sqlite.md) for one machine. A Postgres store is planned.
 
 ### `Observer`
 
