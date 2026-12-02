@@ -41,6 +41,7 @@ interface Env {
 }
 
 interface State {            // a snapshot loaded by the shell for this command
+  config: { gate: Gate; playbooks: ReadonlyMap<string, Playbook> };   // application code, not stored
   triggers: Map<TriggerId, Trigger>;
   threads: Map<ThreadRef, Thread>;
   tickets: Map<TicketId, Ticket>;

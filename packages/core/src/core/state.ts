@@ -1,0 +1,59 @@
+import type { ThreadRef, TicketId, TriggerId } from '../domain/common.js';
+import type { DomainEvent } from '../domain/events.js';
+import type { Gate } from '../domain/gate.js';
+import type { Playbook } from '../domain/playbook.js';
+import type { Decision, Ticket, TicketStatus } from '../domain/ticket.js';
+import type { Thread, Trigger } from '../domain/trigger.js';
+import type { Effect } from './effects.js';
+
+/** Application configuration that decisions depend on. */
+export interface CoreConfig {
+  gate: Gate;
+  /** Enabled playbooks by id. */
+  playbooks: ReadonlyMap<string, Playbook>;
+}
+
+/**
+ * The snapshot `decide` works on. The shell loads what each command needs; a record
+ * missing from a map does not exist.
+ */
+export interface State {
+  config: CoreConfig;
+  triggers: ReadonlyMap<TriggerId, Trigger>;
+  threads: ReadonlyMap<ThreadRef, Thread>;
+  tickets: ReadonlyMap<TicketId, Ticket>;
+}
+
+/** Everything non-deterministic, passed in so `decide` stays pure. */
+export interface Env {
+  now: Date;
+  newId(): string;
+}
+
+/** Whole documents to upsert. */
+export interface Changes {
+  triggers: Trigger[];
+  threads: Thread[];
+  tickets: Ticket[];
+  decisions: Decision[];
+}
+
+export type Reply =
+  | { type: 'receive'; result: 'accepted' | 'duplicate' }
+  | { type: 'receive'; result: 'rejected'; reason: string }
+  | { type: 'report'; ok: true; stage: string; status: TicketStatus }
+  | {
+      type: 'report';
+      ok: false;
+      reason: string;
+      allowedStages?: string[];
+      missingEvidence?: string[];
+    }
+  | { type: 'ignored'; reason: string };
+
+export interface Transition {
+  changes: Changes;
+  effects: Effect[];
+  events: DomainEvent[];
+  reply?: Reply;
+}

@@ -1,5 +1,11 @@
 // Public API of @fyllo-agent/core. See docs/usage/reference/core.md.
 
+export type { Command, CommandType } from './core/commands.js';
+export { decide } from './core/decide.js';
+export type { Effect, EffectKind } from './core/effects.js';
+export type { Changes, CoreConfig, Env, Reply, State, Transition } from './core/state.js';
+export { truncateWords } from './core/text.js';
+
 export type {
   Actor,
   ActorKind,
@@ -46,3 +52,4 @@ export type { Subscription, Thread, Trigger, TriggerInput } from './domain/trigg
 export { validatePlaybooks } from './domain/validate-playbook.js';
 export type { AllowlistEntry } from './gates/allowlist.js';
 export { allowlistGate } from './gates/allowlist.js';
+export type { OutboundMessage } from './spi/source.js';

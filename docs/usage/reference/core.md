@@ -89,3 +89,34 @@ const gate = allowlistGate({
 ### `validatePlaybooks(playbooks): string[]`
 
 Returns one message per problem (empty when valid). `createFramework` runs it and refuses to start on errors; call it yourself in a unit test to catch mistakes early.
+
+## Engine core (advanced)
+
+You don't call these to build an application: `createFramework` runs them. They are exported for store adapters, replay tools and tests.
+
+```ts
+import { decide, type State, type Command, type Env } from '@fyllo-agent/core';
+
+const transition = decide(state, command, env);
+// transition.changes  → whole documents to upsert (triggers, threads, tickets, decisions)
+// transition.effects  → side effects to run after commit
+// transition.events   → DomainEvents for observers
+// transition.reply    → the answer for the caller (e.g. receive: 'accepted' | 'duplicate')
+```
+
+- `decide` is pure: no I/O, and the same `state`, `command` and `env` always give the same transition. It never mutates `state`.
+- `State` is `{ config: { gate, playbooks }, triggers, threads, tickets }`, a snapshot holding what the command needs. A record missing from a map is treated as not existing.
+- `Env` is `{ now: Date; newId(): string }`.
+- `Command` (M0): `Receive`, `AssignmentStarted`, `TurnStarted`, `TurnEnded`, `InputConsumed`, `WorkerReported`.
+- `Effect` kinds (M0): `launch`, `deliver_input`, `send_message`, `close_session`, `router_relay`. Each has a `key` (idempotency, unique per kind) and an optional `orderKey` (effects with the same `orderKey` run in order).
+
+### What `Receive` does
+
+1. Rejects a Trigger whose id or threads don't start with `<source>:`, and ignores a duplicate id.
+2. Stores the Trigger and appends it to its Threads.
+3. Delivers it as an Input to every open Ticket subscribed to one of its Threads. A **human** Trigger on a Thread the Ticket owns belongs to that Ticket and stops here.
+4. Runs the Gate. `none` → Decision `ignore`.
+5. Runs every playbook's `match` and applies `mode` (see [Writing a playbook](../writing-a-playbook.md#matching)).
+6. On accept: creates the Ticket (stage = `initialStage`, an `owner` Subscription on the primary Thread, a pending Assignment), posts the template acknowledgement if configured, and queues `launch`.
+
+`truncateWords(text, maxWords)` is the cut the framework applies to every message to people. It counts words with `Intl.Segmenter`, so Chinese and Japanese text is counted by word, not by character.

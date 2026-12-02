@@ -1,7 +1,9 @@
 // Shared builders for core unit tests. Not part of the published package.
+import type { Env, State, Transition } from '../core/state.js';
 import type { Actor } from '../domain/common.js';
 import type { Playbook } from '../domain/playbook.js';
 import type { Trigger } from '../domain/trigger.js';
+import { allowlistGate } from '../gates/allowlist.js';
 
 export const T0 = new Date('2026-12-01T09:00:00Z');
 
@@ -56,4 +58,42 @@ export function echoPlaybook(overrides: Partial<Playbook> = {}): Playbook {
     communication: { ack: 'none', progress: 'none', maxWords: 20 },
     ...overrides,
   };
+}
+
+// ── State helpers ─────────────────────────────────────────────────────────────
+
+export const gate = allowlistGate({
+  chat: { humans: ['alice'], bots: ['dependabot'], systems: 'inferred' },
+});
+
+/** Ids `id-1`, `id-2`, … and a fixed clock. */
+export function testEnv(now: Date = T0): Env {
+  let n = 0;
+  return {
+    now,
+    newId: () => {
+      n += 1;
+      return `id-${n}`;
+    },
+  };
+}
+
+export function emptyState(playbooks: Playbook[] = [echoPlaybook()]): State {
+  return {
+    config: { gate, playbooks: new Map(playbooks.map((p) => [p.id, p])) },
+    triggers: new Map(),
+    threads: new Map(),
+    tickets: new Map(),
+  };
+}
+
+/** Applies a transition's upserts, the way the shell commits them. */
+export function apply(state: State, t: Transition): State {
+  const triggers = new Map(state.triggers);
+  const threads = new Map(state.threads);
+  const tickets = new Map(state.tickets);
+  for (const x of t.changes.triggers) triggers.set(x.id, x);
+  for (const x of t.changes.threads) threads.set(x.id, x);
+  for (const x of t.changes.tickets) tickets.set(x.id, x);
+  return { config: state.config, triggers, threads, tickets };
 }
