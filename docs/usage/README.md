@@ -8,7 +8,7 @@ These docs are written for developers and for their coding agents. They ship ins
 Read node_modules/@fyllo-agent/core/docs/README.md and follow it when building with Fyllo.
 ```
 
-**Status:** milestone M1 in progress. Done: the engine with a durable SQLite store, one active engine per store (lease), crash recovery, retried effects, the worker protocol tools, prompt assembly, and the model loop (`loopRuntime`). Not yet: a packaged model client (`@fyllo-agent/runtime-ai-sdk`). Pages are added here as each milestone adds features.
+**Status:** milestone M1 in progress. Done: the engine with a durable SQLite store, one active engine per store (lease), crash recovery, retried effects, the worker protocol tools, prompt assembly, the model loop (`loopRuntime`) and a model client for AI SDK (`@fyllo-agent/runtime-ai-sdk`). Not yet: a Postgres store. Pages are added here as each milestone adds features.
 
 ## What you build, and what Fyllo does
 
@@ -34,7 +34,7 @@ In reading order. Guides without a link are planned.
 | Connecting a system | Write a Source for a system Fyllo doesn't support yet |
 | [Writing a playbook](writing-a-playbook.md) | Matching, stages, evidence, approvals, hooks, limits; `observe` before `auto` |
 | Giving workers tools | Host-side tools, risk levels, and why credentials stay out of the model |
-| Choosing a model | Configure `runtime-ai-sdk` for a provider or an internal gateway |
+| [Choosing a model](choosing-a-model.md) | Configure `runtime-ai-sdk` for a provider or an internal gateway; caching; failures; testing without tokens |
 | [Testing your application](testing.md) | Scenario tests with `@fyllo-agent/testing`, without tokens |
 | Running in production | Store, deployment, pause and stop, monitoring |
 
@@ -43,6 +43,7 @@ In reading order. Guides without a link are planned.
 | Page | Covers |
 |---|---|
 | [`@fyllo-agent/core`](reference/core.md) | `createFramework`, the `Source`, `AgentRuntime`, `ModelClient`, `Store` and `Observer` interfaces, `loopRuntime`, domain types, `allowlistGate`, `validatePlaybooks`, the engine core |
+| [`@fyllo-agent/runtime-ai-sdk`](reference/runtime-ai-sdk.md) | `aiSdkClient`: a `ModelClient` for any AI SDK provider |
 | [`@fyllo-agent/store-sqlite`](reference/store-sqlite.md) | `sqliteStore`: the Store on `node:sqlite` for one machine |
 | [`@fyllo-agent/testing`](reference/testing.md) | `createHarness`, `fakeRuntime`, `scriptedModel`, `cliSource`, `echoPlaybook`, `memoryStore`, the store and model client contract suites |
 

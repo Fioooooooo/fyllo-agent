@@ -275,7 +275,7 @@ You rarely implement `AgentRuntime` yourself: `loopRuntime` builds one from a `M
 
 ### `ModelClient` and `loopRuntime(client, options?)`
 
-A `ModelClient` makes **one** model request. It never runs tools and never loops. `loopRuntime` turns it into an `AgentRuntime` and does everything between requests: the guard, tool calls, steering, events and limits. Use a packaged client (`@fyllo-agent/runtime-ai-sdk`, planned) or write one for your model API.
+A `ModelClient` makes **one** model request. It never runs tools and never loops. `loopRuntime` turns it into an `AgentRuntime` and does everything between requests: the guard, tool calls, steering, events and limits. Use a packaged client ([`@fyllo-agent/runtime-ai-sdk`](runtime-ai-sdk.md)) or write one for your model API.
 
 ```ts
 import { loopRuntime, type ModelClient } from '@fyllo-agent/core';
@@ -329,7 +329,7 @@ What `loopRuntime` does in a turn:
 - Messages sent with `mode: 'steer'` during a turn join the conversation before the next request; `'queue'` messages start the next turn. `input.consumed` is emitted when a message joins the conversation. Sends are idempotent on the message id.
 - `usage` is emitted after every request. A turn that reaches `maxSteps` requests fails with a permanent `error`.
 - A `PermanentError` from the client fails the turn permanently; any other error, or `finish: 'error'`, fails it transiently. After a failure the session takes no more messages; the framework closes it and opens a fresh one. `interrupt()` aborts the current request and ends the turn with `turn.ended`.
-- The model is `SessionSpec.model` (the playbook's or role's model), else `options.model`. With neither, `openSession` throws `PermanentError`.
+- The model is `SessionSpec.model` (from `roles.worker.model` in `createFramework`), else `options.model`. With neither, `openSession` throws `PermanentError`.
 - Conversations are kept in memory (`capabilities.resume` is `false`). After a restart, the framework starts a fresh session with a recovery note.
 
 ### `Store`

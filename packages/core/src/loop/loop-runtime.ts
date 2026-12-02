@@ -202,7 +202,7 @@ export function loopRuntime(client: ModelClient, options: LoopOptions = {}): Loo
       const model = spec.model ?? options.model;
       if (!model) {
         throw new PermanentError(
-          `no model for session '${spec.key}': set the playbook's or role's model, or loopRuntime({ model })`,
+          `no model for session '${spec.key}': set roles.worker.model in createFramework, or loopRuntime({ model })`,
         );
       }
       sessions.set(spec.key, {

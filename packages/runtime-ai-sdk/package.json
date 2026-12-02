@@ -1,0 +1,31 @@
+{
+  "name": "@fyllo-agent/runtime-ai-sdk",
+  "version": "0.0.0",
+  "description": "Fyllo ModelClient on AI SDK: any AI SDK provider for loopRuntime.",
+  "license": "UNLICENSED",
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "engines": {
+    "node": ">=22.13"
+  },
+  "dependencies": {
+    "@fyllo-agent/core": "workspace:*"
+  },
+  "peerDependencies": {
+    "ai": "^7.0.0"
+  },
+  "devDependencies": {
+    "@ai-sdk/openai-compatible": "3.0.94",
+    "@fyllo-agent/testing": "workspace:*",
+    "ai": "7.0.181"
+  }
+}
