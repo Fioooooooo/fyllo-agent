@@ -57,6 +57,11 @@ export interface MemoryStore extends Store {
    * get. Handles hold leases and are fenced independently. `clock` defaults to this handle's.
    */
   connect(options?: MemoryStoreOptions): MemoryStore;
+  /**
+   * Simulates the process that uses this handle dying: every later call on it fails, and its
+   * leases are neither renewed nor released, so they expire. Other handles keep working.
+   */
+  kill(): void;
 }
 
 export interface MemoryStoreOptions {
@@ -89,9 +94,14 @@ export function memoryStore(options: MemoryStoreOptions = {}): MemoryStore {
 function handle(db: Database, clock: () => Date): MemoryStore {
   const leases = new Set<HeldLease>();
   let closed = false;
+  let killed = false;
 
   function serial<T>(fn: () => Promise<T>): Promise<T> {
-    const result = db.tail.then(fn);
+    if (killed) return Promise.reject(new Error('store handle killed (simulated crash)'));
+    const result = db.tail.then(() => {
+      if (killed) throw new Error('store handle killed (simulated crash)');
+      return fn();
+    });
     db.tail = result.then(
       () => undefined,
       () => undefined,
@@ -163,6 +173,10 @@ function handle(db: Database, clock: () => Date): MemoryStore {
     },
 
     connect: (o) => handle(db, o?.clock ?? clock),
+
+    kill() {
+      killed = true;
+    },
   };
 }
 

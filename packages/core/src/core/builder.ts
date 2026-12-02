@@ -20,10 +20,13 @@ export class TransitionBuilder {
   private readonly events: DomainEvent[] = [];
   reply?: Reply;
 
-  constructor(
-    readonly state: State,
-    readonly env: Env,
-  ) {}
+  readonly state: State;
+  readonly env: Env;
+
+  constructor(state: State, env: Env) {
+    this.state = state;
+    this.env = env;
+  }
 
   addTrigger(trigger: Trigger): void {
     this.triggers.push(trigger);

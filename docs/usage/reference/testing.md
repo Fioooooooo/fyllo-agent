@@ -24,9 +24,53 @@ const h = await createHarness({
 | `say(text, overrides?)` | Type a CLI line and wait until everything it caused has finished. Returns `'accepted'` or `'duplicate'`. |
 | `settle()` | Wait until the engine and the fake runtime are both quiet. |
 | `advance(ms)` | Move the manual clock forward. |
-| `framework`, `store`, `runtime`, `cli` | The parts, for assertions. |
-| `events` | Every `DomainEvent`, in order. |
+| `crash()` | Simulate `kill -9` of the engine process: its store handle and its runtime die where they are, mid-turn or mid-send. Nothing is stopped or released. |
+| `restart({ scripts?, capabilities? })` | Start a new engine on the same store with a new fake runtime, as a restarted process would: the clock moves past the old engine's lease, the new engine takes it, recovers open tickets, and settles. `scripts` are the new runtime's scripts. |
+| `framework`, `runtime` | The current engine and its fake runtime. Both are replaced by `restart()`. |
+| `store`, `cli` | The database (`snapshot()` for assertions) and the CLI Source. Both survive `restart()`. |
+| `events` | Every `DomainEvent`, in order, across restarts. |
 | `stop()` | Stop the engine. |
+
+Crash test: the worker posts a message and is still in its turn when the process dies. After the restart it gets the recovery note, and the message is not posted twice.
+
+```ts
+import { createHarness, echoPlaybook, type Step } from '@fyllo-agent/testing';
+import { expect, test } from 'vitest';
+
+const echo: Step = {
+  tool: 'report',
+  args: {
+    state: 'ready', stage: 'echoed', summary: 'Echoed hello', message: 'hello',
+    evidence: [{ name: 'echo_text', kind: 'text', value: 'hello' }],
+  },
+};
+const done: Step = { tool: 'report', args: { state: 'progress', stage: 'done', summary: 'Done' } };
+
+test('a crash mid-turn sends nothing twice', async () => {
+  const h = await createHarness({
+    playbooks: [echoPlaybook],
+    scripts: [[[echo, { until: new Promise(() => {}) }]]],   // the turn never ends by itself
+  });
+  await h.cli.say('!echo hello');   // h.say would wait for the turn to end
+  await expect.poll(() => h.store.snapshot().tickets[0]?.messages[0]?.status).toBe('sent');
+
+  h.crash();
+  let note = '';
+  await h.restart({
+    scripts: [[(view) => {
+      note = JSON.parse(view.messages[1]?.text ?? '{}').input.text;   // [0] is the card
+      return [echo, done];                                        // repeats itself, then finishes
+    }]],
+  });
+
+  expect(note).toContain('- to cli:main: "hello"');
+  expect(h.cli.sent.map((m) => m.text)).toEqual(['hello']);
+  expect(h.store.snapshot().tickets[0]).toMatchObject({ status: 'ended', outcome: 'done' });
+  await h.stop();
+});
+```
+
+To crash at a precise point, call `h.crash()` from inside a stub, for example from a wrapped `h.cli.send` right after the original send returns: the message reached the person but the engine never recorded it, so the new engine sends it again with the same id and the Source must drop the repeat.
 
 ## `fakeRuntime(options?): FakeRuntime`
 
@@ -41,17 +85,22 @@ const runtime = fakeRuntime({
 
 - A message to an idle session starts a turn. Messages that arrive during a turn are played together in the next turn. `send` is idempotent on the message id.
 - A turn is `Step[]` or `(view: TurnView) => Step[] | Promise<Step[]>`, with `TurnView = { messages, spec, history }`.
-- `Step` is `{ tool: string; args: unknown }` (guarded, then invoked through the session's tool binding), `{ text: string }` (the last text becomes the turn's `lastText`), or `{ error: string; transient?: boolean }`: the turn fails with a runtime `error` event (transient unless `transient: false`), no `turn.ended` follows, and later steps don't run.
+- `Step` is one of:
+  - `{ tool: string; args: unknown }`: guarded, then invoked through the session's tool binding;
+  - `{ text: string }`: the last text becomes the turn's `lastText`;
+  - `{ error: string; transient?: boolean }`: the turn fails with a runtime `error` event (transient unless `transient: false`), no `turn.ended` follows, and later steps don't run;
+  - `{ until: Promise<unknown> }`: the turn pauses until the promise settles. With a promise that never settles, the turn stays open, which is how crash tests hold a worker mid-turn.
 - Emits `turn.started`, `input.consumed` (when the capability is on), `tool.called` and `turn.ended`.
 
 | `FakeRuntime` member | |
 |---|---|
-| `sessions` / `session(key)` | `FakeSession { key, spec, turns: TurnRecord[], closed }` |
+| `sessions` / `session(key)` | `FakeSession { key, spec, turns: TurnRecord[], closed }`. `session(key)` returns the latest session with that key (a relaunch reuses the key). |
 | `TurnRecord` | `{ messages, calls: ToolCallRecord[], lastText?, unscripted?, error?, failed? }` (`failed`: a scripted `error` step ended it); `ToolCallRecord = { tool, args, allowed, result }` |
 | `script(turns, key?)` | Append turns to an open session's script, or queue a script for a later session |
 | `busy()` / `settle()` | Is a turn running or waiting? Wait until not. |
 | `unscripted()` | Session keys of turns that found no script left |
 | `scriptErrors()` | Errors thrown by function turns, as `'<session>: <error>'`. The turn still ends. |
+| `kill()` | Simulate the process dying: no more events are emitted, turns stop where they are, `busy()` is false, and `send` and tool calls fail. Used by `harness.crash()`. |
 
 ## `cliSource(options?): CliSource`
 
@@ -92,6 +141,7 @@ const second = store.connect();              // another handle on the same data,
 
 - `snapshot()` returns copies of everything stored, for assertions. `effects` is in queue order and includes parked rows (`dueAt: null`, with `lastError`).
 - `connect(options?)` opens another handle on the same data. Handles hold leases and are fenced separately, so two handles behave like two engine processes sharing one database. Use it for restart and failover tests.
+- `kill()` simulates the handle's process dying: every later call on it fails, and its leases are neither renewed nor released, so they expire after their `ttlMs`. The data and other handles are untouched. Used by `harness.crash()`.
 
 ## Store contract suite: `@fyllo-agent/testing/contract`
 

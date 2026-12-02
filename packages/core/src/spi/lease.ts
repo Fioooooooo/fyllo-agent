@@ -23,7 +23,8 @@ export interface HeldLease extends Lease {
 /**
  * The lease protocol for store implementers (design 02, "the lease"): poll until the lease is
  * claimed, then renew it every `ttlMs / 3`. A renewal that finds another owner marks it lost.
- * Timers are unref'd, so a waiting or held lease doesn't keep the process alive.
+ * Waiting keeps the process alive (a standby's `await start()` must not let Node exit); the
+ * renewal timer of a held lease is unref'd, so it never keeps a process alive on its own.
  */
 export async function holdLease(
   name: string,
@@ -108,7 +109,6 @@ export async function checkFence(
 function sleep(ms: number, signal?: AbortSignal): Promise<void> {
   return new Promise((resolve, reject) => {
     const timer = setTimeout(done, ms);
-    timer.unref?.();
     signal?.addEventListener('abort', onAbort, { once: true });
     function done() {
       signal?.removeEventListener('abort', onAbort);

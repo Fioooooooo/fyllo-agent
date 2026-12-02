@@ -13,6 +13,8 @@ export type Step =
   | { tool: string; args: unknown }
   /** Assistant text. The last one becomes the turn's `lastText`. */
   | { text: string }
+  /** Pause the turn until the promise settles (e.g. to crash the engine mid-turn). */
+  | { until: Promise<unknown> }
   /**
    * The turn fails: the runtime emits `error` (transient unless `transient: false`) and the
    * turn is over, without `turn.ended`. Later steps don't run.
@@ -79,6 +81,11 @@ export interface FakeRuntime extends AgentRuntime {
   unscripted(): string[];
   /** Errors thrown by scripted function turns, as `<session>: <error>`. Tests should expect none. */
   scriptErrors(): string[];
+  /**
+   * Simulates the process dying: no more events, turns stop where they are, tool calls and
+   * sends fail. `busy()` is false from then on.
+   */
+  kill(): void;
 }
 
 interface Live extends FakeSession {
@@ -110,14 +117,17 @@ export function fakeRuntime(options: FakeRuntimeOptions = {}): FakeRuntime {
   let running = 0;
   let waiters: (() => void)[] = [];
 
+  let killed = false;
   const emit = (e: RuntimeEvent) => {
+    if (killed) return;
     for (const h of handlers) h(e);
   };
   /** The latest session with this key: a key can be reopened after it was closed. */
   const find = (key: string) => sessions.findLast((s) => s.key === key);
   const isBusy = () =>
-    running > 0 ||
-    sessions.some((s) => !s.closed && (s.inTurn || s.scheduled || s.inbox.length > 0));
+    !killed &&
+    (running > 0 ||
+      sessions.some((s) => !s.closed && (s.inTurn || s.scheduled || s.inbox.length > 0)));
   const notify = () => {
     if (isBusy()) return;
     const w = waiters;
@@ -165,6 +175,11 @@ export function fakeRuntime(options: FakeRuntimeOptions = {}): FakeRuntime {
     }
 
     for (const step of steps) {
+      if (killed) return;
+      if ('until' in step) {
+        await step.until;
+        continue;
+      }
       if ('error' in step) {
         record.failed = step.error;
         session.inTurn = false;
@@ -192,6 +207,7 @@ export function fakeRuntime(options: FakeRuntimeOptions = {}): FakeRuntime {
   }
 
   async function callTool(session: Live, tool: string, args: unknown): Promise<ToolCallRecord> {
+    if (killed) return { tool, args, allowed: false, result: { error: 'runtime killed' } };
     const verdict = await session.spec.guard({ session: session.key, tool, args });
     if (!verdict.allow) {
       emit({ type: 'tool.called', session: session.key, tool, ok: false });
@@ -232,6 +248,7 @@ export function fakeRuntime(options: FakeRuntimeOptions = {}): FakeRuntime {
     },
 
     async send(handle, msg) {
+      if (killed) throw new Error('runtime killed (simulated crash)');
       const session = find(handle.key);
       if (!session || session.closed) throw new Error(`no open session '${handle.key}'`);
       if (session.seen.has(msg.id)) return; // idempotent on msg.id
@@ -272,6 +289,11 @@ export function fakeRuntime(options: FakeRuntimeOptions = {}): FakeRuntime {
     settle() {
       if (!isBusy()) return Promise.resolve();
       return new Promise((resolve) => waiters.push(resolve));
+    },
+
+    kill() {
+      killed = true;
+      notify();
     },
 
     scriptErrors: () =>

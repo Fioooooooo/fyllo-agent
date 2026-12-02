@@ -89,10 +89,20 @@ export function createDispatcher(options: DispatcherOptions): Dispatcher {
     for (const effect of due) {
       if (running.size >= concurrency || stopped) break;
       if (running.has(id(effect))) continue;
-      const run = execute(effect).finally(() => {
-        running.delete(id(effect));
-        kick();
-      });
+      const run = execute(effect)
+        .catch((error) =>
+          // The store failed while recording the outcome (e.g. the lease was lost). The row
+          // is unchanged, so the effect runs again later; nothing else to do here.
+          log.error('could not record effect outcome', {
+            kind: effect.kind,
+            key: effect.key,
+            error: String(error),
+          }),
+        )
+        .finally(() => {
+          running.delete(id(effect));
+          kick();
+        });
       running.set(id(effect), run);
     }
     await schedule();

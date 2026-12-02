@@ -43,7 +43,7 @@ fyllo.lost.then(() => process.exit(1));   // another engine took over: exit and 
 
 `createFramework` throws when `validatePlaybooks` reports problems or two Sources share an id.
 
-**One active engine.** Several processes may run the same application against one store, for example an active engine and a standby. `start()` takes the store's engine lease (`lease.name`, default `'engine'`) and waits while another engine holds it, so a standby waits inside `start()`. The active engine renews the lease every `ttlMs / 3`. If it dies, a standby takes over within `ttlMs` (default 15 s).
+**One active engine.** Several processes may run the same application against one store, for example an active engine and a standby. `start()` takes the store's engine lease (`lease.name`, default `'engine'`) and waits while another engine holds it, so a standby waits inside `start()`; while it waits, the process stays alive. The active engine renews the lease every `ttlMs / 3`. If it dies, a standby takes over within `ttlMs` (default 15 s).
 
 If an engine stalls past `ttlMs` (a long pause, a suspended VM) and another engine takes over, the old engine can no longer commit anything: the store refuses its transactions with `LeaseLostError`. It stops its Sources and effects, emits `health` with component `engine` and status `error`, and resolves `fyllo.lost`. Exit the process when `lost` resolves and let your supervisor (systemd, Kubernetes) start a new one, which becomes the standby.
 

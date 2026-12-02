@@ -8,7 +8,7 @@ These docs are written for developers and for their coding agents. They ship ins
 Read node_modules/@fyllo-agent/core/docs/README.md and follow it when building with Fyllo.
 ```
 
-**Status:** milestone M0 (walking skeleton): an in-memory engine you can run and test end to end. Pages are added here as each milestone adds features.
+**Status:** milestone M1 in progress. Done: the engine with a durable SQLite store, one active engine per store (lease), crash recovery, and retried effects. Not yet: a real model runtime. Pages are added here as each milestone adds features.
 
 ## What you build, and what Fyllo does
 
