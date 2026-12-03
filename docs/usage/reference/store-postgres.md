@@ -55,7 +55,7 @@ The database role needs one of:
 - `CREATE` on the database, so the store can create the schema; or
 - a schema created for it beforehand, with `CREATE` and `USAGE` on that schema (for example, a schema the role owns).
 
-Documents are stored as JSON text, one table per kind (`trigger_doc`, `thread_doc`, `ticket_doc`, `decision_doc`, `disposition_doc`), plus the effect queue (`effect`) and the lease (`lease`). Read them for debugging if you need to. Don't write to them while an engine runs.
+Documents are stored as JSON text, one table per kind (`trigger_doc`, `thread_doc`, `ticket_doc`, `decision_doc`, `disposition_doc`), plus the effect queue (`effect`), the lease (`lease`) and Source state (`kv`). Read them for debugging if you need to. Don't write to them while an engine runs.
 
 ## Transactions, the lease and fencing
 

@@ -1,12 +1,15 @@
 import {
   checkFence,
   type Decision,
+  type DecisionRepo,
   type DispositionRecord,
+  decisionLimit,
   decodeDocument,
   type Effect,
   encodeDocument,
   type HeldLease,
   holdLease,
+  type KeyValue,
   type Repo,
   type Store,
   type StoredEffect,
@@ -26,6 +29,8 @@ interface Data {
   tickets: Docs;
   decisions: Docs;
   dispositions: Docs;
+  /** Encoded values by key. */
+  kv: Docs;
   /** Encoded `StoredEffect`s by `kind\0key`. */
   effects: Docs;
   seq: number;
@@ -82,6 +87,7 @@ export function memoryStore(options: MemoryStoreOptions = {}): MemoryStore {
       tickets: new Map(),
       decisions: new Map(),
       dispositions: new Map(),
+      kv: new Map(),
       effects: new Map(),
       seq: 0,
     },
@@ -121,6 +127,7 @@ function handle(db: Database, clock: () => Date): MemoryStore {
           tickets: new Map(d.tickets),
           decisions: new Map(d.decisions),
           dispositions: new Map(d.dispositions),
+          kv: new Map(d.kv),
           effects: new Map(d.effects),
           seq: d.seq,
         };
@@ -192,6 +199,41 @@ function repo<T extends { id: string }>(docs: Docs): Repo<T['id'], T> {
   };
 }
 
+function decisionRepo(docs: Docs): DecisionRepo {
+  return {
+    ...repo<Decision>(docs),
+    async list(query = {}) {
+      const { kinds, playbook, since, before } = query;
+      return [...docs.values()]
+        .map((s) => decodeDocument<Decision>(s))
+        .filter(
+          (d) =>
+            (!kinds || kinds.includes(d.kind)) &&
+            (playbook === undefined || d.playbook === playbook) &&
+            (!since || d.at >= since) &&
+            (!before || d.at < before),
+        )
+        .sort((a, b) => b.at.getTime() - a.at.getTime() || cmp(b.id, a.id))
+        .slice(0, decisionLimit(query));
+    },
+  };
+}
+
+function keyValue(docs: Docs): KeyValue {
+  return {
+    async get<T>(key: string) {
+      const doc = docs.get(key);
+      return doc === undefined ? undefined : decodeDocument<T>(doc);
+    },
+    async set(key, value) {
+      docs.set(key, encodeDocument(value));
+    },
+    async delete(key) {
+      docs.delete(key);
+    },
+  };
+}
+
 function ticketRepo(docs: Docs): TicketRepo {
   return {
     ...repo<Ticket>(docs),
@@ -225,8 +267,9 @@ function txOver(d: Data): Tx {
     triggers: repo(d.triggers),
     threads: repo(d.threads),
     tickets: ticketRepo(d.tickets),
-    decisions: repo(d.decisions),
+    decisions: decisionRepo(d.decisions),
     dispositions: repo(d.dispositions),
+    kv: keyValue(d.kv),
     effects: {
       async enqueue(effects, now) {
         for (const { notBefore, ...effect } of effects) {

@@ -1,11 +1,12 @@
 import type { ChannelAddress, SourceId, TicketId } from '../domain/common.js';
 import type { TriggerInput } from '../domain/trigger.js';
 import type { Logger } from './logger.js';
+import type { KeyValue } from './store.js';
 
 /**
- * A system that produces events and receives replies. M0 subset of the design: `read`,
- * `follow`/`unfollow`, and the context's `state`, `http`, `every`, `followedThreads` and
- * `health` come in later milestones.
+ * A system that produces events and receives replies. Subset of the design: `read`,
+ * `follow`/`unfollow`, and the context's `http`, `every`, `followedThreads` and `health` come
+ * in later milestones.
  */
 export interface Source {
   /** Instance id, e.g. `github-main`. Trigger ids and thread refs start with `<id>:`. */
@@ -26,6 +27,12 @@ export interface SourceContext {
    * the id or a thread doesn't start with `<source id>:`.
    */
   receive(trigger: TriggerInput): Promise<'accepted' | 'duplicate'>;
+  /**
+   * Durable values for this Source instance, such as a polling cursor. Kept in the Store under
+   * the Source's id, so they survive restarts and move with the database. Values are JSON plus
+   * Dates. Each call is its own transaction.
+   */
+  state: KeyValue;
   log: Logger;
 }
 

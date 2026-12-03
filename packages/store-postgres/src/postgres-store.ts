@@ -1,12 +1,15 @@
 import {
   checkFence,
   type Decision,
+  type DecisionRepo,
   type DispositionRecord,
+  decisionLimit,
   decodeDocument,
   type Effect,
   encodeDocument,
   type HeldLease,
   holdLease,
+  type KeyValue,
   type Repo,
   type Store,
   type StoredEffect,
@@ -223,6 +226,59 @@ function queries(schema: string) {
     },
   });
 
+  const decisions = (client: PgClient): DecisionRepo => ({
+    ...docRepo<Decision>(client, 'decision_doc'),
+    async put(decision) {
+      await client.query(
+        `insert into ${t('decision_doc')} (id, doc, kind, playbook, at) values ($1, $2, $3, $4, $5)
+         on conflict (id) do update set doc = excluded.doc, kind = excluded.kind,
+           playbook = excluded.playbook, at = excluded.at`,
+        [
+          decision.id,
+          encodeDocument(decision),
+          decision.kind,
+          decision.playbook ?? null,
+          decision.at,
+        ],
+      );
+    },
+    async list(query = {}) {
+      const where: string[] = [];
+      const params: unknown[] = [];
+      const param = (value: unknown) => {
+        params.push(value);
+        return `$${params.length}`;
+      };
+      if (query.kinds) where.push(`kind = any(${param(query.kinds)}::text[])`);
+      if (query.playbook !== undefined) where.push(`playbook = ${param(query.playbook)}`);
+      if (query.since) where.push(`at >= ${param(query.since)}`);
+      if (query.before) where.push(`at < ${param(query.before)}`);
+      const { rows } = await client.query(
+        `select doc from ${t('decision_doc')} ${where.length ? `where ${where.join(' and ')}` : ''}
+         order by at desc, id desc limit ${param(decisionLimit(query))}`,
+        params,
+      );
+      return rows.map((r) => decodeDocument<Decision>(String(r.doc)));
+    },
+  });
+
+  const kv = (client: PgClient): KeyValue => ({
+    async get<T>(key: string) {
+      const { rows } = await client.query(`select value from ${t('kv')} where key = $1`, [key]);
+      return rows[0] ? decodeDocument<T>(String(rows[0].value)) : undefined;
+    },
+    async set(key, value) {
+      await client.query(
+        `insert into ${t('kv')} (key, value) values ($1, $2)
+         on conflict (key) do update set value = excluded.value`,
+        [key, encodeDocument(value)],
+      );
+    },
+    async delete(key) {
+      await client.query(`delete from ${t('kv')} where key = $1`, [key]);
+    },
+  });
+
   const tickets = (client: PgClient): TicketRepo => ({
     ...docRepo<Ticket>(client, 'ticket_doc'),
     async put(ticket) {
@@ -330,9 +386,10 @@ function queries(schema: string) {
       triggers: docRepo<Trigger>(client, 'trigger_doc'),
       threads: docRepo<Thread>(client, 'thread_doc'),
       tickets: tickets(client),
-      decisions: docRepo<Decision>(client, 'decision_doc'),
+      decisions: decisions(client),
       dispositions: docRepo<DispositionRecord>(client, 'disposition_doc'),
       effects: effects(client),
+      kv: kv(client),
     }),
     /** The holder, with a share lock: a takeover's update waits until this transaction ends. */
     async leaseOwnerForShare(client: PgClient, name: string): Promise<string | undefined> {

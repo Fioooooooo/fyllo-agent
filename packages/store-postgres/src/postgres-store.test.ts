@@ -1,4 +1,4 @@
-import { LeaseLostError, type Store } from '@fyllo-agent/core';
+import { type Decision, encodeDocument, LeaseLostError, type Store } from '@fyllo-agent/core';
 import { storeContract } from '@fyllo-agent/testing/contract';
 import pg from 'pg';
 import { afterAll, describe, expect, test } from 'vitest';
@@ -79,6 +79,39 @@ describe('postgresStore', () => {
     await expect(
       postgresStore({ pool: lite.pool(), schema }).transaction(async () => 1),
     ).rejects.toThrow('is newer than this @fyllo-agent/store-postgres');
+    await drop(lite.pool(), schema);
+  });
+
+  test('an older schema is upgraded in place; its decisions become listable', async () => {
+    const schema = `upgrade_${++schemas}`;
+    const d1: Decision = {
+      id: 'd1',
+      kind: 'would_accept',
+      triggers: [],
+      by: 'engine',
+      playbook: 'bugfix',
+      reason: 'observe',
+      at: new Date('2026-12-01T09:00:00.000Z'),
+    };
+    await sql(lite.pool(), `create schema "${schema}"`);
+    await sql(lite.pool(), (migrations[0] as string).replaceAll('$schema', `"${schema}"`));
+    await sql(lite.pool(), `create table "${schema}".schema_version (version integer not null)`);
+    await sql(lite.pool(), `insert into "${schema}".schema_version values (1)`);
+    const client = await lite.pool().connect();
+    try {
+      await client.query(`insert into "${schema}".decision_doc (id, doc) values ($1, $2)`, [
+        'd1',
+        encodeDocument(d1),
+      ]);
+    } finally {
+      client.release();
+    }
+    const store = postgresStore({ pool: lite.pool(), schema });
+    expect(
+      await store.transaction((tx) =>
+        tx.decisions.list({ kinds: ['would_accept'], playbook: 'bugfix' }),
+      ),
+    ).toEqual([d1]);
     await drop(lite.pool(), schema);
   });
 

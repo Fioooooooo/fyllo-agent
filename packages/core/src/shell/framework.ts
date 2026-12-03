@@ -6,6 +6,8 @@ import type { Disposable, SourceId, TicketId, TriggerId } from '../domain/common
 import type { DispositionRecord, DomainEvent } from '../domain/events.js';
 import type { Gate } from '../domain/gate.js';
 import type { Playbook } from '../domain/playbook.js';
+import type { Decision } from '../domain/ticket.js';
+import type { Trigger } from '../domain/trigger.js';
 import { validatePlaybooks } from '../domain/validate-playbook.js';
 import { PermanentError, TransientError } from '../spi/errors.js';
 import { type Logger, silentLogger } from '../spi/logger.js';
@@ -18,7 +20,7 @@ import type {
   ToolGuard,
 } from '../spi/runtime.js';
 import type { Source } from '../spi/source.js';
-import type { Lease, Store, StoredEffect } from '../spi/store.js';
+import type { DecisionQuery, KeyValue, Lease, Store, StoredEffect } from '../spi/store.js';
 import { createDispatcher, type Dispatcher, type EffectOutcome } from './dispatcher.js';
 import { ulid } from './ids.js';
 import { loadState } from './load.js';
@@ -90,6 +92,13 @@ export interface Framework {
    * Decision, or waiting for the router. Answers "why didn't the agent react?".
    */
   disposition(trigger: TriggerId): Promise<DispositionRecord | undefined>;
+  /**
+   * Recorded Decisions, newest first, filtered by `query`. For example, every `would_accept`
+   * of a playbook in `observe` mode, to review before switching it to `auto`.
+   */
+  decisions(query?: DecisionQuery): Promise<Decision[]>;
+  /** A stored Trigger, or `undefined` for an id that never arrived. */
+  trigger(id: TriggerId): Promise<Trigger | undefined>;
   /**
    * Resolves once no command is queued and no effect is due. Runtime turns that are still
    * running can submit more commands afterwards; see `@fyllo-agent/testing` for a harness
@@ -419,6 +428,14 @@ export function createFramework(options: FrameworkOptions): Framework {
       return store.transaction((tx) => tx.dispositions.get(trigger));
     },
 
+    decisions(query) {
+      return store.transaction((tx) => tx.decisions.list(query));
+    },
+
+    trigger(id) {
+      return store.transaction((tx) => tx.triggers.get(id));
+    },
+
     async start() {
       if (started || waitingForLease) throw new Error('already started');
       waitingForLease = new AbortController();
@@ -447,6 +464,7 @@ export function createFramework(options: FrameworkOptions): Framework {
       for (const source of sources.values()) {
         await source.start({
           log,
+          state: sourceState(store, source.id),
           async receive(trigger) {
             const { reply } = await submit({ type: 'Receive', source: source.id, trigger });
             if (reply?.type !== 'receive') throw new Error('Receive returned no reply');
@@ -480,6 +498,16 @@ export function createFramework(options: FrameworkOptions): Framework {
         if (queued === 0) return;
       }
     },
+  };
+}
+
+/** A Source's `ctx.state`: the store's key-value table under `source/<id>/`. */
+function sourceState(store: Store, id: SourceId): KeyValue {
+  const prefix = `source/${id}/`;
+  return {
+    get: (key) => store.transaction((tx) => tx.kv.get(prefix + key)),
+    set: (key, value) => store.transaction((tx) => tx.kv.set(prefix + key, value)),
+    delete: (key) => store.transaction((tx) => tx.kv.delete(prefix + key)),
   };
 }
 

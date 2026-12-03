@@ -44,4 +44,16 @@ export const migrations: readonly string[] = [
     expires_at timestamptz not null
   );
   `,
+  `
+  alter table $schema.decision_doc
+    add column kind text, add column playbook text, add column at timestamptz;
+  update $schema.decision_doc set
+    kind = doc::jsonb ->> 'kind',
+    playbook = doc::jsonb ->> 'playbook',
+    at = (doc::jsonb -> 'at' ->> '$date')::timestamptz;
+  alter table $schema.decision_doc alter column kind set not null, alter column at set not null;
+  create index decision_by_at on $schema.decision_doc (at, id);
+
+  create table $schema.kv (key text primary key, value text not null);
+  `,
 ];

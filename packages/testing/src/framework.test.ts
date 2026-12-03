@@ -5,6 +5,8 @@ import {
   createFramework,
   PermanentError,
   type SessionSpec,
+  type Source,
+  type SourceContext,
 } from '@fyllo-agent/core';
 import { describe, expect, test } from 'vitest';
 import { playbook, recordingSource, setup, stubRuntime } from './__tests__/framework-fixtures.js';
@@ -174,5 +176,73 @@ describe('disposition log', () => {
     });
     expect(await framework.disposition('cli:nope')).toBeUndefined();
     await framework.stop();
+  });
+
+  test('fyllo.decisions lists decisions newest first; fyllo.trigger returns the trigger', async () => {
+    const { framework, src, advance } = setup();
+    await framework.start();
+    await src.say('!echo hi', { id: 'cli:started' });
+    advance(1000);
+    await src.say('stranger', {
+      id: 'cli:gated',
+      threads: ['cli:other'],
+      actor: { id: 'eve', kind: 'human' },
+    });
+    await framework.settle();
+    const all = await framework.decisions();
+    expect(all.map((d) => [d.kind, d.triggers])).toEqual([
+      ['ignore', ['cli:gated']],
+      ['accept', ['cli:started']],
+    ]);
+    expect((await framework.decisions({ kinds: ['accept'] })).map((d) => d.ticket)).toEqual([
+      'id-1',
+    ]);
+    expect(await framework.trigger('cli:started')).toMatchObject({
+      id: 'cli:started',
+      source: 'cli',
+      text: '!echo hi',
+    });
+    expect(await framework.trigger('cli:nope')).toBeUndefined();
+    await framework.stop();
+  });
+});
+
+describe('source state', () => {
+  test('ctx.state is durable per Source and survives a restart', async () => {
+    const store = memoryStore();
+    const contexts: SourceContext[] = [];
+    const source = (id: string): Source => ({
+      id,
+      kind: 'test',
+      async start(ctx) {
+        contexts.push(ctx);
+      },
+      async stop() {},
+      async send(m) {
+        return { ok: true, messageId: m.id };
+      },
+    });
+    const make = () =>
+      createFramework({
+        store,
+        runtime: stubRuntime().runtime,
+        sources: [source('a'), source('b')],
+        gate: allowlistGate({}),
+        playbooks: [playbook],
+      });
+    const first = make();
+    await first.start();
+    const [a, b] = contexts as [SourceContext, SourceContext];
+    await a.state.set('cursor', { at: new Date('2026-12-01T09:00:00Z') });
+    expect(await b.state.get('cursor')).toBeUndefined();
+    await first.stop();
+
+    const second = make();
+    await second.start();
+    const again = contexts[2] as SourceContext;
+    expect(await again.state.get('cursor')).toEqual({ at: new Date('2026-12-01T09:00:00Z') });
+    await again.state.delete('cursor');
+    expect(await again.state.get('cursor')).toBeUndefined();
+    await second.stop();
   });
 });

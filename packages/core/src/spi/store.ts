@@ -1,7 +1,7 @@
 import type { Effect } from '../core/effects.js';
 import type { Disposable, ThreadRef, TicketId, TriggerId } from '../domain/common.js';
 import type { DispositionRecord } from '../domain/events.js';
-import type { Decision, Ticket } from '../domain/ticket.js';
+import type { Decision, DecisionKind, Ticket } from '../domain/ticket.js';
 import type { Thread, Trigger } from '../domain/trigger.js';
 
 /**
@@ -43,16 +43,52 @@ export interface Tx {
   triggers: Repo<TriggerId, Trigger>;
   threads: Repo<ThreadRef, Thread>;
   tickets: TicketRepo;
-  decisions: Repo<string, Decision>;
+  decisions: DecisionRepo;
   /** The disposition log: what happened to each Trigger. */
   dispositions: Repo<TriggerId, DispositionRecord>;
   effects: EffectQueue;
+  /** Small values by key, such as a Source's polling cursor (`SourceContext.state`). */
+  kv: KeyValue;
 }
 
 /** Documents by id. `put` replaces the whole document. */
 export interface Repo<K extends string, T extends { id: K }> {
   get(id: K): Promise<T | undefined>;
   put(doc: T): Promise<void>;
+}
+
+/** Filters for `DecisionRepo.list`. Every field is optional; all given fields must match. */
+export interface DecisionQuery {
+  /** Only these kinds, e.g. `['would_accept']`. */
+  kinds?: DecisionKind[];
+  playbook?: string;
+  /** Only decisions with `at >= since`. */
+  since?: Date;
+  /** Only decisions with `at < before`. Pass the oldest `at` of a page to get the next page. */
+  before?: Date;
+  /** Default 100, at most 1000. */
+  limit?: number;
+}
+
+export interface DecisionRepo extends Repo<string, Decision> {
+  /** Matching decisions, newest first (by `at`, then `id`, both descending). */
+  list(query?: DecisionQuery): Promise<Decision[]>;
+}
+
+/** Resolves a query's `limit`: default 100, clamped to 1…1000. */
+export function decisionLimit(query: DecisionQuery = {}): number {
+  const limit = query.limit ?? 100;
+  return Math.min(1000, Math.max(1, Math.trunc(limit)));
+}
+
+/**
+ * Small values by key. Values are documents (JSON values plus Dates), stored with
+ * `encodeDocument`; `set` throws on anything else.
+ */
+export interface KeyValue {
+  get<T = unknown>(key: string): Promise<T | undefined>;
+  set(key: string, value: unknown): Promise<void>;
+  delete(key: string): Promise<void>;
 }
 
 export interface TicketRepo extends Repo<TicketId, Ticket> {

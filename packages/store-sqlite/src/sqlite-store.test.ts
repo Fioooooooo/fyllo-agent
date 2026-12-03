@@ -2,6 +2,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { type Decision, encodeDocument } from '@fyllo-agent/core';
 import { storeContract } from '@fyllo-agent/testing/contract';
 import { expect, test } from 'vitest';
 import { migrations } from './schema.js';
@@ -23,10 +24,24 @@ test('an older database is upgraded in place and keeps its data', async () => {
     const raw = new DatabaseSync(path);
     raw.exec(migrations[0] as string);
     raw.exec('pragma user_version = 1');
-    raw.prepare('insert into decision_doc (id, doc) values (?, ?)').run('d1', '{"id":"d1"}');
+    const d1: Decision = {
+      id: 'd1',
+      kind: 'would_accept',
+      triggers: [],
+      by: 'engine',
+      playbook: 'bugfix',
+      reason: 'observe',
+      at: new Date('2026-12-01T09:00:00.000Z'),
+    };
+    raw.prepare('insert into decision_doc (id, doc) values (?, ?)').run('d1', encodeDocument(d1));
     raw.close();
     const store = sqliteStore({ path });
-    expect(await store.transaction((tx) => tx.decisions.get('d1'))).toEqual({ id: 'd1' });
+    expect(await store.transaction((tx) => tx.decisions.get('d1'))).toEqual(d1);
+    expect(
+      await store.transaction((tx) =>
+        tx.decisions.list({ kinds: ['would_accept'], playbook: 'bugfix' }),
+      ),
+    ).toEqual([d1]);
     expect(await store.transaction((tx) => tx.dispositions.get('cli:1'))).toBeUndefined();
     await store.close();
   } finally {

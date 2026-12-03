@@ -2,7 +2,9 @@ import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import {
   checkFence,
   type Decision,
+  type DecisionRepo,
   type DispositionRecord,
+  decisionLimit,
   decodeDocument,
   type Effect,
   encodeDocument,
@@ -175,6 +177,43 @@ function queries(db: DatabaseSync) {
     },
   };
 
+  const decisions: DecisionRepo = {
+    ...docRepo<Decision>('decision_doc'),
+    async list(query = {}) {
+      // ISO strings of one format order like the instants they encode.
+      const where: string[] = [];
+      const params: SQLInputValue[] = [];
+      if (query.kinds) {
+        where.push(`kind in (select value from json_each(?))`);
+        params.push(JSON.stringify(query.kinds));
+      }
+      if (query.playbook !== undefined) {
+        where.push('playbook = ?');
+        params.push(query.playbook);
+      }
+      if (query.since) {
+        where.push('at >= ?');
+        params.push(query.since.toISOString());
+      }
+      if (query.before) {
+        where.push('at < ?');
+        params.push(query.before.toISOString());
+      }
+      params.push(decisionLimit(query));
+      const sql = `select doc from decision_doc ${where.length ? `where ${where.join(' and ')}` : ''}
+        order by at desc, id desc limit ?`;
+      return (db.prepare(sql).all(...params) as { doc: string }[]).map((r) =>
+        decodeDocument<Decision>(r.doc),
+      );
+    },
+  };
+
+  const kvGet = db.prepare('select value from kv where key = ?');
+  const kvSet = db.prepare(
+    'insert into kv (key, value) values (?, ?) on conflict (key) do update set value = excluded.value',
+  );
+  const kvDelete = db.prepare('delete from kv where key = ?');
+
   const s = {
     get: db.prepare('select * from effect where kind = ? and key = ?'),
     nextSeq: db.prepare(
@@ -237,8 +276,20 @@ function queries(db: DatabaseSync) {
     triggers: docRepo<Trigger>('trigger_doc'),
     threads: docRepo<Thread>('thread_doc'),
     tickets,
-    decisions: docRepo<Decision>('decision_doc'),
+    decisions,
     dispositions: docRepo<DispositionRecord>('disposition_doc'),
+    kv: {
+      async get<T>(key: string) {
+        const row = kvGet.get(key) as { value: string } | undefined;
+        return row ? decodeDocument<T>(row.value) : undefined;
+      },
+      async set(key, value) {
+        kvSet.run(key, encodeDocument(value));
+      },
+      async delete(key) {
+        kvDelete.run(key);
+      },
+    },
     effects: {
       async enqueue(effects: Effect[], now) {
         for (const effect of effects) {

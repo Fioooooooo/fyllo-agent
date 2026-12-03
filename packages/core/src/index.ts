@@ -18,6 +18,7 @@ export type {
   TicketId,
   TriggerId,
 } from './domain/common.js';
+export { definePlaybook } from './domain/define-playbook.js';
 export type { Disposition, DispositionRecord, DomainEvent } from './domain/events.js';
 export type { Admission, Gate, GateContext, Strength } from './domain/gate.js';
 export type {
@@ -93,7 +94,10 @@ export type {
 export { renderSections } from './spi/runtime.js';
 export type { OutboundMessage, SendResult, Source, SourceContext } from './spi/source.js';
 export type {
+  DecisionQuery,
+  DecisionRepo,
   EffectQueue,
+  KeyValue,
   Lease,
   LeaseOptions,
   Repo,
@@ -102,3 +106,4 @@ export type {
   TicketRepo,
   Tx,
 } from './spi/store.js';
+export { decisionLimit } from './spi/store.js';

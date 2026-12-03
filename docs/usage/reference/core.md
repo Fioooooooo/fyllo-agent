@@ -38,6 +38,8 @@ const fyllo = createFramework({
 await fyllo.start();   // waits for the engine lease, then starts Sources and runs queued effects
 await fyllo.settle();  // waits until no command is queued and no effect is running or due now
 await fyllo.disposition('chat:msg-123');   // what happened to a Trigger (see below)
+await fyllo.decisions({ kinds: ['would_accept'] });   // recorded Decisions, newest first (see below)
+await fyllo.trigger('chat:msg-123');       // a stored Trigger
 await fyllo.stop();    // stops Sources, waits for queued work, releases the lease
 fyllo.lost.then(() => process.exit(1));   // another engine took over: exit and restart
 ```
@@ -51,6 +53,24 @@ If an engine stalls past `ttlMs` (a long pause, a suspended VM) and another engi
 `stop()` while `start()` is still waiting for the lease makes `start()` reject.
 
 **Why didn't the agent react?** `fyllo.disposition(triggerId)` returns the stored `DispositionRecord` for a Trigger: `{ id, at, deliveredTo, ownedBy?, handedBackBy?, admission?, decision?, routing? }`. `deliveredTo` lists tickets that got it as an Input, `ownedBy` the ticket it belongs to, `handedBackBy` the tickets whose workers handed it back, `admission` the Gate's answer, `decision` the outcome (accept, ignore, would_accept, … with the reason), and `routing` that it waits for the router. It returns `undefined` for an id that never arrived.
+
+**What did a playbook decide?** `fyllo.decisions(query?)` lists recorded Decisions, newest first (by `at`, then `id`). Every field of the query is optional:
+
+```ts
+const page = await fyllo.decisions({
+  kinds: ['would_accept'],    // only these kinds: 'accept' | 'attach' | 'ignore' | 'stop' | 'unavailable' | 'would_accept'
+  playbook: 'bugfix',         // only this playbook
+  since: new Date(Date.now() - 7 * 24 * 3600_000),   // at >= since
+  before: undefined,          // at < before; pass the oldest `at` of a page for the next page
+  limit: 100,                 // default 100, at most 1000
+});
+for (const decision of page) {
+  const trigger = await fyllo.trigger(decision.triggers[0]);
+  console.log(decision.kind, decision.reason, trigger?.data);
+}
+```
+
+A `Decision` is `{ id, kind, triggers, by, playbook?, ticket?, reason, at }`. Use it to review a playbook in `observe` mode: list its `would_accept` decisions (and the `ignore`s, to see what it missed) before switching it to `auto`. `fyllo.trigger(id)` returns the stored `Trigger`, or `undefined`.
 
 **Recovery on start.** After taking the lease, and before starting the Sources, the engine recovers every open ticket whose worker was running when the process stopped (crash or normal restart). The old Assignment ends with `host_restart`, and the worker gets a new session with the assignment card and then a **recovery note**: what happened, a reminder to check outside state before repeating any action, its last report, and the messages people already received. Inputs the old session never consumed are delivered again after the note. A worker that was mid-turn is relaunched at once; an idle worker is relaunched when its next Input arrives. Queued effects (messages, deliveries) simply continue from the store.
 
@@ -197,6 +217,10 @@ const gate = allowlistGate({
 
 `Playbook`, `StageSpec`, `Match`, `PlaybookMode`, `Priority`, `CommunicationPolicy`: see [Writing a playbook](../writing-a-playbook.md).
 
+### `definePlaybook(playbook)`
+
+Returns `playbook` unchanged, typed as a `Playbook`. Throws an `Error` listing every problem `validatePlaybooks` finds in it, so a broken playbook fails where it is defined. Use one file per playbook: `export default definePlaybook({ … })`.
+
 ### `validatePlaybooks(playbooks): string[]`
 
 Returns one message per problem (empty when valid). `createFramework` runs it and refuses to start on errors; call it yourself in a unit test to catch mistakes early.
@@ -216,7 +240,13 @@ interface Source {
 
 interface SourceContext {
   receive(trigger: TriggerInput): Promise<'accepted' | 'duplicate'>;   // throws PermanentError on a bad id
+  state: KeyValue;   // durable values for this Source instance (cursors); see below
   log: Logger;
+}
+interface KeyValue {
+  get<T = unknown>(key: string): Promise<T | undefined>;
+  set(key: string, value: unknown): Promise<void>;   // JSON values and Dates only
+  delete(key: string): Promise<void>;
 }
 
 interface OutboundMessage { id: string; to: ChannelAddress; text: string; ticket?: TicketId; format?: 'plain' | 'markdown' }
@@ -233,7 +263,8 @@ Rules:
 4. Never decide authority: report the actor faithfully; the Gate decides.
 5. Put routing-relevant facts in `data` so playbooks can match without an LLM.
 6. Return `{ ok: false, retry: true }` for temporary send failures and `retry: false` for permanent ones. Set `gone: true` when the destination no longer exists (deleted, archived, locked); it is never retried.
-7. Make `send` idempotent on `msg.id`. The framework may call `send` again with the same message after a crash between your `send` returning and the framework recording it. If your system has no idempotency key, look for the message before posting, e.g. a hidden marker containing `msg.id` in the comment body. Then a message is never posted twice, even across a crash.
+7. Keep what you need across restarts, such as a polling cursor, in `ctx.state`. It is stored in the Store under your Source's id, so two Source instances never see each other's keys, and a standby engine that takes over continues from the same cursor. Each call is its own transaction.
+8. Make `send` idempotent on `msg.id`. The framework may call `send` again with the same message after a crash between your `send` returning and the framework recording it. If your system has no idempotency key, look for the message before posting, e.g. a hidden marker containing `msg.id` in the comment body. Then a message is never posted twice, even across a crash.
 
 ### `AgentRuntime`
 
@@ -347,11 +378,16 @@ interface Tx {
   triggers: Repo<TriggerId, Trigger>;
   threads: Repo<ThreadRef, Thread>;
   tickets: TicketRepo;
-  decisions: Repo<string, Decision>;
+  decisions: DecisionRepo;
   dispositions: Repo<TriggerId, DispositionRecord>;               // the disposition log
   effects: EffectQueue;
+  kv: KeyValue;                                                    // small values by key (Source state)
 }
 interface Repo<K, T> { get(id: K): Promise<T | undefined>; put(doc: T): Promise<void> }
+interface DecisionRepo extends Repo<string, Decision> {
+  list(query?: DecisionQuery): Promise<Decision[]>;                // newest first: at desc, id desc
+}
+interface DecisionQuery { kinds?: DecisionKind[]; playbook?: string; since?: Date; before?: Date; limit?: number }
 interface TicketRepo extends Repo<TicketId, Ticket> {
   listOpen(): Promise<Ticket[]>;                                   // status 'open', oldest first
 }
@@ -369,6 +405,8 @@ interface EffectQueue {
 **Rules every store keeps.** The contract suite in `@fyllo-agent/testing/contract` checks all of them.
 
 - **Documents** are JSON values plus `Date`s. Encode them with `encodeDocument(doc)` and decode with `decodeDocument(json)`, both exported from core; Dates are stored as `{ "$date": "<ISO>" }`. `encodeDocument` throws on anything else, and the transaction rolls back. `documentProblem(value)` returns the reason without throwing.
+- **Decision list.** `list` filters by `kinds` (an empty array matches nothing), `playbook`, `since <= at < before`, orders by `at` then `id`, both descending, and returns at most `decisionLimit(query)` rows (default 100, clamped to 1…1000). Index `at` so it stays fast as decisions pile up.
+- **Key-value.** `kv` values are documents, encoded like the rest; a value written in a transaction that rolls back is gone.
 - **Effect queue.** Re-enqueueing an existing `(kind, key)` keeps its place (`seq`), replaces the payload, bumps `generation`, resets `attempts` and `lastError`, and makes it due now, even if it was parked. `complete`, `fail` and `postpone` do nothing when the row's generation changed since it was read. A row waits while an earlier row with the same `orderKey` is waiting; a **parked** row (`dueAt: null`) does not hold its `orderKey`.
 - **Lease.** `acquireLease` waits until the lease is free, expired, or already held by `owner`, then renews it every `ttlMs / 3`. Once another owner has taken it over, `lost` resolves and every transaction on this store handle fails with `LeaseLostError` (fencing). `dispose()` releases it. Implement it with `holdLease(name, options, backend, clock)` and `checkFence(leases, holder)` from core: you provide an atomic `claim` and a `release`.
 

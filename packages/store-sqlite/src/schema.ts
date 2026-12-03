@@ -46,4 +46,15 @@ export const migrations: readonly string[] = [
   `
   create table disposition_doc (id text primary key, doc text not null) strict;
   `,
+  `
+  alter table decision_doc add column kind text
+    generated always as (json_extract(doc, '$.kind')) virtual;
+  alter table decision_doc add column playbook text
+    generated always as (json_extract(doc, '$.playbook')) virtual;
+  alter table decision_doc add column at text
+    generated always as (json_extract(doc, '$.at."$date"')) virtual;
+  create index decision_by_at on decision_doc (at, id);
+
+  create table kv (key text primary key, value text not null) strict;
+  `,
 ];

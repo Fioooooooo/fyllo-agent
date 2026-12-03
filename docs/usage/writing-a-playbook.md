@@ -6,10 +6,13 @@ A playbook defines one kind of work: what starts it, what the worker is told, an
 
 ## A complete example
 
-```ts
-import type { Playbook } from '@fyllo-agent/core';
+Put each playbook in its own file and declare it with `definePlaybook`, the way a Vite config uses `defineConfig`:
 
-export const echo: Playbook = {
+```ts
+// playbooks/echo.ts
+import { definePlaybook } from '@fyllo-agent/core';
+
+export default definePlaybook({
   id: 'echo',
   version: 1,
   description: 'Echo a chat message back',   // one line; the router sees it
@@ -35,8 +38,20 @@ export const echo: Playbook = {
   },
 
   communication: { ack: 'none', progress: 'none', maxWords: 50 },
-};
+});
 ```
+
+Then pass the playbooks to the framework:
+
+```ts
+// main.ts
+import { createFramework } from '@fyllo-agent/core';
+import echo from './playbooks/echo.js';
+
+const fyllo = createFramework({ /* store, runtime, sources, gate, */ playbooks: [echo] });
+```
+
+`definePlaybook` returns the object unchanged, typed as a `Playbook`, and throws at once if the playbook breaks one of the [rules checked at startup](#rules-checked-at-startup), so the error points at the playbook's file. Fyllo ships no ready-made playbooks: a playbook is your team's policy. Start from an example in these docs instead and change it to fit.
 
 ## Matching
 
@@ -88,13 +103,13 @@ Keep stages coarse: 3–6 per playbook.
 
 ### Rules checked at startup
 
-`validatePlaybooks` (run by `createFramework`) rejects a playbook when:
+`definePlaybook` and `createFramework` (through `validatePlaybooks`) reject a playbook when:
 
 - `initialStage` or a name in `next` is not a stage;
 - a terminal stage has `next` stages, or a non-terminal stage has none;
 - no terminal stage is reachable from `initialStage`;
 - `version` is not a positive integer, `maxWords` is not a positive integer, or `ack: 'template'` has no `ackTemplate`;
-- two playbooks share an `id`.
+- two playbooks share an `id` (checked by `createFramework` only).
 
 ## Talking to people
 
