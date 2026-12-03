@@ -51,7 +51,7 @@ import echo from './playbooks/echo.js';
 const fyllo = createFramework({ /* store, runtime, sources, gate, */ playbooks: [echo] });
 ```
 
-`definePlaybook` returns the object unchanged, typed as a `Playbook`, and throws at once if the playbook breaks one of the [rules checked at startup](#rules-checked-at-startup), so the error points at the playbook's file. Fyllo ships no ready-made playbooks: a playbook is your team's policy. Start from an example in these docs instead and change it to fit.
+`definePlaybook` returns the object unchanged, typed as a `Playbook`, and throws at once if the playbook breaks one of the [rules checked at startup](#rules-checked-at-startup), so the error points at the playbook's file. Fyllo ships no ready-made playbooks: a playbook is your team's policy. Start from an example instead, such as [the GitHub bug-fix playbook](connecting-github.md#example-a-bug-fix-playbook), and change it to fit.
 
 ## Matching
 

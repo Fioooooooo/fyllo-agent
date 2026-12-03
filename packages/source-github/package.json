@@ -1,0 +1,30 @@
+{
+  "name": "@fyllo-agent/source-github",
+  "version": "0.0.0",
+  "description": "Fyllo Source for GitHub issues: reconcile polling, webhook nudges, comments. No SDK.",
+  "license": "UNLICENSED",
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./testing": {
+      "types": "./dist/testing/index.d.ts",
+      "default": "./dist/testing/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "engines": {
+    "node": ">=22.13"
+  },
+  "dependencies": {
+    "@fyllo-agent/core": "workspace:*"
+  },
+  "devDependencies": {
+    "@fyllo-agent/testing": "workspace:*"
+  }
+}

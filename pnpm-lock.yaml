@@ -197,6 +197,16 @@ importers:
         specifier: 7.0.181
         version: 7.0.181(zod@4.6.7)
 
+  packages/source-github:
+    dependencies:
+      '@fyllo-agent/core':
+        specifier: workspace:*
+        version: link:../core
+    devDependencies:
+      '@fyllo-agent/testing':
+        specifier: workspace:*
+        version: link:../testing
+
   packages/store-postgres:
     dependencies:
       '@fyllo-agent/core':

@@ -4,6 +4,7 @@
     "noEmit": true,
     "paths": {
       "@fyllo-agent/*/contract": ["./packages/*/src/contract/index.ts"],
+      "@fyllo-agent/*/testing": ["./packages/*/src/testing/index.ts"],
       "@fyllo-agent/*": ["./packages/*/src/index.ts"]
     }
   },
