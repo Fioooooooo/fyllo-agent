@@ -10,12 +10,14 @@ This document defines the contracts between the framework and the application. I
 @fyllo-agent/store-postgres    Store on Postgres (production)
 @fyllo-agent/store-sqlite      Store on node:sqlite (local, single machine)
 @fyllo-agent/runtime-ai-sdk    ModelClient on AI SDK (Claude, OpenAI, DeepSeek, OpenAI-compatible gateways)
-@fyllo-agent/source-github     GitHub App: webhooks + reconcile polling
+@fyllo-agent/source-github     GitHub issues: reconcile polling + webhook nudges (token or GitHub App); /testing: a fake GitHub
 @fyllo-agent/source-alertmanager  Alert webhook receiver
 @fyllo-agent/source-chat-*     Slack / Feishu / DingTalk adapters
 @fyllo-agent/workspace-git     git worktree per ticket (+ optional docker compose)
-@fyllo-agent/panel             minimal web panel (optional)
+@fyllo-agent/web-ui            a panel (optional; later, name not final)
 ```
+
+**Decision (v0.13):** Fyllo ships no playbook packages. A playbook is a team's policy and changes with it, so a package would be configured until nothing of it is left. The usage docs carry tested example playbooks (the GitHub bug fix first) that an application, or its coding agent, copies and adapts. An application keeps one file per playbook (`export default definePlaybook({ … })`, see [03](03-playbooks.md#definition)) and imports them in its entry file. A Source package ships the integration only: events in, messages out, and later the host tools for that system.
 
 **Decision:** `@fyllo-agent/core` depends on no vendor SDK. Adapters are separate packages, so applications install only what they use.
 
@@ -45,7 +47,7 @@ const fyllo = createFramework({
   gate: allowlistGate({ /* … */ }),
   workspaces: [gitWorkspace({ /* … */ }), observabilityWorkspace({ /* … */ })],
   tools: [...githubTools, ...observabilityTools, ...opsActions],
-  playbooks: [bugfix, incident],
+  playbooks: [bugfix, incident],       // each from its own file: export default definePlaybook({ … })
   roles: {
     router: { model: { provider: 'gateway', id: '…' } },   // provider = a key in aiSdkClient's providers
     worker: { model: { provider: 'gateway', id: '…' } },
@@ -57,7 +59,13 @@ const fyllo = createFramework({
 await fyllo.start();  // takes the engine lease, starts sources, recovers state
 // …
 await fyllo.stop();   // stops sources, lets turns finish (bounded), releases the lease
+
+await fyllo.disposition(triggerId);                  // what happened to one Trigger
+await fyllo.decisions({ kinds: ['would_accept'], playbook: 'bugfix', since, limit: 100 });  // newest first
+await fyllo.trigger(triggerId);                      // a stored Trigger
 ```
+
+**Decision (v0.13):** the framework exposes read-only queries over what it recorded: `disposition(triggerId)`, `decisions(query)` (filters `kinds`, `playbook`, `since <= at < before`, `limit`; newest first by `at`, then `id`) and `trigger(id)`. They are what a review of `observe` mode needs in M2, and what a panel builds on later.
 
 ## Common types
 
@@ -108,7 +116,7 @@ interface SourceContext {
   receive(trigger: TriggerInput): Promise<'accepted' | 'duplicate'>;
   /** Persistent key-value state for this Source instance (cursors, etags). */
   state: KeyValue;
-  /** Register HTTP routes (webhooks, interactive callbacks). */
+  /** Register HTTP routes (webhooks, interactive callbacks). Later, with the framework's HTTP server. */
   http: HttpRouter;
   /** Periodic work (reconcile polling). Errors are counted toward the Source's health. */
   every(ms: number, task: () => Promise<void>): Disposable;
@@ -145,6 +153,19 @@ type SendResult =
   | { ok: true; messageId: string }
   | { ok: false; retry: boolean; gone?: boolean; reason: string };   // gone: the destination can never receive it
 ```
+
+```ts
+/** Values are documents: JSON values plus Dates. */
+interface KeyValue {
+  get<T = unknown>(key: string): Promise<T | undefined>;
+  set(key: string, value: unknown): Promise<void>;
+  delete(key: string): Promise<void>;
+}
+```
+
+**Decision (v0.13):** `state` is stored in the Store's `kv` under `source/<sourceId>/<key>`, one transaction per call. It survives restarts and a standby takeover, and two Source instances never share keys.
+
+**Decision (v0.13):** until the framework runs an HTTP server (`http`, later, together with the panel), a Source that takes webhooks exposes a framework-independent handler, such as `githubSource(…).webhook({ headers, body })` returning `{ status }`, and the application mounts it on its own server. A Source must not depend on webhooks for completeness anyway (rule 5).
 
 **Rules for Source implementers**
 
@@ -396,7 +417,7 @@ interface Tx {
   triggers: Repo<Trigger>;
   threads: Repo<Thread>;
   tickets: Repo<Ticket> & { listOpen(): Promise<Ticket[]> };
-  decisions: Repo<Decision>;
+  decisions: Repo<Decision> & { list(query?: DecisionQuery): Promise<Decision[]> };   // newest first
   dispositions: Repo<DispositionRecord>;   // the disposition log, keyed by Trigger id
   approvals: Repo<Approval>;
   effects: EffectQueue;
@@ -410,7 +431,7 @@ interface Tx {
 
 **Decision: the lease.** One engine is active at a time. `acquireLease` waits until the lease is free or expired, takes it, and renews it every `ttlMs / 3` (default ttl 15 s). Stores **fence** writes: once another owner has taken the lease, every write transaction of the old owner fails, so an engine that stalled (a long GC pause, a suspended VM) and wakes up cannot commit. When the lease is lost, the engine stops its Sources and its effect dispatcher, emits `health: error`, and `lost` resolves; the application should exit and let its supervisor restart it. After a crash, the next engine takes over once the old lease expires (at most one ttl). Both stores implement the lease as a row with an owner and an expiry, and fence by checking that row inside every write transaction. SQLite uses the engine's clock. Postgres uses the database server's clock (`clock_timestamp()`), so engines on different hosts agree on expiry without synchronized clocks; its transactions run SERIALIZABLE, read the lease row `FOR SHARE` (a takeover waits for in-flight writes, and a write after a takeover fails), and are retried on serialization failures and deadlocks. An advisory lock was considered and rejected: it binds the lease to one connection, so a pooled store cannot fence writes on its other connections, and a lost connection releases the lock without telling the holder.
 
-A shared **contract test suite** in `@fyllo-agent/testing` checks every store: document round trips (including Dates), rollback, the effect queue rules ([04](04-engine.md#durability-the-effect-queue)), `listOpen`, and the lease with fencing.
+A shared **contract test suite** in `@fyllo-agent/testing` checks every store: document round trips (including Dates), rollback, the effect queue rules ([04](04-engine.md#durability-the-effect-queue)), `listOpen`, the decision list, `kv`, and the lease with fencing.
 
 ## Observers
 
@@ -429,7 +450,7 @@ type DomainEvent =
   | { type: 'health'; component: string; status: 'ok' | 'degraded' | 'error'; detail?: string };
 ```
 
-Uses: audit log, metrics, the panel, an LLM watchdog later.
+Uses: audit log, metrics, a panel, an LLM watchdog later.
 
 ## Errors
 

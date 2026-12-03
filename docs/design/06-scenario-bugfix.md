@@ -6,7 +6,7 @@ A tester opens a GitHub issue labelled `bug`. The system checks whether it is a 
 
 | Part | Implementation |
 |---|---|
-| Source | `@fyllo-agent/source-github`: GitHub App webhooks (`issues`, `issue_comment`, `pull_request`, `pull_request_review`, `pull_request_review_comment`, `check_suite`) + a reconcile poll every 5 min for followed threads |
+| Source | `@fyllo-agent/source-github`: a reconcile poll of the REST API, with webhooks as a nudge to poll one issue at once; see [The GitHub Source](#the-github-source). Issues in M2; pull requests, reviews and checks in M3 |
 | Gate | Allowlist: QA and dev accounts are `explicit` when they mention the agent, `inferred` otherwise; `dependabot[bot]` is `inferred`; everyone else `none` |
 | Workspace | `git+compose`: a worktree on branch `agent/<short-name>`, plus a docker compose project per ticket (unique project name and ports) to run the app and tests. No secrets. |
 | Host tools | `github.comment`, `github.push_branch`, `github.open_pr`, `github.update_pr`, `github.search_issues` |
@@ -18,11 +18,40 @@ A tester opens a GitHub issue labelled `bug`. The system checks whether it is a 
 |---|---|---|---|
 | Issue opened | `issue.opened` | `github-main:org/repo#123` | issue author |
 | Issue comment | `issue.comment` | same | commenter |
-| Issue labelled / edited / closed | `issue.labeled`, `issue.edited`, `issue.closed` | same | actor |
+| Issue labelled / unlabelled / closed / reopened | `issue.labeled`, `issue.unlabeled`, `issue.closed`, `issue.reopened` | same | actor |
 | PR opened by the agent | `pr.opened` | `github-main:org/repo#456`, plus a link to `#123` | agent (dropped by the Source; the binding comes from the worker's report) |
 | PR review / review comment | `pr.review`, `pr.review_comment` | `#456` | reviewer |
 | CI result on the PR head | `pr.checks` | `#456` | `system` |
 | PR merged / closed | `pr.merged`, `pr.closed` | `#456` | actor |
+
+GitHub records no event when an issue's body is edited, so the Source has no `issue.edited`.
+
+## The GitHub Source
+
+Checked against GitHub's REST API documentation on 2026-12-03 (API version `2026-03-10`). M2 covers issues; pull requests are skipped until M3.
+
+**Decision (v0.13): polling is the source of truth; webhooks only nudge.** GitHub's `issues` webhook carries no id of the issue event it reports, so a Trigger id built from a webhook can't match one built from the REST API, and a label change would arrive twice. The Source therefore builds Triggers from REST objects only. A webhook delivery for an issue only schedules an immediate sync of that issue; the periodic poll catches everything a webhook missed. A deployment without a public address runs on polling alone.
+
+| Trigger | Id | From | Text | `data` beyond the common fields |
+|---|---|---|---|---|
+| `issue.opened` | `<src>:<owner>/<repo>#<n>` | the issue itself (`created_at`); GitHub has no "opened" event | title, blank line, body | |
+| `issue.comment` | `<src>:comment/<comment id>` | issue comments | body | `comment` (id), `url` of the comment |
+| `issue.labeled`, `issue.unlabeled` | `<src>:event/<event id>` | issue events | `labeled bug` | `label` |
+| `issue.closed`, `issue.reopened` | `<src>:event/<event id>` | issue events | `closed` | `stateReason` when GitHub gives one |
+
+- **Common `data`:** `repo` (`owner/repo`), `number`, `title`, `url`, `state`, `labels` (the issue's labels when the Source fetched it), `author` (login).
+- **Thread** `<src>:<owner>/<repo>#<n>`; **replyTo** `{ source: <src>, target: '<owner>/<repo>#<n>' }`.
+- **Actor:** `{ id: login, kind: 'bot' | 'human', name: login }`, `bot` when GitHub's `user.type` is `Bot`. Gate allowlists list logins.
+- **The agent's own identity** is recognized by GitHub user id, not login (not every bot login ends in `[bot]`). It is resolved on start: `GET /user` for a token; for a GitHub App, `GET /app` gives the slug and `GET /users/<slug>[bot]` the bot user. Its Triggers are dropped (Source rule 2).
+- **`addressed: 'mention'`** when the text mentions one of the agent's handles (default `@<login>` without `[bot]`; configurable, since people can't type a GitHub App's bot login as a mention).
+- **Cursor:** per repository in `ctx.state`: `baseline` (the first start, or a configured backfill date; nothing created before it becomes a Trigger) and `cursor` (the newest `updated_at` seen). A poll lists issues with `state=all&sort=updated&direction=asc&since=<cursor − 2 min>`, then per changed issue its comments (`since`) and its events. The first page carries an ETag, so an idle poll costs no rate limit (a `304` is free when authorized). Overlap and refetches are harmless: Trigger ids dedup.
+- **Order:** per issue, `issue.opened` first, then comments and events by `created_at`.
+- **Sending:** one comment per message, with a hidden marker `<!-- fyllo:message:<id> -->`. Before posting, the Source looks for a comment by the agent with that marker, so a retry after a crash never posts twice (GitHub keeps HTML comments in the body). `404`/`410`: `gone`. `401`, `422`, and a `403` that isn't a rate limit: permanent. `429`, a rate-limited `403`, `5xx` and network errors: retry.
+- **Rate limits:** requests run one at a time, with at least 1 s between writes (GitHub's advice for secondary limits). On a rate limit the Source waits for `retry-after`, else for `x-ratelimit-reset`, else at least a minute.
+- **Auth:** a token (fine-grained PAT, or a bot account's token), or a GitHub App: an RS256 JWT (`iss` = client id or app id, `iat` 60 s in the past, `exp` within 10 min) exchanged for an installation token (1 hour, refreshed 5 min before `expires_at`). No SDK: `fetch` and `node:crypto`.
+- **Webhooks:** `webhook({ headers, body })` checks `X-Hub-Signature-256` (HMAC-SHA256 of the raw body, compared in constant time) and nudges a sync for `issues` and `issue_comment` deliveries of configured repositories. Unsigned deliveries are refused when a secret is configured; with no secret configured, webhooks are refused.
+
+**Known artifact in `observe` mode:** an issue labelled `bug` right after it was opened, before the Source saw it, produces both an `issue.opened` that already carries the label and an `issue.labeled`, so a playbook that starts on both records two `would_accept` decisions. In `auto` mode the first one creates the ticket, which owns the thread, so the second is delivered to it. Correlation ([03](03-playbooks.md#correlation)) will merge them.
 
 ## Playbook
 
@@ -106,7 +135,7 @@ export const bugfix: Playbook = {
 
 | # | Event | Engine | Question answered |
 |---|---|---|---|
-| 1 | Tester `qa1` opens #123 with label `bug` | Trigger `issue.opened`. Gate: `inferred` (not addressed). `bugfix.match` → `start`. Mode `observe` → Decision `would_accept`, shown on the panel. | Identity, Authority |
+| 1 | Tester `qa1` opens #123 with label `bug` | Trigger `issue.opened`. Gate: `inferred` (not addressed). `bugfix.match` → `start`. Mode `observe` → Decision `would_accept`, listed by `fyllo.decisions`. | Identity, Authority |
 | 1′ | Same, with mode `auto` | Ticket created. Subscribes to `#123`. Effects: `onAccept` hook (issue snapshot), `prepare_workspace`, `launch`. No acknowledgement (`ack: 'none'`). | Durability |
 | 2 | Slot free | Worktree + compose project prepared. Worker session opened with the assignment card. | Concurrency |
 | 3 | Worker reproduces | `report({ state: 'progress', stage: 'reproduced', evidence: [repro_steps, repro_output] })`: validated, stage updated, no message. | Stages |

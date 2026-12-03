@@ -41,7 +41,7 @@ Any system can become a Source if it implements the `Source` interface. PRDs, co
 - A general workflow engine. Playbooks define milestones and guardrails, not scripts (see [03](03-playbooks.md)).
 - Multi-tenant hosting. One deployment serves one team or organization.
 - Horizontal scaling of the engine. v1 runs one active engine process (others stand by). Workers can run anywhere their runtime allows.
-- A rich UI. v1 has a minimal panel that lists what needs a person.
+- A rich UI. A panel that lists what needs a person comes later, as an optional package, once the problems it must solve are clear. Until then the framework offers query APIs (`fyllo.disposition`, `fyllo.decisions`) that any UI can build on.
 - Long-term memory beyond what is stored in tickets and threads.
 
 ## Principles

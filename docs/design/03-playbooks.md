@@ -16,6 +16,13 @@ Keep stages coarse: 3–6 per playbook. If a playbook needs 15 stages, it has be
 
 ## Definition
 
+**Decision (v0.13):** an application declares each playbook in its own file with `definePlaybook`, as a Vite config uses `defineConfig`. `definePlaybook` returns the object unchanged, typed, and throws at once when the checks that need only this playbook fail ([validation](#validation-at-startup)), so the error points at the playbook's file. Fyllo ships no ready-made playbooks; its usage docs carry tested examples to copy and adapt ([02](02-spi.md#packages)).
+
+```ts
+// playbooks/bugfix.ts
+export default definePlaybook({ id: 'bugfix', version: 1, /* … */ });
+```
+
 ```ts
 interface Playbook {
   id: string;                          // 'bugfix'
@@ -119,7 +126,7 @@ The engine runs every enabled playbook's `match` on each admitted Trigger that n
 | Mode | Inferred admission + `start` | Explicit admission |
 |---|---|---|
 | `off` | ignored | runs (the playbook is still usable on request) |
-| `observe` | Decision `would_accept`: recorded and visible on the panel, no ticket | runs |
+| `observe` | Decision `would_accept`: recorded (`fyllo.decisions`), no ticket | runs |
 | `auto` | ticket created | runs |
 
 Start every proactive playbook in `observe`. Switch to `auto` after reviewing the `would_accept` record.
