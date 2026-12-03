@@ -51,7 +51,7 @@ Checked against GitHub's REST API documentation on 2026-12-03 (API version `2026
 - **Auth:** a token (fine-grained PAT, or a bot account's token), or a GitHub App: an RS256 JWT (`iss` = client id or app id, `iat` 60 s in the past, `exp` within 10 min) exchanged for an installation token (1 hour, refreshed 5 min before `expires_at`). No SDK: `fetch` and `node:crypto`.
 - **Webhooks:** `webhook({ headers, body })` checks `X-Hub-Signature-256` (HMAC-SHA256 of the raw body, compared in constant time) and nudges a sync for `issues` and `issue_comment` deliveries of configured repositories. Unsigned deliveries are refused when a secret is configured; with no secret configured, webhooks are refused.
 
-**Known artifact in `observe` mode:** an issue labelled `bug` right after it was opened, before the Source saw it, produces both an `issue.opened` that already carries the label and an `issue.labeled`, so a playbook that starts on both records two `would_accept` decisions. In `auto` mode the first one creates the ticket, which owns the thread, so the second is delivered to it. Correlation ([03](03-playbooks.md#correlation)) will merge them.
+**Labels set at creation (checked against github.com, 2026-12-03, v0.14):** GitHub records a `labeled` issue event for every label chosen when an issue is created, from the web form and from the API alike (about 2 s after `created_at`). So `issue.labeled` alone tells a playbook that an issue got a label, once per label, whether it was set at creation or later. `issue.opened`'s `data.labels` are the labels when the Source fetched the issue and may already include them; a playbook that starts on both would count every new labelled issue twice. The `bugfix` playbook therefore starts on `issue.labeled` only.
 
 ## Playbook
 
@@ -62,8 +62,7 @@ export const bugfix: Playbook = {
   description: 'Reproduce a reported bug and open a pull request that fixes it',
 
   match(t, a) {
-    if (t.kind === 'issue.opened' && hasLabel(t, 'bug')) return 'start';
-    if (t.kind === 'issue.labeled' && t.data?.label === 'bug') return 'start';
+    if (t.kind === 'issue.labeled' && t.data?.label === 'bug') return 'start';   // also for labels set at creation
     if (t.kind === 'issue.comment' && t.addressed === 'mention' && a.strength === 'explicit') return 'candidate';
     return 'no';
   },
@@ -135,7 +134,7 @@ export const bugfix: Playbook = {
 
 | # | Event | Engine | Question answered |
 |---|---|---|---|
-| 1 | Tester `qa1` opens #123 with label `bug` | Trigger `issue.opened`. Gate: `inferred` (not addressed). `bugfix.match` → `start`. Mode `observe` → Decision `would_accept`, listed by `fyllo.decisions`. | Identity, Authority |
+| 1 | Tester `qa1` opens #123 with label `bug` | Triggers `issue.opened` (`bugfix.match` → `no`: Decision `ignore`) and `issue.labeled` `bug`. Gate: `inferred` (not addressed). `bugfix.match` → `start`. Mode `observe` → Decision `would_accept`, listed by `fyllo.decisions`. | Identity, Authority |
 | 1′ | Same, with mode `auto` | Ticket created. Subscribes to `#123`. Effects: `onAccept` hook (issue snapshot), `prepare_workspace`, `launch`. No acknowledgement (`ack: 'none'`). | Durability |
 | 2 | Slot free | Worktree + compose project prepared. Worker session opened with the assignment card. | Concurrency |
 | 3 | Worker reproduces | `report({ state: 'progress', stage: 'reproduced', evidence: [repro_steps, repro_output] })`: validated, stage updated, no message. | Stages |

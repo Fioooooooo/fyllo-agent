@@ -155,6 +155,11 @@ export function fakeGitHub(options: FakeGitHubOptions = {}): FakeGitHub {
       };
       if (i.pullRequest) issue.pull_request = { url: `${baseUrl}/repos/${name}/pulls/${number}` };
       r.issues.set(number, issue);
+      // GitHub records a `labeled` event for every label set when the issue is created, from the
+      // web form and from the API alike (checked 2026-12-03).
+      for (const label of i.labels ?? []) {
+        addEvent(name, number, 'labeled', i.author ?? 'qa1', { label: { name: label } });
+      }
       return number;
     },
 

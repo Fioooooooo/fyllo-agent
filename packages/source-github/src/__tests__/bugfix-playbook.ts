@@ -9,10 +9,10 @@ export default definePlaybook({
   version: 1,
   description: 'Reproduce a reported bug and open a pull request that fixes it',
 
-  // Labelled issues start work; a person mentioning the agent on an issue is a candidate.
+  // The `bug` label starts work. GitHub records an `issue.labeled` event also for labels chosen
+  // when the issue is created, so this one rule covers new and relabelled issues, each once.
+  // A person mentioning the agent on an issue is a candidate.
   match(trigger, admission) {
-    const labels = (trigger.data?.labels as string[] | undefined) ?? [];
-    if (trigger.kind === 'issue.opened' && labels.includes(BUG_LABEL)) return 'start';
     if (trigger.kind === 'issue.labeled' && trigger.data?.label === BUG_LABEL) return 'start';
     if (
       trigger.kind === 'issue.comment' &&

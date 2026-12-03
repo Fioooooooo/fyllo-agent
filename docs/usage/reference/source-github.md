@@ -53,6 +53,8 @@ interface WebhookResponse { status: number; body: string }
 | `issue.comment` | `<id>:comment/<comment id>` |
 | `issue.labeled`, `issue.unlabeled`, `issue.closed`, `issue.reopened` | `<id>:event/<event id>` |
 
+GitHub records a `labeled` event also for labels chosen when an issue is created, so an issue opened with a label produces `issue.opened` and then one `issue.labeled` per label.
+
 **`send(message)`.** `message.to.target` must be `owner/repo#number`. Posts `text` plus `\n\n<!-- fyllo:message:<message.id> -->` as a comment, unless a comment by the agent with that marker exists (then returns its id). Results: `{ ok: true, messageId: '<comment id>' }`; `404`/`410` → `{ ok: false, retry: false, gone: true }`; `429`, a rate-limited `403`, `5xx` or a network error → `retry: true`; other errors (`401`, `422`, a `403` such as a locked issue) → `retry: false`.
 
 **`webhook(request)`.** Checks `X-Hub-Signature-256` against the raw body (constant time). `ping` → `200`. `issues` and `issue_comment` deliveries for a watched repository and a non-PR issue → `202 accepted`, and the Source syncs that issue in the background. Other events and repositories → `202 ignored`. Bad or missing signature → `401`; no `webhookSecret` → `404`; payload without an issue → `400`; Source stopped → `503`.
@@ -102,7 +104,7 @@ interface FakeGitHub {
 }
 ```
 
-Users are created on first use (`author` defaults to `qa1`). Comments posted through the API are authored by `tokenUser`, or by `<slug>[bot]` with App auth.
+Users are created on first use (`author` defaults to `qa1`). Like GitHub, `openIssue` with `labels` also records a `labeled` event per label, by the author. Comments posted through the API are authored by `tokenUser`, or by `<slug>[bot]` with App auth.
 
 ## Checking against the real GitHub
 

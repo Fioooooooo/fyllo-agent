@@ -89,10 +89,12 @@ describe('githubSource: polling', () => {
     clock.advance(1);
     gh.reopen(REPO, n, 'lead');
     await source.sync();
-    expect(received.map((t) => t.kind)).toEqual([
+    // A label chosen at creation is a labeled event too, as on GitHub.
+    expect(received.map((t) => `${t.kind} ${t.data?.label ?? ''}`.trim())).toEqual([
       'issue.opened',
+      'issue.labeled bug',
       'issue.comment',
-      'issue.labeled',
+      'issue.labeled p1',
       'issue.closed',
       'issue.reopened',
     ]);
@@ -109,7 +111,7 @@ describe('githubSource: polling', () => {
     gh.comment(REPO, 1, 'dev', 'Still broken');
     await source.sync();
     await source.sync();
-    expect(received.slice(5).map((t) => t.kind)).toEqual(['issue.comment']);
+    expect(received.slice(6).map((t) => t.kind)).toEqual(['issue.comment']);
     expect(new Set(received.map((t) => t.id)).size).toBe(received.length);
     await source.stop();
   });
@@ -346,7 +348,8 @@ describe('githubSource: webhooks', () => {
     });
     expect(res.status).toBe(202);
     await source.stop(); // waits for the nudge
-    expect(received.map((t) => t.id)).toEqual([`gh:${REPO}#1`]);
+    expect(received.map((t) => t.kind)).toEqual(['issue.opened', 'issue.labeled']);
+    expect(received[0]?.id).toBe(`gh:${REPO}#1`);
     expect(listCalls(gh)).toBe(before); // no repository poll: only the one issue
   });
 
@@ -455,11 +458,7 @@ describe('githubSource in a framework', () => {
       id: 'bugfix',
       version: 1,
       description: 'Fix a reported bug',
-      match: (t) =>
-        t.kind === 'issue.opened' &&
-        ((t.data?.labels as string[] | undefined) ?? []).includes('bug')
-          ? 'start'
-          : 'no',
+      match: (t) => (t.kind === 'issue.labeled' && t.data?.label === 'bug' ? 'start' : 'no'),
       mode: 'observe',
       priority: 'normal',
       instructions: 'Fix it.',
@@ -485,11 +484,11 @@ describe('githubSource in a framework', () => {
     await source.sync();
     await fyllo.settle();
     const decisions = await fyllo.decisions({ kinds: ['would_accept'] });
-    expect(decisions.map((d) => [d.playbook, d.triggers])).toEqual([['bugfix', [`gh:${REPO}#1`]]]);
-    expect((await fyllo.decisions({ kinds: ['ignore'] })).map((d) => d.triggers)).toEqual([
-      [`gh:${REPO}#2`],
-    ]);
-    expect((await fyllo.trigger(`gh:${REPO}#1`))?.data?.title).toBe('Login fails');
+    expect(decisions.map((d) => d.playbook)).toEqual(['bugfix']);
+    const trigger = await fyllo.trigger(decisions[0]?.triggers[0] as `gh:${string}`);
+    expect(trigger).toMatchObject({ kind: 'issue.labeled', data: { title: 'Login fails' } });
+    // Both issue.opened and the 'question' label match nothing.
+    expect(await fyllo.decisions({ kinds: ['ignore'] })).toHaveLength(3);
     await fyllo.stop();
   });
 });

@@ -79,12 +79,12 @@ On its first start the Source records the time (or `backfillSince`) per reposito
 |---|---|---|---|
 | `issue.opened` | An issue was created | title, blank line, body | |
 | `issue.comment` | A comment was added | the comment | `comment` (id), `url` (the comment's) |
-| `issue.labeled` / `issue.unlabeled` | A label was added or removed | `labeled bug` | `label` |
+| `issue.labeled` / `issue.unlabeled` | A label was added or removed, including labels chosen when the issue was created | `labeled bug` | `label` |
 | `issue.closed` / `issue.reopened` | The issue was closed or reopened | `closed` | `stateReason` when GitHub gives one |
 
 Every Trigger also has:
 
-- `data`: `{ repo: 'owner/repo', number, title, url, state: 'open' | 'closed', labels: string[], author }`. `labels` are the issue's labels when the Source fetched it.
+- `data`: `{ repo: 'owner/repo', number, title, url, state: 'open' | 'closed', labels: string[], author }`. `labels` are the issue's labels when the Source fetched it, so an `issue.opened` may already list labels whose `issue.labeled` Triggers follow it. To react to a label, match `issue.labeled` and `data.label`.
 - `threads: ['<id>:owner/repo#12']`, so everything on one issue is one Thread, and `replyTo: [{ source: '<id>', target: 'owner/repo#12' }]`.
 - `actor: { id: login, kind: 'human' | 'bot', name: login }`. List logins in `allowlistGate`.
 - `addressed: 'mention'` when the text mentions one of `agent.mentions`, otherwise `null`.
@@ -140,8 +140,6 @@ await store.close();
 
 Inside the running application, `fyllo.decisions(query)` and `fyllo.trigger(id)` return the same.
 
-An issue that is labelled right after it was opened, before the Source saw it, shows two `would_accept` decisions: its `issue.opened` already carries the label, and the `issue.labeled` follows. In `auto` mode the first creates the ticket, and the second belongs to it.
-
 ## Example: a bug-fix playbook
 
 Copy it into `playbooks/bugfix.ts` and change it to fit your team. Fyllo doesn't ship it as a package: the labels, stages and instructions are your policy.
@@ -158,10 +156,10 @@ export default definePlaybook({
   version: 1,
   description: 'Reproduce a reported bug and open a pull request that fixes it',
 
-  // Labelled issues start work; a person mentioning the agent on an issue is a candidate.
+  // The `bug` label starts work. GitHub records an `issue.labeled` event also for labels chosen
+  // when the issue is created, so this one rule covers new and relabelled issues, each once.
+  // A person mentioning the agent on an issue is a candidate.
   match(trigger, admission) {
-    const labels = (trigger.data?.labels as string[] | undefined) ?? [];
-    if (trigger.kind === 'issue.opened' && labels.includes(BUG_LABEL)) return 'start';
     if (trigger.kind === 'issue.labeled' && trigger.data?.label === BUG_LABEL) return 'start';
     if (
       trigger.kind === 'issue.comment' &&
@@ -226,6 +224,7 @@ export default definePlaybook({
 
 Notes:
 
+- Start on the label event, not on `issue.opened`. GitHub records an `issue.labeled` event also for labels chosen when the issue is created (from the web form and from the API), so `issue.labeled` alone covers new and relabelled issues, each exactly once. Matching `issue.opened` with `data.labels` as well would count every new labelled issue twice.
 - A labelled issue is `start`: with `mode: 'observe'` and a listed human who didn't address the agent (`inferred`), it becomes a `would_accept` decision. A listed human who mentions the agent is `explicit` and always runs.
 - A comment that mentions the agent is a `candidate`: the router decides. The router isn't available yet, so such comments wait (their disposition shows `routing`).
 - `pr_open → done` is reported by the worker for now. A later version ends the ticket when the pull request is merged (`endOn`), and adds the workspace and the GitHub tools the worker needs to push and open the pull request.

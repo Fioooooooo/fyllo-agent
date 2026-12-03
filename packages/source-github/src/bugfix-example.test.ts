@@ -53,14 +53,15 @@ test('the example playbook on GitHub Triggers: labelled issues in observe mode, 
   await github.sync();
   await fyllo.settle();
 
+  // Each labelled issue once: opened with the label, or labelled later. The stranger's isn't.
   const wouldAccept = await fyllo.decisions({ kinds: ['would_accept'], playbook: 'bugfix' });
-  // `later` was labelled before the Source first saw it: its issue.opened already carries the
-  // label, and the issue.labeled follows, so it shows twice (as the guide says).
-  expect(wouldAccept.flatMap((d) => d.triggers).sort()).toEqual([
-    `github:${REPO}#${opened}`,
-    `github:${REPO}#${later}`,
-    expect.stringMatching(/^github:event\//),
-  ]);
+  const issues = [];
+  for (const d of wouldAccept) {
+    const trigger = await fyllo.trigger(d.triggers[0] as `github:${string}`);
+    expect(trigger?.kind).toBe('issue.labeled');
+    issues.push(trigger?.data?.number);
+  }
+  expect(issues.sort()).toEqual([opened, later]);
   const mention = gh.comments(REPO, question)[0];
   expect(await fyllo.disposition(`github:comment/${mention?.id}`)).toMatchObject({
     admission: { strength: 'explicit' },
