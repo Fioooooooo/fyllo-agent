@@ -8,7 +8,7 @@ These docs are written for developers and for their coding agents. They ship ins
 Read node_modules/@fyllo-agent/core/docs/README.md and follow it when building with Fyllo.
 ```
 
-**Status:** milestone M2a (GitHub in observe mode). M1's checks against a live model and a real PostgreSQL server are still pending. Available: the engine with durable stores on SQLite and Postgres, one active engine per store (lease), crash recovery, retried effects, the worker protocol tools, prompt assembly, the model loop (`loopRuntime`), a model client for AI SDK (`@fyllo-agent/runtime-ai-sdk`), `definePlaybook`, decision listing (`fyllo.decisions`), and a Source for GitHub issues (`@fyllo-agent/source-github`). Not yet: the router, workspaces, host tools, a panel. Pages are added here as each milestone adds features.
+**Status:** milestone M2 (GitHub issues and `observe` mode); v1 (`0.1.0`) is the goal, and the API may change until then. M1's checks against a live model and a real PostgreSQL server are still pending. Available: the engine with durable stores on SQLite and Postgres, one active engine per store (lease), crash recovery, retried effects, the worker protocol tools, prompt assembly, the model loop (`loopRuntime`), a model client for AI SDK (`@fyllo-agent/runtime-ai-sdk`), `definePlaybook`, decision listing (`fyllo.decisions`), and a Source for GitHub issues (`@fyllo-agent/source-github`). Not yet: tools and workspaces, the router, the full ticket lifecycle (`endOn`, limits, resume), correlation and hooks, approvals. A panel comes after v1. Pages are added here as each milestone adds features.
 
 ## What you build, and what Fyllo does
 

@@ -6,7 +6,7 @@ pnpm add @fyllo-agent/core
 
 Core has no runtime dependencies. All exports are listed here; types are exported with `import type`.
 
-> **Status (M0):** in-memory walking skeleton. The API will change until the bug-fix and incident scenarios run on it.
+> **Status (M2):** the durable engine with the model loop. The API may change until v1 (`0.1.0`).
 
 ## `createFramework(options)`
 
@@ -132,7 +132,7 @@ A worker can't hand back its ticket's origin (it reports `dropped` instead), an 
 
 Text comes in pages of `limit` characters (default 8,000, at most 20,000) as `{ resource, offset, total, text, next? }`, and threads in pages of `limit` messages (default 20, at most 50). Pass `next` as the next `offset`. Anything outside the ticket's world returns `{ error: 'not_found' }`, the same as something that doesn't exist, so a worker can't probe for other tickets. An unknown resource or bad arguments return `{ error: 'invalid', message }`.
 
-> **Current limits (M1 in progress):** no router (Triggers that need one wait on their Thread, and the parked `router_relay` effect reports `health: error`). `read` can't read through a Source yet.
+> **Current limits (M2):** no router yet (Triggers that need one wait on their Thread, and the parked `router_relay` effect reports `health: error`). `read` can't read through a Source yet.
 
 ## Domain types
 

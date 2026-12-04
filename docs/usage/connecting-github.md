@@ -2,7 +2,7 @@
 
 `@fyllo-agent/source-github` turns activity on GitHub issues into Triggers and posts the agent's messages as issue comments. This guide sets it up, explains what reaches your playbooks, and ends with an example bug-fix playbook to copy.
 
-> **Status (M2a):** issues only. Pull requests, reviews and CI checks, and the GitHub tools a worker uses to push and open pull requests, come in later milestones.
+> **Status (M2):** issues only. Pull requests, reviews and CI checks, and the GitHub tools a worker uses to push and open pull requests, come in later milestones.
 
 ## 1. Give the agent its own GitHub identity
 

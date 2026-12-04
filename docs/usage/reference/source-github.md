@@ -6,7 +6,7 @@ pnpm add @fyllo-agent/source-github
 
 A Source for GitHub issues. No SDK: it uses `fetch` and `node:crypto`, and the GitHub REST API version `2026-03-10`. For setup and examples, read [Connecting GitHub](../connecting-github.md).
 
-> **Status (M2a):** issues only; pull requests are skipped.
+> **Status (M2):** issues only; pull requests are skipped.
 
 ## `githubSource(options): GitHubSource`
 

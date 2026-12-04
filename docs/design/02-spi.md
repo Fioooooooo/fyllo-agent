@@ -116,7 +116,7 @@ interface SourceContext {
   receive(trigger: TriggerInput): Promise<'accepted' | 'duplicate'>;
   /** Persistent key-value state for this Source instance (cursors, etags). */
   state: KeyValue;
-  /** Register HTTP routes (webhooks, interactive callbacks). Later, with the framework's HTTP server. */
+  /** Register HTTP routes (webhooks, interactive callbacks). From M6, with the framework's HTTP server. */
   http: HttpRouter;
   /** Periodic work (reconcile polling). Errors are counted toward the Source's health. */
   every(ms: number, task: () => Promise<void>): Disposable;
@@ -165,7 +165,7 @@ interface KeyValue {
 
 **Decision (v0.13):** `state` is stored in the Store's `kv` under `source/<sourceId>/<key>`, one transaction per call. It survives restarts and a standby takeover, and two Source instances never share keys.
 
-**Decision (v0.13):** until the framework runs an HTTP server (`http`, later, together with the panel), a Source that takes webhooks exposes a framework-independent handler, such as `githubSource(…).webhook({ headers, body })` returning `{ status }`, and the application mounts it on its own server. A Source must not depend on webhooks for completeness anyway (rule 5).
+**Decision (v0.13):** until the framework runs an HTTP server (`http`, M6 in [08](08-roadmap.md)), a Source that takes webhooks exposes a framework-independent handler, such as `githubSource(…).webhook({ headers, body })` returning `{ status }`, and the application mounts it on its own server. A Source must not depend on webhooks for completeness anyway (rule 5).
 
 **Rules for Source implementers**
 
@@ -393,7 +393,7 @@ interface ToolResult {
 }
 ```
 
-**Decision:** tool inputs use the [Standard Schema](https://standardschema.dev) interface, not a specific library. Core copies the `StandardSchemaV1` interface in as a type, so it keeps no runtime dependency, and applications use any library that implements it (Zod, Valibot, ArkType). **Open (M1):** how to get the JSON Schema the model needs: from the library's Standard JSON Schema support where it exists, otherwise from `inputJsonSchema`.
+**Decision:** tool inputs use the [Standard Schema](https://standardschema.dev) interface, not a specific library. Core copies the `StandardSchemaV1` interface in as a type, so it keeps no runtime dependency, and applications use any library that implements it (Zod, Valibot, ArkType). **Open (M3, [08](08-roadmap.md#open-questions) question 1):** how to get the JSON Schema the model needs: from the library's Standard JSON Schema support where it exists, otherwise from `inputJsonSchema`.
 
 Risk levels and what the engine does with them are defined in [05](05-safety.md). Protocol tools (`report`, `ack`, `handback`, …) are built in and cannot be replaced ([04](04-engine.md)).
 

@@ -28,7 +28,7 @@ GitHub records no event when an issue's body is edited, so the Source has no `is
 
 ## The GitHub Source
 
-Checked against GitHub's REST API documentation on 2026-12-03 (API version `2026-03-10`). M2 covers issues; pull requests are skipped until M3.
+Checked against GitHub's REST API documentation on 2026-12-03 (API version `2026-03-10`). M2 covers issues; pull requests are skipped until M5 ([08](08-roadmap.md)).
 
 **Decision (v0.13): polling is the source of truth; webhooks only nudge.** GitHub's `issues` webhook carries no id of the issue event it reports, so a Trigger id built from a webhook can't match one built from the REST API, and a label change would arrive twice. The Source therefore builds Triggers from REST objects only. A webhook delivery for an issue only schedules an immediate sync of that issue; the periodic poll catches everything a webhook missed. A deployment without a public address runs on polling alone.
 

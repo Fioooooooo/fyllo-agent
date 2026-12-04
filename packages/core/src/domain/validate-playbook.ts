@@ -33,7 +33,7 @@ function validatePlaybook(playbook: Playbook): string[] {
       errors.push(`stage '${name}': a terminal stage cannot have next stages`);
     }
     if (!stage.terminal && stage.next.length === 0) {
-      // A waiting stage ends only through an end rule (`endOn`), which arrives in M3.
+      // A waiting stage ends only through an end rule (`endOn`), which arrives in M5.
       errors.push(`stage '${name}': a non-terminal stage needs next stages`);
     }
   }
