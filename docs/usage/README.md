@@ -37,6 +37,7 @@ In reading order. Guides without a link are planned.
 | Giving workers tools | Host-side tools, risk levels, and why credentials stay out of the model |
 | [Choosing a model](choosing-a-model.md) | Configure `runtime-ai-sdk` for a provider or an internal gateway; caching; failures; testing without tokens |
 | [Testing your application](testing.md) | Scenario tests with `@fyllo-agent/testing`, without tokens |
+| [Installing a build](installing-a-build.md) | Install a pinned build of Fyllo from tarballs, without a registry; update it |
 | Running in production | Store, deployment, pause and stop, monitoring |
 
 ## API reference
