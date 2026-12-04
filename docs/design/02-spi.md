@@ -343,21 +343,30 @@ function loopRuntime(client: ModelClient, options?: { model?: ModelRef; maxSteps
 
 ```ts
 interface WorkspaceProvider {
-  readonly kind: string;                                    // 'git', 'git+compose', 'observability'
+  readonly kind: string;                                    // a playbook's `workspace` names it: 'git', 'observability'
+  readonly tools?: ToolDefinition[];                        // tools the worker gets with this workspace
   prepare(ticket: TicketInfo, signal: AbortSignal): Promise<WorkspaceHandle>;   // idempotent per ticket
   release(ticket: TicketInfo, mode: 'keep' | 'destroy'): Promise<void>;
 }
 
 interface WorkspaceHandle {
   id: string;
-  cwd?: string;                        // for builtin file/shell tools
+  cwd?: string;                        // the working directory its tools (and a harness's built-in tools) use
   env: Record<string, string>;         // non-secret variables only
-  describe: string;                    // shown to the worker: what is here, how to run the app/tests
-  hostTools?: string[];                // tools this workspace makes available (e.g. 'run_app')
+  describe: string;                    // shown to the worker: what is here, how to run the app and tests
 }
 ```
 
 A workspace defines what the worker can touch without asking. It never contains production credentials ([05](05-safety.md)).
+
+**Decision (v0.17): a workspace brings its tools.** With a runtime that has no built-in tools (the AI SDK runtime), reading, editing and running code are host tools. A `WorkspaceProvider` declares them in `tools`; every worker on a playbook with that `workspace` gets them, next to the playbook's own `tools`. Their `invoke` acts on `ctx.workspace` and never sees credentials. A harness with its own built-in tools can use `cwd` instead.
+
+**Decision (v0.17): `@fyllo-agent/workspace-git`** (kind `git`):
+
+- **On the host,** a bare mirror per repository, fetched with credentials from a host-side function the application passes in (`credentials(repo) → { username, password }`; `@fyllo-agent/source-github` provides one built on its token or GitHub App auth). Credentials never enter a container.
+- **Per ticket,** a worktree on the branch `<branchPrefix><ticket short name>` (default prefix `fyllo/`), created from the mirror and mounted into a container started for the ticket, optionally with a docker compose project (unique project name and ports) to run the app and its tests. `release` removes the container and keeps or deletes the worktree.
+- **Containers are started through the `docker` CLI,** so the provider uses whatever Docker endpoint the host is configured for (`DOCKER_HOST` or the current context). Access to that endpoint is root-equivalent on its host; the usage guide says so. `isolation: 'none'` runs commands on the host in the worktree, without a container: only for tests and single-user trials, and the guide says that too.
+- **Its tools:** `workspace_list_files`, `workspace_read_file`, `workspace_search`, `workspace_write_file`, `workspace_edit_file` (paths confined to the worktree) and `workspace_exec` (a command in the ticket's container, with a time limit and capped output). `workspace_exec` is `draft`: the workspace makes that true by holding no secrets and having no route to production. It refuses `blockedCommands` (default: `git push`, `ssh`, `kubectl` and cloud CLIs); pushing is a host tool of the git hosting's package (`github_push_branch`), which pushes from the host's worktree.
 
 ## Tools
 
@@ -369,7 +378,7 @@ Tools run **host-side** in the framework process, not in the model's sandbox. Cr
 |---|---|---|
 | Protocol tools | Core; always present, never replaced ([04](04-engine.md#workers)) | `report`, `ack`, `handback`, `read` |
 | Host tools | The application, through `ToolDefinition` | anything specific to a deployment |
-| Host tools in Fyllo's packages | An adapter package, through the same `ToolDefinition`; the application chooses whether to register them | the GitHub tools in `@fyllo-agent/source-github`, the file and command tools of `@fyllo-agent/workspace-git` |
+| Host tools in Fyllo's packages | An adapter package, through the same `ToolDefinition`; the application registers them, or a workspace brings them | the GitHub tools in `@fyllo-agent/source-github`, the file and command tools of `@fyllo-agent/workspace-git` |
 | Built-in runtime tools | The runtime (a harness's shell or editor); allowed per playbook (`builtinTools`) and guarded | none with the AI SDK runtime |
 
 ```ts
@@ -412,6 +421,8 @@ interface ToolResult {
   evidence?: { name: string; kind: 'text' | 'log' | 'url' | 'file'; value: string }[];
 }
 ```
+
+**Decision (v0.17): tool names** match `^[a-zA-Z0-9_-]{1,64}$`, the rule the model APIs enforce (dots are refused), and are unique across protocol, application and workspace tools. `createFramework` refuses to start otherwise. Prefix a tool with its system: `github_open_pr`, `metrics_query`.
 
 **Decision:** tool inputs use the [Standard Schema](https://standardschema.dev) interface, not a specific library. Core copies the interfaces in as types, so it keeps no runtime dependency, and applications use any library that implements them.
 

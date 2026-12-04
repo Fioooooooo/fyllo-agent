@@ -6,11 +6,11 @@ A tester opens a GitHub issue labelled `bug`. The system checks whether it is a 
 
 | Part | Implementation |
 |---|---|
-| Source | `@fyllo-agent/source-github`: a reconcile poll of the REST API, with webhooks as a nudge to poll one issue at once; see [The GitHub Source](#the-github-source). Issues in M2; pull requests, reviews and checks in M3 |
+| Source | `@fyllo-agent/source-github`: a reconcile poll of the REST API, with webhooks as a nudge to poll one issue at once; see [The GitHub Source](#the-github-source). Issues in M2; pull requests, reviews and checks in M5 ([08](08-roadmap.md)) |
 | Gate | Allowlist: QA and dev accounts are `explicit` when they mention the agent, `inferred` otherwise; `dependabot[bot]` is `inferred`; everyone else `none` |
-| Workspace | `git+compose`: a worktree on branch `agent/<short-name>`, plus a docker compose project per ticket (unique project name and ports) to run the app and tests. No secrets. |
-| Host tools | `github.comment`, `github.push_branch`, `github.open_pr`, `github.update_pr`, `github.search_issues` |
-| Built-in tools | `read`, `edit`, `grep`, `shell` (in the workspace container; `git push`, `ssh`, `kubectl`, cloud CLIs blocked) |
+| Workspace | `git` from `@fyllo-agent/workspace-git`: a worktree on branch `fyllo/<short-name>` in a container per ticket, plus a docker compose project (unique project name and ports) to run the app and tests. No secrets. |
+| Host tools | `github_comment`, `github_push_branch`, `github_open_pr`, `github_update_pr`, `github_search_issues` |
+| Workspace tools | `workspace_list_files`, `workspace_read_file`, `workspace_search`, `workspace_write_file`, `workspace_edit_file`, `workspace_exec` (in the ticket's container; `git push`, `ssh`, `kubectl`, cloud CLIs blocked) |
 
 ## Threads and triggers
 
@@ -70,9 +70,8 @@ export const bugfix: Playbook = {
   priority: 'normal',
 
   instructions: file('playbooks/bugfix.md'),
-  workspace: 'git+compose',
-  tools: ['github.comment', 'github.push_branch', 'github.open_pr', 'github.update_pr', 'github.search_issues'],
-  builtinTools: ['read', 'edit', 'grep', 'shell'],
+  workspace: 'git',                      // brings the workspace_* tools
+  tools: ['github_comment', 'github_push_branch', 'github_open_pr', 'github_update_pr', 'github_search_issues'],
 
   initialStage: 'triage',
   stages: {
@@ -122,11 +121,11 @@ export const bugfix: Playbook = {
 ## Instructions (`playbooks/bugfix.md`, outline)
 
 1. Read the issue and attachments. Restate the expected vs actual behaviour to yourself.
-2. Search open tickets and issues for duplicates (`read tickets`, `github.search_issues`). If one exists, report `duplicate` with `duplicate_of`.
+2. Search open tickets and issues for duplicates (`read tickets`, `github_search_issues`). If one exists, report `duplicate` with `duplicate_of`.
 3. Start the app with the workspace's compose commands. Reproduce with the smallest possible failing test, or a script if a test is impractical. Capture the output.
 4. If the expected behaviour is unclear or the fix would change a product decision, report `blocked`, stage `needs_decision`, with one question.
 5. Fix the root cause, not the symptom. Keep the change focused. Run the failing test and the relevant suite.
-6. Push via `github.push_branch` and open a PR via `github.open_pr` that references the issue. The PR body states the cause, the fix, and the evidence. Report `ready`, stage `pr_open`, with the PR number.
+6. Push via `github_push_branch` and open a PR via `github_open_pr` that references the issue. The PR body states the cause, the fix, and the evidence. Report `ready`, stage `pr_open`, with the PR number.
 7. Handle review comments and CI failures on the PR. Resolve them silently when fixed, and give one sentence of reason when declining.
 8. Never merge. Never touch unrelated code.
 
@@ -139,7 +138,7 @@ export const bugfix: Playbook = {
 | 2 | Slot free | Worktree + compose project prepared. Worker session opened with the assignment card. | Concurrency |
 | 3 | Worker reproduces | `report({ state: 'progress', stage: 'reproduced', evidence: [repro_steps, repro_output] })`: validated, stage updated, no message. | Stages |
 | 4 | `qa1` comments "also happens on Firefox" | Fan-out to the ticket (it owns the human message on its thread). Delivered by steer. | Ownership |
-| 5 | Worker fixes, pushes, opens PR #456 | `github.open_pr` (draft risk, auto). `report({ state: 'ready', stage: 'pr_open', evidence: [test_output], message: 'Fixed in #456: …' })`. The ticket subscribes to `#456`. The framework posts the message on #123. | Communication |
+| 5 | Worker fixes, pushes, opens PR #456 | `github_open_pr` (draft risk, auto). `report({ state: 'ready', stage: 'pr_open', evidence: [test_output], message: 'Fixed in #456: …' })`. The ticket subscribes to `#456`. The framework posts the message on #123. | Communication |
 | 6 | CI fails on #456 | `pr.checks` (system actor) fanned out as context. It wakes the idle worker, which fixes and pushes. | Lifecycle |
 | 7 | Reviewer comments on #456 | Fan-out. The worker addresses it. If the comment asks for something else ("also refactor module X"), the worker hands it back → candidate → router (likely `ignore`, or `accept` as a new ticket if a listed dev asked). | Ownership |
 | 8 | Lead merges #456 | `endOn` → `done`. `onEnd` hook. Workspace released, session closed after a grace period. | Lifecycle |

@@ -40,8 +40,8 @@ interface Playbook {
 
   // ── What the worker gets ───────────────────────────────────────
   instructions: string;                // natural language; becomes part of the worker's system prompt
-  workspace: string;                   // WorkspaceProvider kind
-  tools: string[];                     // host-side tool names
+  workspace?: string;                  // WorkspaceProvider kind; its tools come with it
+  tools?: string[];                    // host-side tool names (application and package tools)
   builtinTools?: string[];             // runtime tools allowed (e.g. ['read','edit','shell'])
   model?: { provider: string; id: string; effort?: string };   // override the worker default
 
@@ -51,7 +51,7 @@ interface Playbook {
   endOn?(trigger: Trigger, ticket: TicketInfo): EndOutcome | null;   // e.g. PR merged → 'done'
 
   // ── Guardrails ─────────────────────────────────────────────────
-  actions: ActionPolicy;
+  actions?: ActionPolicy;              // default: read and draft auto, reversible and irreversible deny
   limits: Limits;
   spawns?: string[];                   // playbook ids this one may start as child tickets
 
@@ -177,7 +177,9 @@ Every host-side tool has a risk level ([02](02-spi.md), [05](05-safety.md)). Whe
 
 The framework executes the approved call itself, rather than letting the worker call again, so that **what runs is exactly what was approved**. The worker keeps working while approval is pending. It can investigate further, but it can't take the action.
 
-Built-in runtime tools (shell, file edit) are guarded too. A playbook that allows `shell` should also set `blockedCommands` through its workspace ([05](05-safety.md)).
+Built-in runtime tools (shell, file edit) are guarded too, and so are a workspace's tools: `workspace_exec` refuses the workspace's `blockedCommands` ([02](02-spi.md#workspace), [05](05-safety.md)).
+
+**Decision (v0.17):** without `actions`, a playbook gets `read: 'auto', draft: 'auto', reversible: 'deny', irreversible: 'deny'`: it may create what a person reviews, and nothing that changes live state. `approve` needs the Approval lifecycle (M7 in [08](08-roadmap.md)); until then a playbook that uses it is refused at startup.
 
 ## Hooks
 
@@ -217,7 +219,7 @@ spawn_ticket({ playbook: 'bugfix', title: string, brief: string, threads?: Threa
 | Role | Sees |
 |---|---|
 | Router | The catalog: `id`, `description`, `priority` for candidate playbooks (all playbooks when nothing matched) |
-| Worker | Framework base prompt → team sections → playbook `instructions` and stages → current stage with its description and allowed next stages and required evidence → workspace `describe` → environment. Tools: protocol tools + the playbook's `tools` + workspace `hostTools` + allowed `builtinTools`. |
+| Worker | Framework base prompt → team sections → playbook `instructions` and stages → current stage with its description and allowed next stages and required evidence → workspace `describe` → environment. Tools: protocol tools + the playbook's `tools` + its workspace's `tools` + allowed `builtinTools`. |
 
 Stage information is re-rendered on every model request, so it is always current (see [04](04-engine.md), prompt assembly).
 
@@ -227,7 +229,7 @@ Stage information is re-rendered on every model request, so it is always current
 - a stage's `next` names an unknown stage, or no terminal stage is reachable;
 - a non-terminal stage has an empty `next` (a waiting stage) but the playbook has no `endOn`;
 - a playbook names an unknown tool or workspace, or a built-in tool the runtime doesn't support;
-- a tool's input can't be converted to JSON Schema ([02](02-spi.md#tools));
+- a tool's input can't be converted to JSON Schema, a tool name breaks the naming rule, or two tools share a name ([02](02-spi.md#tools));
 - `spawns` names an unknown playbook;
 - an `irreversible` tool is reachable while `actions.irreversible` is `auto`. That combination doesn't exist: the type only allows `approve` or `deny`.
 

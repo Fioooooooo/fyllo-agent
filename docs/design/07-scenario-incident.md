@@ -22,9 +22,9 @@ This scenario is where the framework goes beyond DeepSeek's design. It needs cor
 | Gate | Alert Source actor is `system` → `inferred` |
 | Chat Source | Feishu / Slack / DingTalk for the on-call channel: ack, diagnosis, approval cards, summary |
 | Workspace | `observability`: no shell; read-only host tools only |
-| Read tools (`read`) | `metrics.query` (PromQL/range), `logs.query`, `deploys.list`, `hosts.describe` (top processes, uptime, disk), `k8s.get` (pods, events) |
-| Action tools | `ops.restart_service` (reversible), `ops.rollback_deploy` (reversible), `ops.scale` (reversible), `ops.run_command` (irreversible → denied) |
-| Write tools (`draft`) | `incidents.write_log` (wiki/Confluence page), `github.open_issue` |
+| Read tools (`read`) | `metrics_query` (PromQL/range), `logs_query`, `deploys_list`, `hosts_describe` (top processes, uptime, disk), `k8s_get` (pods, events) |
+| Action tools | `ops_restart_service` (reversible), `ops_rollback_deploy` (reversible), `ops_scale` (reversible), `ops_run_command` (irreversible → denied) |
+| Write tools (`draft`) | `incidents_write_log` (wiki/Confluence page), `github_open_issue` |
 
 ## Threads and triggers
 
@@ -55,9 +55,9 @@ export const incident: Playbook = {
 
   instructions: file('playbooks/incident.md'),
   workspace: 'observability',
-  tools: ['metrics.query', 'logs.query', 'deploys.list', 'hosts.describe', 'k8s.get',
-          'ops.restart_service', 'ops.rollback_deploy', 'ops.scale',
-          'incidents.write_log', 'github.open_issue'],
+  tools: ['metrics_query', 'logs_query', 'deploys_list', 'hosts_describe', 'k8s_get',
+          'ops_restart_service', 'ops_rollback_deploy', 'ops_scale',
+          'incidents_write_log', 'github_open_issue'],
   builtinTools: [],
   spawns: ['bugfix'],
 
@@ -91,9 +91,9 @@ export const incident: Playbook = {
   hooks: {
     async onAccept(ctx) {
       // Fixed context before the first turn: the alert's metric for the last 3 h, top processes, recent deploys.
-      await ctx.attachEvidence(await ctx.tools.invoke('metrics.query', alertRangeQuery(ctx.ticket)));
-      await ctx.attachEvidence(await ctx.tools.invoke('hosts.describe', { instance: ctx.ticket.data.instance }));
-      await ctx.attachEvidence(await ctx.tools.invoke('deploys.list', { service: ctx.ticket.data.service, since: '6h' }));
+      await ctx.attachEvidence(await ctx.tools.invoke('metrics_query', alertRangeQuery(ctx.ticket)));
+      await ctx.attachEvidence(await ctx.tools.invoke('hosts_describe', { instance: ctx.ticket.data.instance }));
+      await ctx.attachEvidence(await ctx.tools.invoke('deploys_list', { service: ctx.ticket.data.service, since: '6h' }));
     },
     async onEnd(outcome, ctx) {
       if (outcome !== 'done') await ctx.send(handoverMessage(ctx.ticket));   // failed/stopped: give on-call the findings
@@ -119,7 +119,7 @@ export const incident: Playbook = {
 6. After a remediation, watch the key metric for 10 minutes before reporting `recovered`.
 7. If the alert resolves on its own, keep going: finish the root-cause analysis, but don't apply a remediation.
 8. If the root cause is in application code, call `spawn_ticket('bugfix', …)` with a brief and the evidence, and mention the child ticket in the log.
-9. Write the incident log with `incidents.write_log`, using the template: summary, impact, timeline, root cause, actions, follow-ups.
+9. Write the incident log with `incidents_write_log`, using the template: summary, impact, timeline, root cause, actions, follow-ups.
 10. Never run commands on servers. Never act outside the affected service.
 
 ## Walkthrough
@@ -131,10 +131,10 @@ export const incident: Playbook = {
 | 3 | All normal slots busy with bug fixes | The incident takes the reserved urgent slot. | Concurrency |
 | 4 | Worker finds a deploy 20 min ago that added a hot loop | `report({ stage: 'diagnosed', evidence: [root_cause, supporting_queries, proposed_remediation], message: 'Cause: deploy 2f3c added …; proposing rollback to 1a9e.' })`. Posted in chat (`progress: 'stage'`). | Stages, Communication |
 | 5a | Step A | Ticket waits. On-call rolls back by hand and replies "rolled back" in the chat topic → fan-out → the worker verifies recovery and writes the log. | Ownership |
-| 5b | Step B | The worker calls `ops.rollback_deploy({ service, to: '1a9e' })` → guard → Approval. The chat card reads "Roll back api-gateway to 1a9e (deployed 2026-12-01 10:02)" [Approve] [Deny]. On-call approves → the framework executes the stored call → the result is delivered as an Input. | Authority, Safety |
+| 5b | Step B | The worker calls `ops_rollback_deploy({ service, to: '1a9e' })` → guard → Approval. The chat card reads "Roll back api-gateway to 1a9e (deployed 2026-12-01 10:02)" [Approve] [Deny]. On-call approves → the framework executes the stored call → the result is delivered as an Input. | Authority, Safety |
 | 6 | `HighCPU` resolved | `alert.resolved` fanned out as context. The worker checks for 10 min → `recovered` with `recovery_check`. | Lifecycle |
 | 7 | Root cause is in code | `spawn_ticket('bugfix', …)` → child ticket (mode `observe`/`auto` per the bug-fix playbook). Parent and child linked. | Linking |
-| 8 | Log written | `incidents.write_log` (draft) → `logged` with `incident_log_url` → terminal `done`. A summary line with the link is posted. | Lifecycle |
+| 8 | Log written | `incidents_write_log` (draft) → `logged` with `incident_log_url` → terminal `done`. A summary line with the link is posted. | Lifecycle |
 
 ## Edge cases to decide while building
 

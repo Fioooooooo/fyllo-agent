@@ -36,7 +36,7 @@ Messages on a subscribed thread reach the worker as **context, never authority**
 Rules:
 - A tool's risk can depend on its arguments (`kubectl get` → `read`, `kubectl rollout restart` → `reversible`). The tool decides, not the model.
 - **Unknown means irreversible.** A tool that can't classify its arguments must return `irreversible`.
-- Built-in shell is treated as `draft` inside the workspace, but the workspace must make that true: no credentials, no route to production, blocked commands (`git push` is done via a host tool, never from the shell; `ssh`, `kubectl`, cloud CLIs blocked).
+- A shell inside the workspace (a harness's built-in shell, or `workspace_exec`) is treated as `draft`, but the workspace must make that true: no credentials, no route to production, blocked commands (`git push` is done via a host tool, never from the shell; `ssh`, `kubectl`, cloud CLIs blocked).
 
 ## Approvals
 
@@ -52,7 +52,7 @@ Rules:
 
 - Secrets live in the host process (env, vault, or KMS) and are resolved by `ToolContext.secrets` inside host-side tools.
 - Tool results never echo secrets. The framework scans results and outgoing messages for configured secret values and known token patterns, and redacts them.
-- Workspaces get **no secrets**. Git push, PR creation and comments go through host tools with the agent's own account.
+- Workspaces get **no secrets**. Fetching into the host's mirror, git push, PR creation and comments run host-side with the agent's own account; the git workspace gets its credentials from a host-side function ([02](02-spi.md#workspace)).
 - The agent uses **its own accounts** (e.g. a GitHub App or bot user, a read-only monitoring account), never a person's.
 - The open problem DeepSeek names is letting an agent use credentials without seeing them. Host-side tools solve it for the framework's tools. Runtimes with hosted sandboxes may offer egress-time secret injection (e.g. Claude Managed Agents vaults) as an alternative for built-in tools.
 
@@ -60,7 +60,7 @@ Rules:
 
 | Workspace kind | v1 isolation |
 |---|---|
-| `git` (bug fix) | A container per ticket (worktree mounted), no host network access to production subnets, CPU/memory limits, no secrets. Plain worktrees on the host are acceptable only for a single-user trial. |
+| `git` (bug fix) | A container per ticket (worktree mounted), started through the `docker` CLI; no host network access to production subnets, CPU/memory limits, no secrets. `isolation: 'none'` (commands on the host, in the worktree) is acceptable only for tests and a single-user trial ([02](02-spi.md#workspace)). |
 | `observability` (incident) | No shell. Only host-side read tools against read-only accounts. |
 
 The framework process itself holds secrets. Run it separately from workspaces.

@@ -243,7 +243,7 @@ DeepSeek's "Inline & Spill", made a framework rule:
 
 - **Inline with caps:** every card and tool result is capped (trigger text 2000 chars, thread messages 200 each, report summaries 600, tool results 4000).
 - **Spill with pointers:** anything cut becomes `{ "preview": "…", "chars": N, "read": "<resource>" }`.
-- **Navigable resources:** every id the agent sees can be read: `trigger/<id>`, `thread/<id>?offset=`, `ticket/<id>`, `ticket/<id>/evidence/<name>`, `ticket/<id>/reports`, plus Source-specific `source/<id>/<ref>` resolved through `Source.read`. Following ids from one resource to the next is the "chain of recall".
+- **Navigable resources:** every id the agent sees can be read: `trigger/<id>`, `thread/<id>?offset=`, `ticket/<id>`, `ticket/<id>/evidence/<name>`, `ticket/<id>/reports`, `ticket/<id>/tool/<n>` (a tool call's full arguments and output), plus Source-specific `source/<id>/<ref>` resolved through `Source.read`. Following ids from one resource to the next is the "chain of recall".
 - **Router stays small:** it sees summaries, never transcripts unless it explicitly reads `ticket/<id>/transcript`, and it is told not to.
 
 ## Health and the watchdog (v1: deterministic)
@@ -271,5 +271,5 @@ Attention items go to the panel and, optionally, an ops channel.
 ## Observability
 
 - **Disposition log:** for every Trigger, what happened to it (filtered, admitted, matched, routed, fanned out to tickets X, ignored because Y). This answers "why didn't the agent react?" It is stored per Trigger in the same transaction as the decision, and read with `fyllo.disposition(triggerId)`.
-- **Per-ticket ledger:** stage changes, reports, approvals, tool calls with risk, usage and cost.
+- **Per-ticket ledger:** stage changes, reports, approvals, tool calls with risk, usage and cost. **Decision (v0.17):** every host tool call is recorded with its number on the ticket, tool, risk, raw arguments, the guard's answer, the validation issues or the full result, and its duration. The model gets the capped result; the full one is readable as `ticket/<id>/tool/<n>`.
 - **Observers** export the same events to logs, metrics or OpenTelemetry.
