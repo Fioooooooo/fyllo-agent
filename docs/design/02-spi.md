@@ -363,19 +363,39 @@ A workspace defines what the worker can touch without asking. It never contains 
 
 Tools run **host-side** in the framework process, not in the model's sandbox. Credentials therefore stay out of the model's context.
 
+**Kinds of tools.** A worker's tool list ([03](03-playbooks.md#how-a-playbook-reaches-the-agents)) mixes four kinds. Only the second and third use `ToolDefinition`:
+
+| Kind | Written by | Examples |
+|---|---|---|
+| Protocol tools | Core; always present, never replaced ([04](04-engine.md#workers)) | `report`, `ack`, `handback`, `read` |
+| Host tools | The application, through `ToolDefinition` | anything specific to a deployment |
+| Host tools in Fyllo's packages | An adapter package, through the same `ToolDefinition`; the application chooses whether to register them | the GitHub tools in `@fyllo-agent/source-github`, the file and command tools of `@fyllo-agent/workspace-git` |
+| Built-in runtime tools | The runtime (a harness's shell or editor); allowed per playbook (`builtinTools`) and guarded | none with the AI SDK runtime |
+
 ```ts
 type Risk = 'read' | 'draft' | 'reversible' | 'irreversible';
+
+/** A schema that validates (Standard Schema) and converts to JSON Schema (Standard JSON Schema). */
+type ToolInput<A> = StandardSchemaV1<unknown, A> & StandardJSONSchemaV1<unknown, A>;
 
 interface ToolDefinition<A = any> {
   name: string;
   description: string;                       // for the model
-  input: StandardSchemaV1<unknown, A>;       // validated before invoke (Zod, Valibot, ArkType, …)
-  inputJsonSchema?: JsonSchema;              // sent to the model; derived from `input` when the library can
+  input: ToolInput<A>;                       // Zod 4.2+, ArkType 2.1.28+, Valibot via toStandardJsonSchema(), or toolInput()
+  jsonSchemaOptions?: Record<string, unknown>;   // passed to the library as `libraryOptions` when converting
   risk: Risk | ((args: A) => Risk);          // e.g. a 'kubectl' tool: get → read, rollout restart → reversible
   invoke(args: A, ctx: ToolContext): Promise<ToolResult>;
   describeAction?(args: A): string;          // one line for approval cards: "Restart api-gateway on prod-3"
   idempotencyKey?(args: A, ctx: ToolContext): string;   // for safe re-execution after a crash
 }
+
+/** Core's helper for a schema without a library: a hand-written JSON Schema plus a validator. */
+function toolInput<A>(spec: {
+  jsonSchema: JsonSchema;                    // draft-07: what the model sends
+  validate(value: unknown):
+    | { value: A }
+    | { issues: { message: string; path?: (string | number)[] }[] };
+}): ToolInput<A>;
 
 interface ToolContext {
   ticket: TicketInfo;
@@ -393,7 +413,16 @@ interface ToolResult {
 }
 ```
 
-**Decision:** tool inputs use the [Standard Schema](https://standardschema.dev) interface, not a specific library. Core copies the `StandardSchemaV1` interface in as a type, so it keeps no runtime dependency, and applications use any library that implements it (Zod, Valibot, ArkType). **Open (M3, [08](08-roadmap.md#open-questions) question 1):** how to get the JSON Schema the model needs: from the library's Standard JSON Schema support where it exists, otherwise from `inputJsonSchema`.
+**Decision:** tool inputs use the [Standard Schema](https://standardschema.dev) interface, not a specific library. Core copies the interfaces in as types, so it keeps no runtime dependency, and applications use any library that implements them.
+
+**Decision (v0.16): one schema serves the model and the guard.** A tool's `input` implements both `StandardSchemaV1` (validation) and `StandardJSONSchemaV1` (conversion to JSON Schema), both from `@standard-schema/spec` 1.1, whose authors invite copying the types. There is no separate hand-written JSON Schema field, so the description the model sees and the validation that runs can't drift apart. What the framework does with it:
+
+1. **At startup**, `createFramework` converts every tool's input once: `input['~standard'].jsonSchema.input({ target: 'draft-07', libraryOptions: jsonSchemaOptions })`. The *input* schema is the right one for the model: a field with a default is optional there, and a transform is described by what it accepts. `draft-07` is the target every implementing library supports and the dialect AI SDK's tool schemas use. A tool whose input lacks the converter, or whose conversion throws (a `Date` field, a check the library can't express), makes `createFramework` refuse to start, naming the tool and the library's message. Failing at startup beats a model guessing arguments in production.
+2. **The runtime sees a `ToolBinding`**: the tool's name, description, the converted JSON Schema, and an `invoke` that runs the steps below. Rewriting a schema for one provider's dialect (`additionalProperties`, `$schema`, OpenAPI subsets) is the model client adapter's job, not core's.
+3. **On every call**, after the guard allows it, the framework awaits `input['~standard'].validate(args)`. On issues, the tool does not run; the model gets a tool error listing each issue's path and message, so it can correct itself. On success, `invoke` gets the validated value, and its result is capped and redacted ([04](04-engine.md#context-management), [05](05-safety.md#credentials)).
+4. **What is stored is the raw JSON arguments**, not the validated value (which may hold Dates or class instances): the guard's view, the ticket ledger, and an Approval's stored call ([03](03-playbooks.md#actions-and-approvals)), which is validated again just before the framework executes it.
+
+Some things a schema checks can't be expressed in JSON Schema. Libraries differ: Zod and ArkType leave a custom check out of the converted schema, Valibot throws unless `jsonSchemaOptions: { errorMode: 'ignore' }`, and ArkType turns a `Date` into an empty schema. Validation still enforces all of it; the tool's `description` should tell the model about constraints the schema can't show. `toolInput()` serves applications without a schema library and Fyllo's own tool packages, which stay free of dependencies. Protocol tools keep their hand-written schemas inside core.
 
 Risk levels and what the engine does with them are defined in [05](05-safety.md). Protocol tools (`report`, `ack`, `handback`, …) are built in and cannot be replaced ([04](04-engine.md)).
 

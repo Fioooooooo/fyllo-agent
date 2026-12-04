@@ -227,6 +227,7 @@ Stage information is re-rendered on every model request, so it is always current
 - a stage's `next` names an unknown stage, or no terminal stage is reachable;
 - a non-terminal stage has an empty `next` (a waiting stage) but the playbook has no `endOn`;
 - a playbook names an unknown tool or workspace, or a built-in tool the runtime doesn't support;
+- a tool's input can't be converted to JSON Schema ([02](02-spi.md#tools));
 - `spawns` names an unknown playbook;
 - an `irreversible` tool is reachable while `actions.irreversible` is `auto`. That combination doesn't exist: the type only allows `approve` or `deny`.
 
