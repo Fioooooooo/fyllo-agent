@@ -1,3 +1,4 @@
+import type { ActionPolicy } from './actions.js';
 import type { Admission } from './gate.js';
 import type { TicketInfo } from './ticket.js';
 import type { Trigger } from './trigger.js';
@@ -35,8 +36,8 @@ export interface CommunicationPolicy {
 }
 
 /**
- * An application-defined kind of work. This is the M0 subset of the design: correlation,
- * tools, workspaces, `endOn`, actions, limits, hooks and spawning come in later milestones.
+ * An application-defined kind of work. A subset of the design: correlation, workspaces,
+ * `endOn`, limits, hooks, spawning and approvals come in later milestones.
  */
 export interface Playbook {
   id: string;
@@ -52,9 +53,21 @@ export interface Playbook {
 
   /** Natural language. Becomes part of the worker's system prompt. */
   instructions: string;
+  /**
+   * Host tools the worker gets, by name: tools passed to `createFramework({ tools })`. The
+   * protocol tools (`report`, `ack`, `handback`, `read`) are always there; don't list them.
+   */
+  tools?: string[];
 
   stages: Record<string, StageSpec>;
   initialStage: string;
+
+  /**
+   * What the worker may do without asking, per risk level. Default: `read` and `draft` run,
+   * `reversible` and `irreversible` are refused. Always the current playbook's policy, also
+   * for tickets started under an older version.
+   */
+  actions?: ActionPolicy;
 
   communication: CommunicationPolicy;
 }

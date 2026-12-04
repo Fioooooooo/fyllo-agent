@@ -262,6 +262,60 @@ describe('loopRuntime', () => {
     expect(events.at(-1)).toEqual({ type: 'turn.ended', session: 'worker:t1' });
   });
 
+  test("a tool gets the turn's signal, which interrupt aborts; an isError result stays an error", async () => {
+    const { runtime, model, types } = setup([{ toolCalls: [{ name: 'wait', args: {} }] }]);
+    const s = spec();
+    let started!: () => void;
+    const toolStarted = new Promise<void>((resolve) => {
+      started = resolve;
+    });
+    s.spec.tools.push(
+      {
+        name: 'wait',
+        description: 'Wait until aborted',
+        inputSchema: { type: 'object' },
+        invoke: (_args, options) =>
+          new Promise((resolve) => {
+            started();
+            options?.signal?.addEventListener('abort', () =>
+              resolve({ text: 'stopped waiting', isError: true }),
+            );
+          }),
+      },
+      {
+        name: 'missing',
+        description: 'Reports an error result',
+        inputSchema: { type: 'object' },
+        invoke: async () => ({ text: 'not found', isError: true }),
+      },
+    );
+    const handle = await runtime.openSession(s.spec);
+    await runtime.send(handle, { id: 'm1', text: 'go' }, 'queue');
+    await toolStarted;
+    await runtime.interrupt(handle);
+    await runtime.idle();
+    expect(types()).toEqual([
+      'turn.started',
+      'input.consumed',
+      'usage',
+      'tool:wait:false',
+      'turn.ended',
+    ]);
+    // The aborted turn made no further request; the next one sees the tool error.
+    expect(model.requests).toHaveLength(1);
+    model.script({ toolCalls: [{ name: 'missing', args: {} }] }, { text: 'ok' });
+    await runtime.send(handle, { id: 'm2', text: 'again' }, 'queue');
+    await runtime.idle();
+    const toolMessages = (n: number) =>
+      model.requests[n]?.messages.filter((m) => m.role === 'tool').map((m) => [m.text, m.isError]);
+    expect(toolMessages(1)).toEqual([['stopped waiting', true]]);
+    expect(toolMessages(2)).toEqual([
+      ['stopped waiting', true],
+      ['not found', true],
+    ]);
+    expect(types()).toContain('tool:missing:false');
+  });
+
   test('the model: SessionSpec.model wins; without any, openSession is refused', async () => {
     const model = scriptedModel([{ text: 'ok' }]);
     const runtime = loopRuntime(model, { model: MODEL });

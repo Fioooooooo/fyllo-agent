@@ -7,7 +7,8 @@ export type { Effect, EffectKind } from './core/effects.js';
 export { parseReportInput, reportInputSchema } from './core/report-input.js';
 export type { Changes, CoreConfig, Env, Reply, State, Transition } from './core/state.js';
 export { truncateWords } from './core/text.js';
-
+export type { ActionPolicy, Risk } from './domain/actions.js';
+export { DEFAULT_ACTIONS } from './domain/actions.js';
 export type {
   Actor,
   ActorKind,
@@ -88,11 +89,17 @@ export type {
   SessionHandle,
   SessionSpec,
   ToolBinding,
+  ToolCallOptions,
   ToolGuard,
   ToolResult,
 } from './spi/runtime.js';
 export { renderSections } from './spi/runtime.js';
 export type { OutboundMessage, SendResult, Source, SourceContext } from './spi/source.js';
+export type {
+  StandardJSONSchemaV1,
+  StandardSchemaV1,
+  StandardTypedV1,
+} from './spi/standard-schema.js';
 export type {
   DecisionQuery,
   DecisionRepo,
@@ -107,3 +114,5 @@ export type {
   Tx,
 } from './spi/store.js';
 export { decisionLimit } from './spi/store.js';
+export type { ToolContext, ToolDefinition, ToolInput, ToolInputIssue } from './spi/tools.js';
+export { toolInput } from './spi/tools.js';

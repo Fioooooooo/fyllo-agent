@@ -138,7 +138,7 @@ export function loopRuntime(client: ModelClient, options: LoopOptions = {}): Loo
         }
         if (response.toolCalls.length === 0) break;
         for (const call of response.toolCalls) {
-          session.transcript.push(await runTool(session, call));
+          session.transcript.push(await runTool(session, call, abort.signal));
         }
       }
     } catch (error) {
@@ -166,7 +166,11 @@ export function loopRuntime(client: ModelClient, options: LoopOptions = {}): Loo
     emit({ type: 'error', session: session.key, transient, message });
   }
 
-  async function runTool(session: Session, call: ModelToolCall): Promise<ModelMessage> {
+  async function runTool(
+    session: Session,
+    call: ModelToolCall,
+    signal: AbortSignal,
+  ): Promise<ModelMessage> {
     const { key, spec } = session;
     const result = (text: string, isError = false): ModelMessage => {
       const m: ModelMessage = { role: 'tool', toolCallId: call.id, toolName: call.name, text };
@@ -184,9 +188,10 @@ export function loopRuntime(client: ModelClient, options: LoopOptions = {}): Loo
       return result(`There is no tool '${call.name}'.`, true);
     }
     try {
-      const output = await binding.invoke(call.args);
-      emit({ type: 'tool.called', session: key, tool: call.name, ok: true });
-      return result(output.text);
+      const output = await binding.invoke(call.args, { signal });
+      const ok = output.isError !== true;
+      emit({ type: 'tool.called', session: key, tool: call.name, ok });
+      return result(output.text, !ok);
     } catch (error) {
       emit({ type: 'tool.called', session: key, tool: call.name, ok: false });
       return result(`The tool failed: ${errorMessage(error)}`, true);

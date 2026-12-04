@@ -245,7 +245,7 @@ interface SessionSpec {
   model?: { provider: string; id: string; effort?: string };   // omitted: the runtime's default
   system: PromptSection[];             // stable sections, assembled by the framework (see 04)
   context(): Promise<PromptSection[]>; // volatile sections (stage, policy): call before every model request
-  tools: ToolBinding[];                // host-side tools; invoke() runs in the framework process
+  tools: ToolBinding[];                // host-side tools; invoke(args, { signal }) runs in the framework process
   builtinTools: string[];              // subset of capabilities.builtinTools enabled for this session
   workspace?: WorkspaceHandle;         // cwd, env for builtin tools
   guard: ToolGuard;                    // MUST be called before every tool call, builtin or host-side
@@ -319,7 +319,7 @@ function loopRuntime(client: ModelClient, options?: { model?: ModelRef; maxSteps
 
 **Decision (v0.10): the M1 loop helper.**
 
-- Per turn: call `context()`, request one step, run the tool calls in order (guard first; a refused or unknown tool, or one that throws, becomes a tool result with `isError`), repeat until a step has no tool calls. `turn.ended` carries the last text.
+- Per turn: call `context()`, request one step, run the tool calls in order (guard first; a refused or unknown tool, one that throws, or a result with `isError` becomes a tool result with `isError`; `invoke` gets the turn's abort signal), repeat until a step has no tool calls. `turn.ended` carries the last text.
 - Steering: a `steer` message that arrives during a turn joins the conversation before the next request; a `queue` message starts the next turn. `input.consumed` is emitted when a message joins the conversation.
 - `usage` is emitted after every step. `maxSteps` (default 50) caps the steps of one turn; reaching it fails the turn with a permanent `error`.
 - Errors: a `PermanentError` from the client is permanent; anything else, and `finish: 'error'`, is transient. A failed turn emits `error` instead of `turn.ended`, and the session takes no more messages until the framework closes and reopens it. `interrupt` aborts the request and ends the turn normally.
@@ -417,6 +417,7 @@ interface ToolContext {
 
 interface ToolResult {
   text: string;                              // the framework caps it and adds a read pointer if cut
+  isError?: boolean;                         // the model sees a tool error, e.g. "file not found"
   data?: unknown;
   evidence?: { name: string; kind: 'text' | 'log' | 'url' | 'file'; value: string }[];
 }
@@ -429,8 +430,8 @@ interface ToolResult {
 **Decision (v0.16): one schema serves the model and the guard.** A tool's `input` implements both `StandardSchemaV1` (validation) and `StandardJSONSchemaV1` (conversion to JSON Schema), both from `@standard-schema/spec` 1.1, whose authors invite copying the types. There is no separate hand-written JSON Schema field, so the description the model sees and the validation that runs can't drift apart. What the framework does with it:
 
 1. **At startup**, `createFramework` converts every tool's input once: `input['~standard'].jsonSchema.input({ target: 'draft-07', libraryOptions: jsonSchemaOptions })`. The *input* schema is the right one for the model: a field with a default is optional there, and a transform is described by what it accepts. `draft-07` is the target every implementing library supports and the dialect AI SDK's tool schemas use. A tool whose input lacks the converter, or whose conversion throws (a `Date` field, a check the library can't express), makes `createFramework` refuse to start, naming the tool and the library's message. Failing at startup beats a model guessing arguments in production.
-2. **The runtime sees a `ToolBinding`**: the tool's name, description, the converted JSON Schema, and an `invoke` that runs the steps below. Rewriting a schema for one provider's dialect (`additionalProperties`, `$schema`, OpenAPI subsets) is the model client adapter's job, not core's.
-3. **On every call**, after the guard allows it, the framework awaits `input['~standard'].validate(args)`. On issues, the tool does not run; the model gets a tool error listing each issue's path and message, so it can correct itself. On success, `invoke` gets the validated value, and its result is capped and redacted ([04](04-engine.md#context-management), [05](05-safety.md#credentials)).
+2. **The runtime sees a `ToolBinding`**: the tool's name, description, the converted JSON Schema, and an `invoke(args, { signal })` that runs the steps below; `signal` is the turn's abort signal and becomes `ToolContext.signal`. Rewriting a schema for one provider's dialect (`additionalProperties`, `$schema`, OpenAPI subsets) is the model client adapter's job, not core's.
+3. **On every call**, the runtime calls the guard first; it checks that the tool is available to this session (the playbook names it, or its workspace brings it). Then the binding awaits `input['~standard'].validate(args)`. On issues, the tool does not run; the model gets a tool error (`isError`) listing each issue's path and message, so it can correct itself. On success, the binding computes the risk from the validated value (`risk(value)`; a function that throws or returns no risk level means `irreversible`) and applies the playbook's `ActionPolicy` ([03](03-playbooks.md#actions-and-approvals)): `deny` is a tool error with the reason. **Decision (v0.18):** the policy applies after validation, not in the guard, because a tool's risk depends on its validated arguments. Then `invoke` gets the validated value, and its result is capped and redacted ([04](04-engine.md#context-management), [05](05-safety.md#credentials)).
 4. **What is stored is the raw JSON arguments**, not the validated value (which may hold Dates or class instances): the guard's view, the ticket ledger, and an Approval's stored call ([03](03-playbooks.md#actions-and-approvals)), which is validated again just before the framework executes it.
 
 Some things a schema checks can't be expressed in JSON Schema. Libraries differ: Zod and ArkType leave a custom check out of the converted schema, Valibot throws unless `jsonSchemaOptions: { errorMode: 'ignore' }`, and ArkType turns a `Date` into an empty schema. Validation still enforces all of it; the tool's `description` should tell the model about constraints the schema can't show. `toolInput()` serves applications without a schema library and Fyllo's own tool packages, which stay free of dependencies. Protocol tools keep their hand-written schemas inside core.

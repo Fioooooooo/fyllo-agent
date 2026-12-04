@@ -2,7 +2,7 @@
 
 A playbook defines one kind of work: what starts it, what the worker is told, and the milestones (stages) the work must pass. The rules in a playbook are enforced in code; only `instructions` is free text for the model.
 
-> **Status (M2):** this page covers the fields available today. Correlation, tools, workspaces, `endOn`, actions and approvals, limits, hooks and child tickets are added in later milestones.
+> **Status (M3, in progress):** this page covers the fields available today. Correlation, workspaces, `endOn`, approvals, limits, hooks and child tickets are added in later milestones.
 
 ## A complete example
 
@@ -109,7 +109,30 @@ Keep stages coarse: 3–6 per playbook.
 - a terminal stage has `next` stages, or a non-terminal stage has none;
 - no terminal stage is reachable from `initialStage`;
 - `version` is not a positive integer, `maxWords` is not a positive integer, or `ack: 'template'` has no `ackTemplate`;
-- two playbooks share an `id` (checked by `createFramework` only).
+- `tools` holds a malformed tool name, a protocol tool (`report`, `ack`, `handback`, `read`) or a name twice;
+- `actions` misses a level or uses a value not allowed yet (see [Tools and actions](#tools-and-actions));
+- two playbooks share an `id`, or `tools` names a tool that isn't registered with `createFramework({ tools })` (both checked by `createFramework` only).
+
+## Tools and actions
+
+`tools` lists, by name, the host tools the worker gets besides the protocol tools. Register the tools themselves with `createFramework({ tools })`. `actions` says what the worker may do without asking, per risk level:
+
+```ts
+definePlaybook({
+  // …
+  tools: ['tracker_issue_read', 'tracker_issue_comment'],
+  actions: { read: 'auto', draft: 'auto', reversible: 'deny', irreversible: 'deny' },   // the default
+});
+```
+
+| Level | Allowed values now |
+|---|---|
+| `read` | `'auto'` |
+| `draft` | `'auto'` |
+| `reversible` | `'auto'` or `'deny'` |
+| `irreversible` | `'deny'` |
+
+Without `actions`, a playbook gets the default above: its workers may create what a person reviews, nothing that changes live state. A refused call never runs; the worker gets the reason as the tool result. `'approve'` is not available yet, and a playbook that uses it is refused at startup. `actions` always comes from your current configuration, also for tickets accepted under an older `version`. How to define tools and choose their risk: [Giving workers tools](giving-workers-tools.md).
 
 ## Talking to people
 
@@ -132,6 +155,8 @@ A message is never posted twice: if the same text (after the `maxWords` cut, ign
 ## What the worker sees
 
 The worker's system prompt has the framework's base rules, your team section (`createFramework({ prompt: { team } })`), and then the playbook: its `description`, `instructions`, every stage with its next stages and required evidence, the word limit and the ack policy. Before every model request the framework adds the current stage, the stages allowed next with the evidence each still needs, and who asked for the work.
+
+Its tools are the protocol tools and the tools in `tools`, each with its name, `description` and input schema. Name the tools in `instructions` where the order of work matters ("read the issue with `tracker_issue_read` first").
 
 So `instructions` doesn't need to repeat the stage map or the evidence rules. Use it for what the stages can't say: how to do the work, what to check, what a good result looks like, and when to give up.
 

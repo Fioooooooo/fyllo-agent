@@ -167,7 +167,7 @@ Because of rule 1, "stage" is reliable data. The panel shows "bugfix #123: repro
 
 ## Actions and approvals
 
-Every host-side tool has a risk level ([02](02-spi.md), [05](05-safety.md)). When a worker calls a tool, the guard applies the playbook's `ActionPolicy`:
+Every host-side tool has a risk level ([02](02-spi.md), [05](05-safety.md)). When a worker calls a tool, the framework validates the arguments, asks the tool for the risk of exactly these arguments, and applies the playbook's `ActionPolicy` (after the guard has checked that the tool is available, [02](02-spi.md#tools)). Protocol tools have no risk level and no policy:
 
 | Policy | What happens |
 |---|---|

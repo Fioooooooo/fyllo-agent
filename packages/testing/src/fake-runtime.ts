@@ -246,7 +246,7 @@ export function fakeRuntime(options: FakeRuntimeOptions = {}): FakeRuntime {
     try {
       if (!binding) throw new Error(`no tool '${tool}' in this session`);
       const result = await binding.invoke(args);
-      emit({ type: 'tool.called', session: session.key, tool, ok: true });
+      emit({ type: 'tool.called', session: session.key, tool, ok: result.isError !== true });
       return { tool, args, allowed: true, result };
     } catch (error) {
       emit({ type: 'tool.called', session: session.key, tool, ok: false });

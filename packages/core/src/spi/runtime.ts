@@ -129,13 +129,24 @@ export interface ToolBinding {
   description: string;
   /** JSON Schema of the arguments, for the model. */
   inputSchema: JsonSchema;
-  /** Runs in the framework process. Validates `args` itself. */
-  invoke(args: unknown): Promise<ToolResult>;
+  /**
+   * Runs in the framework process and validates `args` itself. Call it after the guard allows
+   * the call. Pass the turn's abort signal, so the tool stops when the turn is interrupted.
+   * Invalid arguments and refusals come back as a result with `isError`, not as an exception.
+   */
+  invoke(args: unknown, options?: ToolCallOptions): Promise<ToolResult>;
+}
+
+export interface ToolCallOptions {
+  /** Aborts when the turn is interrupted or the session closes. */
+  signal?: AbortSignal;
 }
 
 export interface ToolResult {
   /** For the model. */
   text: string;
+  /** The model sees the result as a tool error, e.g. invalid arguments or "file not found". */
+  isError?: boolean;
   data?: unknown;
   evidence?: EvidenceInput[];
 }

@@ -6,7 +6,7 @@ import type { Disposable, SourceId, TicketId, TriggerId } from '../domain/common
 import type { DispositionRecord, DomainEvent } from '../domain/events.js';
 import type { Gate } from '../domain/gate.js';
 import type { Playbook } from '../domain/playbook.js';
-import type { Decision } from '../domain/ticket.js';
+import { type Decision, ticketInfo } from '../domain/ticket.js';
 import type { Trigger } from '../domain/trigger.js';
 import { validatePlaybooks } from '../domain/validate-playbook.js';
 import { PermanentError, TransientError } from '../spi/errors.js';
@@ -17,16 +17,19 @@ import type {
   ModelRef,
   RuntimeEvent,
   SessionSpec,
+  ToolBinding,
   ToolGuard,
 } from '../spi/runtime.js';
 import type { Source } from '../spi/source.js';
 import type { DecisionQuery, KeyValue, Lease, Store, StoredEffect } from '../spi/store.js';
+import type { ToolDefinition } from '../spi/tools.js';
 import { createDispatcher, type Dispatcher, type EffectOutcome } from './dispatcher.js';
 import { ulid } from './ids.js';
 import { loadState } from './load.js';
 import { assignmentCard, inputMessage, workerContext, workerSystem } from './prompt.js';
 import { ackTool, handbackTool, reportTool } from './protocol.js';
 import { readTool } from './read.js';
+import { actionsOf, bindTool, prepareTools } from './tools.js';
 
 export interface FrameworkOptions {
   store: Store;
@@ -34,6 +37,12 @@ export interface FrameworkOptions {
   sources: Source[];
   gate: Gate;
   playbooks: Playbook[];
+  /**
+   * Host tools: the application's own and those of Fyllo's packages. A playbook gives them to
+   * its workers by name (`Playbook.tools`). Checked at startup: names, duplicates, and that
+   * every input converts to JSON Schema.
+   */
+  tools?: ToolDefinition[];
   /** Model per role. Omitted: the runtime's default. */
   roles?: { worker?: { model?: ModelRef } };
   /** Application parts of the agents' system prompts (design 04, "Prompt assembly"). */
@@ -113,8 +122,10 @@ export interface Framework {
  * tickets recover on start. Not yet: the router.
  */
 export function createFramework(options: FrameworkOptions): Framework {
+  const hostTools = prepareTools(options.tools ?? [], options.playbooks);
   const problems = [
     ...validatePlaybooks(options.playbooks),
+    ...hostTools.problems,
     ...duplicateSourceIds(options.sources),
   ];
   if (problems.length > 0) {
@@ -241,7 +252,7 @@ export function createFramework(options: FrameworkOptions): Framework {
       if (!playbook)
         throw new PermanentError(`playbook '${ticket.mandate.playbook}' is not configured`);
 
-      const tools = [
+      const tools: ToolBinding[] = [
         reportTool(async (report) => {
           const t = await submit({ type: 'WorkerReported', ticket: ticket.id, report });
           return t.reply;
@@ -265,6 +276,19 @@ export function createFramework(options: FrameworkOptions): Framework {
             });
           }),
         ),
+        ...(playbook.tools ?? []).map((name) => {
+          const tool = hostTools.tools.get(name);
+          if (!tool) throw new PermanentError(`tool '${name}' is not configured`);
+          return bindTool(tool, {
+            async ticket() {
+              const current = await store.transaction((tx) => tx.tickets.get(ticket.id));
+              return ticketInfo(current ?? ticket);
+            },
+            // Guardrails follow the current playbook, also for tickets of an older version.
+            actions: () => actionsOf(config.playbooks.get(playbook.id) ?? playbook),
+            log,
+          });
+        }),
       ];
       const spec: SessionSpec = {
         key: assignment.session,

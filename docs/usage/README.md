@@ -8,7 +8,7 @@ These docs are written for developers and for their coding agents. They ship ins
 Read node_modules/@fyllo-agent/core/docs/README.md and follow it when building with Fyllo.
 ```
 
-**Status:** milestone M2 (GitHub issues and `observe` mode); v1 (`0.1.0`) is the goal, and the API may change until then. M1's checks against a live model and a real PostgreSQL server are still pending. Available: the engine with durable stores on SQLite and Postgres, one active engine per store (lease), crash recovery, retried effects, the worker protocol tools, prompt assembly, the model loop (`loopRuntime`), a model client for AI SDK (`@fyllo-agent/runtime-ai-sdk`), `definePlaybook`, decision listing (`fyllo.decisions`), and a Source for GitHub issues (`@fyllo-agent/source-github`). Not yet: tools and workspaces, the router, the full ticket lifecycle (`endOn`, limits, resume), correlation and hooks, approvals. A panel comes after v1. Pages are added here as each milestone adds features.
+**Status:** milestone M3 (tools and workspaces) in progress; v1 (`0.1.0`) is the goal, and the API may change until then. M1's checks against a live model and a real PostgreSQL server are still pending. Available: the engine with durable stores on SQLite and Postgres, one active engine per store (lease), crash recovery, retried effects, the worker protocol tools, prompt assembly, the model loop (`loopRuntime`), a model client for AI SDK (`@fyllo-agent/runtime-ai-sdk`), `definePlaybook`, decision listing (`fyllo.decisions`), a Source for GitHub issues (`@fyllo-agent/source-github`), and host tools with input schemas, risk levels and a playbook's `actions`. Not yet: workspaces, capped tool results, secret redaction, the router, the full ticket lifecycle (`endOn`, limits, resume), correlation and hooks, approvals. A panel comes after v1. Pages are added here as each milestone adds features.
 
 ## What you build, and what Fyllo does
 
@@ -34,7 +34,7 @@ In reading order. Guides without a link are planned.
 | Connecting a system | Write a Source for a system Fyllo doesn't support yet |
 | [Writing a playbook](writing-a-playbook.md) | Matching, stages, evidence, approvals, hooks, limits; `observe` before `auto` |
 | [Connecting GitHub](connecting-github.md) | `@fyllo-agent/source-github`: identity, configuration, what reaches playbooks, webhooks, reviewing `observe` mode, an example bug-fix playbook |
-| Giving workers tools | Host-side tools, risk levels, and why credentials stay out of the model |
+| [Giving workers tools](giving-workers-tools.md) | Host-side tools: defining one, input schemas (Zod, ArkType, Valibot, `toolInput`), risk levels and `actions`, naming, testing. Workspaces and their tools are still to come |
 | [Choosing a model](choosing-a-model.md) | Configure `runtime-ai-sdk` for a provider or an internal gateway; caching; failures; testing without tokens |
 | [Testing your application](testing.md) | Scenario tests with `@fyllo-agent/testing`, without tokens |
 | [Installing a build](installing-a-build.md) | Install a pinned build of Fyllo from tarballs, without a registry; update it |
@@ -44,11 +44,11 @@ In reading order. Guides without a link are planned.
 
 | Page | Covers |
 |---|---|
-| [`@fyllo-agent/core`](reference/core.md) | `createFramework`, `definePlaybook`, the `Source`, `AgentRuntime`, `ModelClient`, `Store` and `Observer` interfaces, `loopRuntime`, domain types, `allowlistGate`, `validatePlaybooks`, the engine core |
+| [`@fyllo-agent/core`](reference/core.md) | `createFramework`, `definePlaybook`, `ToolDefinition` and `toolInput`, the `Source`, `AgentRuntime`, `ModelClient`, `Store` and `Observer` interfaces, `loopRuntime`, domain types, `allowlistGate`, `validatePlaybooks`, the engine core |
 | [`@fyllo-agent/runtime-ai-sdk`](reference/runtime-ai-sdk.md) | `aiSdkClient`: a `ModelClient` for any AI SDK provider |
 | [`@fyllo-agent/source-github`](reference/source-github.md) | `githubSource`: GitHub issues as Triggers, messages as comments; `fakeGitHub` for tests |
 | [`@fyllo-agent/store-postgres`](reference/store-postgres.md) | `postgresStore`: the Store on PostgreSQL for production and several machines |
 | [`@fyllo-agent/store-sqlite`](reference/store-sqlite.md) | `sqliteStore`: the Store on `node:sqlite` for one machine |
 | [`@fyllo-agent/testing`](reference/testing.md) | `createHarness`, `fakeRuntime`, `scriptedModel`, `cliSource`, `echoPlaybook`, `memoryStore`, the store and model client contract suites |
 
-Planned: `WorkspaceProvider`, `ToolDefinition`.
+Planned: `WorkspaceProvider`.

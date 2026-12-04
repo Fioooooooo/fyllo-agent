@@ -21,6 +21,7 @@ const fyllo = createFramework({
   sources: [chat],             // Source[]: ids must be unique
   gate: allowlistGate({ chat: { humans: ['alice'] } }),
   playbooks: [echo],
+  tools: [trackerIssueRead],   // optional; ToolDefinition[]: host tools that playbooks name
   roles: { worker: { model: { provider: 'gateway', id: 'some-model' } } },   // optional
   prompt: { team: '# Team\nWrite in plain English. Link the PR in every result.' },   // optional
   observers: [{ on: (event) => console.log(event.type) }],                   // optional
@@ -44,7 +45,7 @@ await fyllo.stop();    // stops Sources, waits for queued work, releases the lea
 fyllo.lost.then(() => process.exit(1));   // another engine took over: exit and restart
 ```
 
-`createFramework` throws when `validatePlaybooks` reports problems or two Sources share an id.
+`createFramework` throws when `validatePlaybooks` reports problems, two Sources share an id, a tool fails its checks (name, duplicates, input conversion; see [Tools](#tools)), or a playbook names a tool that isn't in `tools`.
 
 **One active engine.** Several processes may run the same application against one store, for example an active engine and a standby. `start()` takes the store's engine lease (`lease.name`, default `'engine'`) and waits while another engine holds it, so a standby waits inside `start()`; while it waits, the process stays alive. The active engine renews the lease every `ttlMs / 3`. If it dies, a standby takes over within `ttlMs` (default 15 s).
 
@@ -215,7 +216,7 @@ const gate = allowlistGate({
 
 ## Playbooks
 
-`Playbook`, `StageSpec`, `Match`, `PlaybookMode`, `Priority`, `CommunicationPolicy`: see [Writing a playbook](../writing-a-playbook.md).
+`Playbook`, `StageSpec`, `Match`, `PlaybookMode`, `Priority`, `CommunicationPolicy`, `ActionPolicy`: see [Writing a playbook](../writing-a-playbook.md). `DEFAULT_ACTIONS` is the policy of a playbook without `actions`: `{ read: 'auto', draft: 'auto', reversible: 'deny', irreversible: 'deny' }`.
 
 ### `definePlaybook(playbook)`
 
@@ -223,7 +224,43 @@ Returns `playbook` unchanged, typed as a `Playbook`. Throws an `Error` listing e
 
 ### `validatePlaybooks(playbooks): string[]`
 
-Returns one message per problem (empty when valid). `createFramework` runs it and refuses to start on errors; call it yourself in a unit test to catch mistakes early.
+Returns one message per problem (empty when valid). `createFramework` runs it and refuses to start on errors; call it yourself in a unit test to catch mistakes early. It checks each playbook on its own; that every tool a playbook names is registered is checked by `createFramework`.
+
+## Tools
+
+Guide: [Giving workers tools](../giving-workers-tools.md).
+
+### `ToolDefinition<A>`
+
+```ts
+interface ToolDefinition<A = any> {
+  name: string;                                // ^[a-zA-Z0-9_-]{1,64}$; unique, protocol tool names taken
+  description: string;                         // for the model
+  input: ToolInput<A>;                         // Standard Schema + Standard JSON Schema
+  jsonSchemaOptions?: Record<string, unknown>; // `libraryOptions` for the JSON Schema conversion
+  risk: Risk | ((args: A) => Risk);            // from the validated arguments; throws or no level → 'irreversible'
+  invoke(args: A, ctx: ToolContext): Promise<ToolResult>;
+}
+
+type Risk = 'read' | 'draft' | 'reversible' | 'irreversible';
+type ToolInput<A> = StandardSchemaV1<unknown, A> & StandardJSONSchemaV1<unknown, A>;
+
+interface ToolContext { ticket: TicketInfo; signal: AbortSignal; log: Logger }
+interface ToolResult {
+  text: string;
+  isError?: boolean;
+  data?: unknown;
+  evidence?: { name: string; kind: 'text' | 'log' | 'url' | 'file'; value: string }[];   // not used yet
+}
+```
+
+Each call: the session's guard checks the playbook names the tool → `input['~standard'].validate(args)` (issues go back to the model as a tool error, with paths) → the risk from the validated value → the playbook's `actions` (`deny` is a tool error) → `invoke(value, ctx)`. `createFramework` converts each input once at startup with `jsonSchema.input({ target: 'draft-07', libraryOptions: jsonSchemaOptions })` and refuses to start when that throws.
+
+`StandardSchemaV1`, `StandardJSONSchemaV1` and `StandardTypedV1` are exported as types, copied from `@standard-schema/spec` 1.1.0 (MIT), so `@fyllo-agent/core` needs no dependency for them.
+
+### `toolInput<A>({ jsonSchema, validate }): ToolInput<A>`
+
+A tool input without a schema library. `jsonSchema` is a draft-07 JSON Schema for the model; `validate(value)` returns `{ value }` or `{ issues: [{ message, path? }] }` (`ToolInputIssue`). Conversion to any target other than `draft-07` throws.
 
 ## Interfaces you implement
 
@@ -286,7 +323,7 @@ interface SessionSpec {
   model?: ModelRef;            // { provider, id, effort? }; omitted → the runtime's default
   system: PromptSection[];     // stable sections, in order: { name, text }
   context(): Promise<PromptSection[]>;   // volatile sections: call before every model request
-  tools: ToolBinding[];        // { name, description, inputSchema, invoke(args) → ToolResult }
+  tools: ToolBinding[];        // { name, description, inputSchema, invoke(args, { signal }) → ToolResult }
   builtinTools: string[];
   guard: ToolGuard;            // call before EVERY tool call; run the tool only on { allow: true }
 }

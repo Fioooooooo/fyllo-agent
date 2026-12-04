@@ -1,8 +1,10 @@
+import { actionPolicyProblems, PROTOCOL_TOOLS, toolNameProblem } from './actions.js';
 import type { Playbook } from './playbook.js';
 
 /**
- * Checks playbooks the way `createFramework` does at startup. Returns one message per problem;
- * an empty array means the playbooks are valid.
+ * Checks playbooks the way `createFramework` does at startup, except for what needs the rest
+ * of the configuration (that every tool a playbook names exists). Returns one message per
+ * problem; an empty array means the playbooks are valid.
  */
 export function validatePlaybooks(playbooks: readonly Playbook[]): string[] {
   const errors: string[] = [];
@@ -48,6 +50,22 @@ function validatePlaybook(playbook: Playbook): string[] {
   if (communication.ack === 'template' && !communication.ackTemplate) {
     errors.push("communication.ack is 'template' but ackTemplate is missing");
   }
+
+  if (playbook.tools !== undefined) {
+    if (!Array.isArray(playbook.tools)) errors.push('tools must be an array of tool names');
+    else {
+      const seen = new Set<string>();
+      for (const name of playbook.tools) {
+        const problem = toolNameProblem(name);
+        if (problem) errors.push(`tools: '${String(name)}': ${problem}`);
+        else if (PROTOCOL_TOOLS.includes(name)) {
+          errors.push(`tools: '${name}' is a protocol tool; every worker has it already`);
+        } else if (seen.has(name)) errors.push(`tools: '${name}' is listed twice`);
+        seen.add(name);
+      }
+    }
+  }
+  if (playbook.actions !== undefined) errors.push(...actionPolicyProblems(playbook.actions));
   return errors;
 }
 
