@@ -16,6 +16,7 @@ import {
   type Thread,
   type Ticket,
   type TicketRepo,
+  type ToolCall,
   type Trigger,
   type Tx,
 } from '@fyllo-agent/core';
@@ -388,6 +389,7 @@ function queries(schema: string) {
       tickets: tickets(client),
       decisions: decisions(client),
       dispositions: docRepo<DispositionRecord>(client, 'disposition_doc'),
+      toolCalls: docRepo<ToolCall>(client, 'tool_call_doc'),
       effects: effects(client),
       kv: kv(client),
     }),

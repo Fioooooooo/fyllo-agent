@@ -2,10 +2,12 @@
 import type { Command } from '../core/commands.js';
 import { decide } from '../core/decide.js';
 import type { Env, State, Transition } from '../core/state.js';
+import type { Risk } from '../domain/actions.js';
 import type { Actor } from '../domain/common.js';
 import type { Playbook } from '../domain/playbook.js';
 import type { Trigger } from '../domain/trigger.js';
 import { allowlistGate } from '../gates/allowlist.js';
+import type { ToolCallEnd, ToolLedger } from '../shell/tools.js';
 
 export const T0 = new Date('2026-12-01T09:00:00Z');
 
@@ -117,4 +119,20 @@ export function run(state: State, commands: Command[], env: Env = testEnv()) {
 export function receiveCmd(text: string, overrides: Partial<Trigger> = {}): Command {
   const { source, receivedAt: _, ...t } = trigger({ text, ...overrides });
   return { type: 'Receive', source, trigger: t };
+}
+
+/** A tool call ledger in memory, for binding tests: what `start` and `end` received. */
+export function recordingLedger() {
+  const calls: { n: number; tool: string; args: unknown; risk?: Risk; ended?: ToolCallEnd }[] = [];
+  const ledger: ToolLedger = {
+    async start(tool, args, risk) {
+      calls.push({ n: calls.length + 1, tool, args, ...(risk ? { risk } : {}) });
+      return calls.length;
+    },
+    async end(n, ended) {
+      const call = calls[n - 1];
+      if (call) call.ended = ended;
+    },
+  };
+  return { calls, ledger };
 }

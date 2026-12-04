@@ -11,6 +11,7 @@ Test helpers for Fyllo applications: run your Sources, playbooks and Gate end to
 ```ts
 const h = await createHarness({
   playbooks: [myPlaybook],          // required
+  tools: [myTool],                  // optional: host tools, as in createFramework
   scripts: [[turn1, turn2]],        // optional: worker scripts in session-open order
   capabilities: { steer: false },   // optional: fake runtime capabilities
   allow: { humans: ['me'] },        // optional: CLI allowlist (default: 'me' is allowed)
@@ -156,7 +157,7 @@ import { memoryStore } from '@fyllo-agent/testing';
 
 const store = memoryStore();                 // options: { clock?: () => Date } for lease expiry
 // … run the framework …
-const { triggers, threads, tickets, decisions, effects } = store.snapshot();
+const { triggers, threads, tickets, decisions, dispositions, toolCalls, effects } = store.snapshot();
 
 const second = store.connect();              // another handle on the same data, like a second process
 ```
@@ -169,7 +170,7 @@ const second = store.connect();              // another handle on the same data,
 
 ### `storeContract(name, create)`
 
-`storeContract(name, create)` registers the Vitest tests every `Store` must pass: document round trips with Dates, rollback, refused non-JSON documents, `listOpen`, the effect queue rules, and the lease with fencing. Run it from the test files of a store package. `vitest` is a peer dependency of this entry point.
+`storeContract(name, create)` registers the Vitest tests every `Store` must pass: document round trips with Dates, rollback, refused non-JSON documents, tool call records, `listOpen`, the effect queue rules, and the lease with fencing. Run it from the test files of a store package. `vitest` is a peer dependency of this entry point.
 
 ```ts
 import { storeContract } from '@fyllo-agent/testing/contract';

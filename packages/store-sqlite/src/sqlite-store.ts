@@ -16,6 +16,7 @@ import {
   type Thread,
   type Ticket,
   type TicketRepo,
+  type ToolCall,
   type Trigger,
   type Tx,
 } from '@fyllo-agent/core';
@@ -278,6 +279,7 @@ function queries(db: DatabaseSync) {
     tickets,
     decisions,
     dispositions: docRepo<DispositionRecord>('disposition_doc'),
+    toolCalls: docRepo<ToolCall>('tool_call_doc'),
     kv: {
       async get<T>(key: string) {
         const row = kvGet.get(key) as { value: string } | undefined;

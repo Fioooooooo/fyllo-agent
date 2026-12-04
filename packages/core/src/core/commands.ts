@@ -1,5 +1,7 @@
+import type { Risk } from '../domain/actions.js';
 import type { SourceId, TicketId, TriggerId } from '../domain/common.js';
 import type { ReportInput } from '../domain/ticket.js';
+import type { ToolCall, ToolCallOutcome } from '../domain/tool-call.js';
 import type { TriggerInput } from '../domain/trigger.js';
 
 /** Everything that can change the engine's state. Processed one at a time. */
@@ -37,6 +39,23 @@ export type Command =
   | { type: 'Recover'; ticket: TicketId }
   /** The Source accepted a message of the ticket (`OutboundMessage.id`). */
   | { type: 'MessageSent'; ticket: TicketId; message: string; sourceMessageId: string }
+  /**
+   * A host tool call starts: number it and record its raw arguments, and its risk once the
+   * arguments were classified. Sent right before the tool runs (or before a refusal is recorded).
+   */
+  | { type: 'ToolCallStarted'; ticket: TicketId; tool: string; args: unknown; risk?: Risk }
+  /** The host tool call `n` is over. The core cuts `text` for storage and records the length. */
+  | {
+      type: 'ToolCallEnded';
+      ticket: TicketId;
+      n: number;
+      outcome: Exclude<ToolCallOutcome, 'running' | 'interrupted'>;
+      risk?: Risk;
+      args: unknown;
+      issues?: ToolCall['issues'];
+      text?: string;
+      data?: unknown;
+    }
   /** An effect recorded by `EffectFailed` has since succeeded. */
   | { type: 'EffectRecovered'; ticket: TicketId; effect: { kind: string; key: string } };
 

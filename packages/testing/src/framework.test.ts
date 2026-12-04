@@ -66,7 +66,15 @@ describe('createFramework', () => {
     });
     expect(src.sent.map((m) => m.text)).toEqual(['On it: !echo hi']);
     expect(store.snapshot().effects).toEqual([]);
-    expect(events.map((e) => e.type)).toEqual(['ticket.created', 'trigger.disposed']);
+    // The refused 'shell' call is in the tool call ledger.
+    expect(events.map((e) => e.type)).toEqual([
+      'ticket.created',
+      'trigger.disposed',
+      'tool.called',
+    ]);
+    expect(store.snapshot().tickets[0]?.toolCalls).toMatchObject([
+      { n: 1, tool: 'shell', outcome: 'unavailable' },
+    ]);
   });
 
   test('the report tool submits WorkerReported and answers the worker', async () => {

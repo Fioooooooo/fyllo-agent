@@ -155,6 +155,39 @@ export function storeContract(name: string, create: () => Promise<StoreUnderTest
         });
       });
 
+      test('tool call records: stored by id, replaced whole by put, rolled back with the transaction', async () => {
+        const store = await open();
+        const started = {
+          id: 't1/1',
+          ticket: 't1',
+          n: 1,
+          tool: 'logs_query',
+          args: { q: 'error', since: '2026-12-01', nested: [1, { deep: true }] },
+        };
+        const ended = {
+          ...started,
+          issues: [{ message: 'too wide', path: 'since' }],
+          text: `${'x'.repeat(100_000)}é漢字`,
+          data: { rows: 3, at: T0 },
+        };
+        await store.transaction((tx) => tx.toolCalls.put(started));
+        expect(await store.transaction((tx) => tx.toolCalls.get('t1/1'))).toEqual(started);
+        await store.transaction((tx) => tx.toolCalls.put(ended));
+        await store.transaction((tx) => tx.toolCalls.put({ ...started, id: 't1/2', n: 2 }));
+        await store.transaction(async (tx) => {
+          expect(await tx.toolCalls.get('t1/1')).toEqual(ended);
+          expect(await tx.toolCalls.get('t1/2')).toMatchObject({ n: 2 });
+          expect(await tx.toolCalls.get('t2/1')).toBeUndefined();
+        });
+        await expect(
+          store.transaction(async (tx) => {
+            await tx.toolCalls.put({ ...started, id: 't1/3', n: 3 });
+            throw new Error('abort');
+          }),
+        ).rejects.toThrow('abort');
+        expect(await store.transaction((tx) => tx.toolCalls.get('t1/3'))).toBeUndefined();
+      });
+
       test('another handle sees committed data', async () => {
         const a = await open();
         const b = await open();
@@ -502,6 +535,7 @@ function ticket(id: string, status: Ticket['status'], createdAt: Date): Ticket {
     evidence: [],
     messages: [],
     effectFailures: [],
+    toolCalls: [],
     createdAt,
   };
 }

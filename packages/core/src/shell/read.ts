@@ -1,5 +1,6 @@
 import type { ThreadRef, TriggerId } from '../domain/common.js';
 import type { Ticket } from '../domain/ticket.js';
+import { type ToolCall, toolCallId } from '../domain/tool-call.js';
 import type { Thread, Trigger } from '../domain/trigger.js';
 import type { ToolBinding } from '../spi/runtime.js';
 
@@ -14,6 +15,8 @@ export const READ_TEXT_MAX = 20_000;
 export const READ_ITEMS_LIMIT = 20;
 export const READ_ITEMS_MAX = 50;
 const ITEM_PREVIEW_CHARS = 300;
+/** Tool calls listed in `ticket/<id>`, the latest. */
+const TOOL_CALLS_SHOWN = 20;
 
 export interface ReadRequest {
   resource: string;
@@ -26,6 +29,8 @@ export interface ReadScope {
   ticket: Ticket;
   trigger(id: TriggerId): Promise<Trigger | undefined>;
   thread(ref: ThreadRef): Promise<Thread | undefined>;
+  /** A full tool call record by `<ticketId>/<n>`. */
+  toolCall(id: string): Promise<ToolCall | undefined>;
 }
 
 export type ReadPage =
@@ -75,6 +80,32 @@ export async function resolveRead(scope: ReadScope, request: ReadRequest): Promi
     return item ? textPage(resource, item.value, request) : notFound();
   }
 
+  const tool = /^ticket\/([^/]+)\/tool\/(.+)$/.exec(resource);
+  if (tool) {
+    if (tool[1] !== ticket.id || !/^[1-9][0-9]*$/.test(tool[2] as string)) return notFound();
+    const n = Number(tool[2]);
+    const entry = ticket.toolCalls.find((e) => e.n === n);
+    const record = entry && (await scope.toolCall(toolCallId(ticket.id, n)));
+    if (!entry || !record) return notFound();
+    const header = {
+      n,
+      tool: entry.tool,
+      risk: entry.risk,
+      outcome: entry.outcome,
+      at: entry.at,
+      durationMs: entry.durationMs,
+      args: record.args,
+      issues: record.issues,
+      chars: entry.chars,
+    };
+    const text = record.text ?? '';
+    const cut =
+      entry.chars !== undefined && entry.chars > text.length
+        ? `\n\n[The stored result ends here: ${text.length} of ${entry.chars} characters were kept.]`
+        : '';
+    return textPage(resource, `${JSON.stringify(header, null, 2)}\n\n${text}${cut}`, request);
+  }
+
   const own = /^ticket\/([^/]+)$/.exec(resource);
   if (own) {
     return own[1] === ticket.id
@@ -103,7 +134,7 @@ export async function resolveRead(scope: ReadScope, request: ReadRequest): Promi
     resource,
     error: 'invalid',
     message:
-      "Unknown resource. Use 'ticket/<id>', 'ticket/<id>/evidence/<name>', 'trigger/<id>' or 'thread/<ref>'.",
+      "Unknown resource. Use 'ticket/<id>', 'ticket/<id>/evidence/<name>', 'ticket/<id>/tool/<n>', 'trigger/<id>' or 'thread/<ref>'.",
   };
 }
 
@@ -141,6 +172,15 @@ function ticketSummary(ticket: Ticket) {
       chars: e.value.length,
       read: `ticket/${ticket.id}/evidence/${e.name}`,
     })),
+    toolCalls: {
+      total: ticket.toolCalls.length,
+      latest: ticket.toolCalls.slice(-TOOL_CALLS_SHOWN).map((e) => ({
+        n: e.n,
+        tool: e.tool,
+        outcome: e.outcome,
+        read: `ticket/${ticket.id}/tool/${e.n}`,
+      })),
+    },
     messages: ticket.messages.map((m) => ({
       to: `${m.to.source}:${m.to.target}`,
       text: m.text,
@@ -205,7 +245,7 @@ const readInputSchema = {
     resource: {
       type: 'string',
       description:
-        "A read pointer: 'ticket/<id>', 'ticket/<id>/evidence/<name>', 'trigger/<id>' or 'thread/<ref>'.",
+        "A read pointer: 'ticket/<id>', 'ticket/<id>/evidence/<name>', 'ticket/<id>/tool/<n>', 'trigger/<id>' or 'thread/<ref>'.",
     },
     offset: {
       type: 'integer',
@@ -230,7 +270,7 @@ export function readTool(
   return {
     name: 'read',
     description:
-      'Read what your card and Inputs only preview: a whole Trigger, a Thread of messages, a piece of evidence, or your Ticket. Pass a read pointer; long results come in pages (use `next` as the next offset).',
+      'Read what your card, Inputs and tool results only preview: a whole Trigger, a Thread of messages, a piece of evidence, a whole tool result, or your Ticket. Pass a read pointer; long results come in pages (use `next` as the next offset).',
     inputSchema: readInputSchema,
     async invoke(args) {
       const request = parseReadRequest(args);

@@ -57,4 +57,7 @@ export const migrations: readonly string[] = [
 
   create table kv (key text primary key, value text not null) strict;
   `,
+  `
+  create table tool_call_doc (id text primary key, doc text not null) strict;
+  `,
 ];

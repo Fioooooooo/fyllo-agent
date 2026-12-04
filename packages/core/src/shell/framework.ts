@@ -29,7 +29,7 @@ import { loadState } from './load.js';
 import { assignmentCard, inputMessage, workerContext, workerSystem } from './prompt.js';
 import { ackTool, handbackTool, reportTool } from './protocol.js';
 import { readTool } from './read.js';
-import { actionsOf, bindTool, prepareTools } from './tools.js';
+import { actionsOf, bindTool, prepareTools, type ToolLedger } from './tools.js';
 
 export interface FrameworkOptions {
   store: Store;
@@ -185,6 +185,7 @@ export function createFramework(options: FrameworkOptions): Framework {
       for (const doc of t.changes.tickets) await tx.tickets.put(doc);
       for (const doc of t.changes.decisions) await tx.decisions.put(doc);
       for (const doc of t.changes.dispositions) await tx.dispositions.put(doc);
+      for (const doc of t.changes.toolCalls) await tx.toolCalls.put(doc);
       if (t.effects.length > 0) await tx.effects.enqueue(t.effects, env.now);
       return t;
     });
@@ -252,6 +253,17 @@ export function createFramework(options: FrameworkOptions): Framework {
       if (!playbook)
         throw new PermanentError(`playbook '${ticket.mandate.playbook}' is not configured`);
 
+      const ledger: ToolLedger = {
+        async start(tool, args, risk) {
+          const started: Command = { type: 'ToolCallStarted', ticket: ticket.id, tool, args };
+          if (risk) started.risk = risk;
+          const { reply } = await submit(started);
+          return reply?.type === 'tool_call' ? reply.n : undefined;
+        },
+        async end(n, ended) {
+          await submit({ type: 'ToolCallEnded', ticket: ticket.id, n, ...ended });
+        },
+      };
       const tools: ToolBinding[] = [
         reportTool(async (report) => {
           const t = await submit({ type: 'WorkerReported', ticket: ticket.id, report });
@@ -273,6 +285,7 @@ export function createFramework(options: FrameworkOptions): Framework {
               ticket: current,
               trigger: (id) => tx.triggers.get(id),
               thread: (ref) => tx.threads.get(ref),
+              toolCall: (id) => tx.toolCalls.get(id),
             });
           }),
         ),
@@ -280,6 +293,8 @@ export function createFramework(options: FrameworkOptions): Framework {
           const tool = hostTools.tools.get(name);
           if (!tool) throw new PermanentError(`tool '${name}' is not configured`);
           return bindTool(tool, {
+            ticketId: ticket.id,
+            ledger,
             async ticket() {
               const current = await store.transaction((tx) => tx.tickets.get(ticket.id));
               return ticketInfo(current ?? ticket);
@@ -298,7 +313,7 @@ export function createFramework(options: FrameworkOptions): Framework {
           workerContext(playbook, await store.transaction((tx) => tx.tickets.get(ticket.id))),
         tools,
         builtinTools: [],
-        guard: allowOnly(tools.map((t) => t.name)),
+        guard: recordRefusals(allowOnly(tools.map((t) => t.name)), ledger, log),
       };
       if (workerModel) spec.model = workerModel;
       const session = await runtime.openSession(spec);
@@ -544,6 +559,27 @@ function allowOnly(names: string[]): ToolGuard {
     names.includes(tool)
       ? { allow: true }
       : { allow: false, reason: `tool '${tool}' is not available` };
+}
+
+/**
+ * A guard that records the calls it refuses in the ticket's tool call ledger, as `unavailable`:
+ * the worker asked for a tool it doesn't have. Protocol tools are always available.
+ */
+function recordRefusals(guard: ToolGuard, ledger: ToolLedger, log: Logger): ToolGuard {
+  return async (call) => {
+    const verdict = await guard(call);
+    if (!verdict.allow) {
+      // Nothing runs either way; a refusal that can't be recorded is still a refusal.
+      try {
+        const n = await ledger.start(call.tool, call.args);
+        const text = `Not allowed: ${verdict.reason}`;
+        if (n !== undefined) await ledger.end(n, { outcome: 'unavailable', args: call.args, text });
+      } catch (error) {
+        log.error('refused tool call not recorded', { tool: call.tool, error: String(error) });
+      }
+    }
+    return verdict;
+  };
 }
 
 function duplicateSourceIds(sources: Source[]): string[] {

@@ -52,6 +52,7 @@ describe('Receive: identity', () => {
     const again = receive(state, t);
     expect(again.reply).toEqual({ type: 'receive', result: 'duplicate' });
     expect(again.changes).toEqual({
+      toolCalls: [],
       triggers: [],
       threads: [],
       tickets: [],
@@ -228,6 +229,7 @@ describe('Receive: accept', () => {
       evidence: [],
       messages: [],
       effectFailures: [],
+      toolCalls: [],
       createdAt: T0,
     });
     const general = result.changes.threads.find((th) => th.id === 'chat:general');

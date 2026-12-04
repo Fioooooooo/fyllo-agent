@@ -1,6 +1,7 @@
 // Compatibility with a real schema library: Zod 4 (a dev dependency; core has no runtime one).
 import { describe, expect, test } from 'vitest';
 import { z } from 'zod';
+import { recordingLedger } from '../__tests__/fixtures.js';
 import { silentLogger } from '../spi/logger.js';
 import type { ToolDefinition } from '../spi/tools.js';
 import { bindTool, prepareTools } from './tools.js';
@@ -42,6 +43,8 @@ function bound(tool: ToolDefinition) {
   return {
     prepared,
     binding: bindTool(prepared, {
+      ticketId: 't1',
+      ledger: recordingLedger().ledger,
       ticket: async () => ({
         id: 't1',
         title: 't',

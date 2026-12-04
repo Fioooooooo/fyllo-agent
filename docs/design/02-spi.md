@@ -418,8 +418,7 @@ interface ToolContext {
 interface ToolResult {
   text: string;                              // the framework caps it and adds a read pointer if cut
   isError?: boolean;                         // the model sees a tool error, e.g. "file not found"
-  data?: unknown;
-  evidence?: { name: string; kind: 'text' | 'log' | 'url' | 'file'; value: string }[];
+  data?: unknown;                            // kept in the tool call ledger when it is a document; not shown to the model
 }
 ```
 
@@ -435,6 +434,8 @@ interface ToolResult {
 4. **What is stored is the raw JSON arguments**, not the validated value (which may hold Dates or class instances): the guard's view, the ticket ledger, and an Approval's stored call ([03](03-playbooks.md#actions-and-approvals)), which is validated again just before the framework executes it.
 
 Some things a schema checks can't be expressed in JSON Schema. Libraries differ: Zod and ArkType leave a custom check out of the converted schema, Valibot throws unless `jsonSchemaOptions: { errorMode: 'ignore' }`, and ArkType turns a `Date` into an empty schema. Validation still enforces all of it; the tool's `description` should tell the model about constraints the schema can't show. `toolInput()` serves applications without a schema library and Fyllo's own tool packages, which stay free of dependencies. Protocol tools keep their hand-written schemas inside core.
+
+**Decision (v0.19): a tool result carries no evidence.** Evidence names belong to a playbook (`test_output`), and a generic tool (`workspace_exec`) can't know which of its results is which. Evidence comes from the worker's `report`. A report citing a tool call as evidence (`ticket/<id>/tool/<n>`, checked by the framework) is a possible later addition.
 
 Risk levels and what the engine does with them are defined in [05](05-safety.md). Protocol tools (`report`, `ack`, `handback`, …) are built in and cannot be replaced ([04](04-engine.md)).
 
@@ -461,6 +462,7 @@ interface Tx {
   decisions: Repo<Decision> & { list(query?: DecisionQuery): Promise<Decision[]> };   // newest first
   dispositions: Repo<DispositionRecord>;   // the disposition log, keyed by Trigger id
   approvals: Repo<Approval>;
+  toolCalls: Repo<ToolCall>;               // full tool call records, id '<ticketId>/<n>' (04, Observability)
   effects: EffectQueue;
   kv: KeyValue;
 }

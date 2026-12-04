@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { echoPlaybook } from '../__tests__/fixtures.js';
+import { echoPlaybook, recordingLedger } from '../__tests__/fixtures.js';
 import type { ActionPolicy, Risk } from '../domain/actions.js';
 import type { TicketInfo } from '../domain/ticket.js';
 import { silentLogger } from '../spi/logger.js';
@@ -54,12 +54,18 @@ function lookupTool(overrides: Partial<ToolDefinition<LookupArgs>> = {}) {
   return { tool, calls };
 }
 
-function bind(tool: ToolDefinition, actions: ActionPolicy = defaults()) {
+function bind(
+  tool: ToolDefinition,
+  actions: ActionPolicy = defaults(),
+  ledger = recordingLedger().ledger,
+) {
   const { tools, problems } = prepareTools([tool], []);
   expect(problems).toEqual([]);
   const prepared = tools.get(tool.name);
   if (!prepared) throw new Error('not prepared');
   return bindTool(prepared, {
+    ticketId: TICKET.id,
+    ledger,
     ticket: async () => TICKET,
     actions: () => actions,
     log: silentLogger,
@@ -323,4 +329,185 @@ test.each([
   [{ message: 'Bad', path: [{ key: 'a' }, { key: 2 }] }, 'a[2]: Bad'],
 ])('formatIssue(%j)', (issue, text) => {
   expect(formatIssue(issue)).toBe(text);
+});
+
+describe('bindTool: the ledger and the cap', () => {
+  test('every outcome is recorded, with the raw arguments', async () => {
+    const { calls, ledger } = recordingLedger();
+    const ops: ToolDefinition<{ op: string }> = {
+      name: 'ops',
+      description: 'Ops.',
+      input: toolInput<{ op: string }>({
+        jsonSchema: { type: 'object' },
+        validate: (value) => {
+          const op = (value as { op?: unknown }).op;
+          return typeof op === 'string'
+            ? { value: { op: op.trim() } }
+            : { issues: [{ message: 'required', path: ['op'] }] };
+        },
+      }),
+      risk: ({ op }) => (op === 'restart' ? 'reversible' : 'read'),
+      async invoke({ op }) {
+        if (op === 'boom') throw new Error('exploded');
+        if (op === 'missing') return { text: 'not found', isError: true };
+        return { text: `did ${op}`, data: { op } };
+      },
+    };
+    const binding = bind(ops, defaults(), ledger);
+    for (const args of [
+      { op: ' get ' },
+      {},
+      { op: 'restart' },
+      { op: 'boom' },
+      { op: 'missing' },
+    ]) {
+      await binding.invoke(args);
+    }
+    expect(calls).toEqual([
+      {
+        n: 1,
+        tool: 'ops',
+        args: { op: ' get ' },
+        risk: 'read',
+        ended: {
+          outcome: 'ok',
+          risk: 'read',
+          args: { op: ' get ' },
+          text: 'did get',
+          data: { op: 'get' },
+        },
+      },
+      {
+        n: 2,
+        tool: 'ops',
+        args: {},
+        ended: {
+          outcome: 'invalid',
+          args: {},
+          issues: [{ message: 'required', path: 'op' }],
+          text: "Invalid arguments for 'ops'; nothing ran. Fix these and call it again:\n- op: required",
+        },
+      },
+      {
+        n: 3,
+        tool: 'ops',
+        args: { op: 'restart' },
+        risk: 'reversible',
+        ended: {
+          outcome: 'denied',
+          risk: 'reversible',
+          args: { op: 'restart' },
+          text: "Not allowed: this call to 'ops' has risk 'reversible', and this playbook does not allow reversible actions. Nothing ran.",
+        },
+      },
+      {
+        n: 4,
+        tool: 'ops',
+        args: { op: 'boom' },
+        risk: 'read',
+        ended: {
+          outcome: 'failed',
+          risk: 'read',
+          args: { op: 'boom' },
+          text: 'The tool failed: exploded',
+        },
+      },
+      {
+        n: 5,
+        tool: 'ops',
+        args: { op: 'missing' },
+        risk: 'read',
+        ended: { outcome: 'error', risk: 'read', args: { op: 'missing' }, text: 'not found' },
+      },
+    ]);
+  });
+
+  test('the start is recorded when the tool is about to run, after validation and policy', async () => {
+    const order: string[] = [];
+    const { tool } = lookupTool({
+      async invoke() {
+        order.push('invoke');
+        return { text: 'ok' };
+      },
+    });
+    const binding = bind(tool, defaults(), {
+      start: async (_tool, _args, risk) => {
+        order.push(`start ${risk}`);
+        return 1;
+      },
+      end: async (_n, ended) => {
+        order.push(`end ${ended.outcome}`);
+      },
+    });
+    await binding.invoke({ issue: 1 });
+    expect(order).toEqual(['start read', 'invoke', 'end ok']);
+  });
+
+  test('a tool that throws is a tool error for the model, not an exception', async () => {
+    const { tool } = lookupTool({
+      async invoke() {
+        throw new Error('tracker down');
+      },
+    });
+    expect(await bind(tool).invoke({ issue: 1 })).toEqual({
+      text: 'The tool failed: tracker down',
+      isError: true,
+    });
+  });
+
+  test('a validator that throws fails the call; nothing runs', async () => {
+    const { calls, ledger } = recordingLedger();
+    const input = {
+      '~standard': {
+        version: 1,
+        vendor: 'hand',
+        validate: () => {
+          throw new Error('validator bug');
+        },
+        jsonSchema: { input: () => ({ type: 'object' }), output: () => ({}) },
+      },
+    } as unknown as ToolInput<LookupArgs>;
+    const { tool, calls: ran } = lookupTool({ input });
+    expect(await bind(tool, defaults(), ledger).invoke({ issue: 1 })).toEqual({
+      text: 'The tool failed: validator bug',
+      isError: true,
+    });
+    expect(calls[0]?.ended?.outcome).toBe('failed');
+    expect(ran).toEqual([]);
+  });
+
+  test('a result over 4,000 characters reaches the model cut, with a pointer; the ledger gets it whole', async () => {
+    const { calls, ledger } = recordingLedger();
+    const long = 'a'.repeat(4000) + 'b'.repeat(500);
+    const { tool } = lookupTool({ invoke: async () => ({ text: long }) });
+    const result = await bind(tool, defaults(), ledger).invoke({ issue: 1 });
+    expect(result.text).toBe(
+      `${'a'.repeat(4000)}\n… (4500 chars) The whole result: read ticket/t1/tool/1`,
+    );
+    expect(calls[0]?.ended?.text).toBe(long);
+
+    const exact = 'c'.repeat(4000);
+    const { tool: fits } = lookupTool({ invoke: async () => ({ text: exact }) });
+    expect((await bind(fits).invoke({ issue: 1 })).text).toBe(exact);
+  });
+
+  test('data that is not a document is left out of the ledger; the model still gets the text', async () => {
+    const { calls, ledger } = recordingLedger();
+    const { tool } = lookupTool({ invoke: async () => ({ text: 'ok', data: { at: () => 1 } }) });
+    expect((await bind(tool, defaults(), ledger).invoke({ issue: 1 })).text).toBe('ok');
+    expect(calls[0]?.ended).not.toHaveProperty('data');
+    expect(calls[0]?.ended?.outcome).toBe('ok');
+  });
+
+  test('constraint: a call the ledger cannot record does not run', async () => {
+    const { tool, calls } = lookupTool();
+    const binding = bind(tool, defaults(), {
+      start: async () => {
+        throw new Error('store unavailable');
+      },
+      end: async () => {},
+    });
+    await expect(binding.invoke({ issue: 1 })).rejects.toThrow('store unavailable');
+    expect(calls).toEqual([]);
+  });
 });

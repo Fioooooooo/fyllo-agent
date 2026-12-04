@@ -2,6 +2,7 @@ import type { Effect } from '../core/effects.js';
 import type { Disposable, ThreadRef, TicketId, TriggerId } from '../domain/common.js';
 import type { DispositionRecord } from '../domain/events.js';
 import type { Decision, DecisionKind, Ticket } from '../domain/ticket.js';
+import type { ToolCall } from '../domain/tool-call.js';
 import type { Thread, Trigger } from '../domain/trigger.js';
 
 /**
@@ -49,6 +50,8 @@ export interface Tx {
   effects: EffectQueue;
   /** Small values by key, such as a Source's polling cursor (`SourceContext.state`). */
   kv: KeyValue;
+  /** Full host tool call records, by `<ticketId>/<n>` (the ticket keeps the ledger entries). */
+  toolCalls: Repo<string, ToolCall>;
 }
 
 /** Documents by id. `put` replaces the whole document. */

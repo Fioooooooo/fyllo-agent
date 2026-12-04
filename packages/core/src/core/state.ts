@@ -3,6 +3,7 @@ import type { DispositionRecord, DomainEvent } from '../domain/events.js';
 import type { Gate } from '../domain/gate.js';
 import type { Playbook } from '../domain/playbook.js';
 import type { Decision, Ticket, TicketStatus } from '../domain/ticket.js';
+import type { ToolCall } from '../domain/tool-call.js';
 import type { Thread, Trigger } from '../domain/trigger.js';
 import type { Effect } from './effects.js';
 
@@ -39,6 +40,8 @@ export interface Changes {
   tickets: Ticket[];
   decisions: Decision[];
   dispositions: DispositionRecord[];
+  /** Full tool call records (`Tx.toolCalls`). */
+  toolCalls: ToolCall[];
 }
 
 export type Reply =
@@ -69,6 +72,8 @@ export type Reply =
   /** `result`: where the Trigger went, in words for the worker. */
   | { type: 'handback'; ok: true; result: string }
   | { type: 'handback'; ok: false; reason: string }
+  /** A host tool call was recorded as number `n` in the ticket's ledger. */
+  | { type: 'tool_call'; n: number }
   | { type: 'ignored'; reason: string };
 
 export interface Transition {

@@ -2,7 +2,7 @@
 
 A tool is a function a worker can call: read an issue, query metrics, open a pull request. Fyllo runs every tool **host-side**, in the framework's own process, not in the model's sandbox. A tool that needs a token reads it on the host and returns only its result, so credentials never reach the model.
 
-> **Status (M3, in progress):** this page covers defining a tool, its input schema, risk levels and the playbook's `actions`. Still to come in M3: capped tool results with read pointers, the tool call ledger, secret redaction, workspaces and the tools they bring, and the GitHub tools in `@fyllo-agent/source-github`. Approvals (`approve` in `actions`) come later.
+> **Status (M3, in progress):** this page covers defining a tool, its input schema, risk levels and the playbook's `actions`, capped results and the tool call ledger. Still to come in M3: secret redaction, workspaces and the tools they bring, and the GitHub tools in `@fyllo-agent/source-github`. Approvals (`approve` in `actions`) come later.
 
 ## A complete example
 
@@ -88,8 +88,7 @@ interface ToolContext {
 interface ToolResult {
   text: string;            // what the model reads
   isError?: boolean;       // the model sees a tool error ("not found", "conflict")
-  data?: unknown;          // structured output; the model doesn't see it (for the tool call ledger, still to come)
-  evidence?: { name: string; kind: 'text' | 'log' | 'url' | 'file'; value: string }[];  // not used yet
+  data?: unknown;          // structured output for the tool call ledger; the model doesn't see it
 }
 ```
 
@@ -98,6 +97,8 @@ Type the definition with the schema's **output** type (`ToolDefinition<z.output<
 - **`description`** is all the model knows about when and how to use the tool. Say what it does, what it returns, and any constraint the schema can't express (see below).
 - **`invoke`** gets the validated arguments. Return `{ text }`. For an expected failure the model can act on (not found, a conflict, a precondition), return `{ text, isError: true }`. Throw only for unexpected failures; the model then sees `The tool failed: <message>`.
 - **Pass `ctx.signal`** to `fetch`, child processes and anything else that can take long, so an interrupted turn stops the tool.
+- **`data`** is kept in the tool call ledger when it is JSON values and Dates; anything else is left out, with a warning in the log.
+- **A tool doesn't produce evidence.** Evidence names belong to a playbook (`test_output`), and a tool can't know which of its results is which. The worker attaches evidence with `report`, usually quoting what a tool returned.
 
 ## Input schemas
 
@@ -176,9 +177,42 @@ Keep the two in agreement: the model writes arguments from `jsonSchema`, and onl
    ```
 3. **Which risk?** The tool's `risk`, or `risk(args)` with the validated arguments.
 4. **Allowed?** The playbook's `actions` decides for that risk level (below). If it's `deny`, nothing runs, and the model gets: `Not allowed: this call to '<name>' has risk 'irreversible', and this playbook does not allow irreversible actions. Nothing ran.`
-5. **Run.** `invoke(validatedArgs, ctx)`. Its `text` goes to the model.
+5. **Recorded.** The call goes into the ticket's tool call ledger as `running`, with its raw arguments and risk. If it can't be recorded (the store is down), the tool doesn't run.
+6. **Run.** `invoke(validatedArgs, ctx)`. If it throws, the model gets `The tool failed: <message>`.
+7. **Result.** The ledger gets the outcome and the whole text. The model gets the text, cut at 4,000 characters (see below).
 
-Every refusal is a tool error the model reads and can act on; none of them fails the turn.
+Every refusal and failure is a tool error the model reads and can act on; none of them fails the turn.
+
+## Long results
+
+A result longer than 4,000 characters reaches the model cut, ending with a pointer:
+
+```
+…first 4,000 characters…
+… (48213 chars) The whole result: read ticket/01JD…/tool/7
+```
+
+The worker reads the rest with the `read` protocol tool, in pages of up to 20,000 characters. So return what the model needs first (the summary, the matching lines) and let the detail follow; don't truncate yourself unless the full output is useless. The framework keeps at most 1,000,000 characters of a result.
+
+## The tool call ledger
+
+Every host tool call is recorded, including calls that never ran:
+
+| Outcome | Meaning |
+|---|---|
+| `running` | It is running now |
+| `ok` | It ran and returned a result |
+| `error` | It ran and returned `isError: true` |
+| `failed` | It, or its validation, threw |
+| `invalid` | The arguments had validation issues; it didn't run |
+| `denied` | The playbook's `actions` refused it; it didn't run |
+| `unavailable` | The playbook doesn't offer this tool; it didn't run |
+| `interrupted` | It was running when the host stopped: it may or may not have taken effect |
+
+- **On the ticket:** `ticket.toolCalls` lists one entry per call, `{ n, tool, risk?, outcome, at, durationMs?, chars? }`, numbered from 1.
+- **The full record** (`{ id, ticket, n, tool, args, issues?, text?, data? }`, `args` as the model sent them) is in the store's `toolCalls`, by id `<ticketId>/<n>`. The worker reads it as `ticket/<id>/tool/<n>`.
+- **Observers** get a `tool.called` event for every ended or interrupted call: `{ ticket, n, tool, risk?, outcome, durationMs? }`. Use it for logs and metrics.
+- **After a crash,** calls still `running` become `interrupted`, and the worker's recovery note names them, with a pointer to their arguments, so it checks the outside system before calling them again. Give tools that create things a way to find what they created (a branch name, a marker in a comment), so a repeated call can notice the first one succeeded.
 
 ## Risk levels and `actions`
 

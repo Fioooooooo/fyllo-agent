@@ -6,6 +6,7 @@ import {
   type Framework,
   type Gate,
   type Playbook,
+  type ToolDefinition,
 } from '@fyllo-agent/core';
 import { type CliSource, cliSource } from './cli-source.js';
 import { type FakeRuntime, type FakeRuntimeOptions, fakeRuntime } from './fake-runtime.js';
@@ -13,6 +14,8 @@ import { type MemoryStore, memoryStore } from './memory-store.js';
 
 export interface HarnessOptions {
   playbooks: Playbook[];
+  /** Host tools for the playbooks' `tools` (see `createFramework`). */
+  tools?: ToolDefinition[];
   /** Scripted worker turns, in session-open order (see `fakeRuntime`). */
   scripts?: FakeRuntimeOptions['scripts'];
   capabilities?: FakeRuntimeOptions['capabilities'];
@@ -78,6 +81,7 @@ export async function createHarness(options: HarnessOptions): Promise<Harness> {
       sources: [cli],
       gate,
       playbooks: options.playbooks,
+      tools: options.tools ?? [],
       observers: [{ on: (e) => void events.push(e) }],
       clock,
       newId: () => `id-${++ids}`,

@@ -1,4 +1,5 @@
 import type { Actor, ChannelAddress, SourceId, ThreadRef, TicketId, TriggerId } from './common.js';
+import type { ToolCallEntry } from './tool-call.js';
 import type { Subscription } from './trigger.js';
 
 /** What an accept grants. Immutable. */
@@ -171,6 +172,8 @@ export interface Ticket {
   messages: TicketMessage[];
   /** Effects of this Ticket that failed; see `EffectFailure`. */
   effectFailures: EffectFailure[];
+  /** The tool call ledger: every host tool call, in order. Full records are in `Tx.toolCalls`. */
+  toolCalls: ToolCallEntry[];
   /** The worker's last text when a turn ended without a report. */
   lastTurnText?: string;
   createdAt: Date;

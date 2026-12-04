@@ -68,7 +68,7 @@ test('echo: request, reply, done', async () => {
 | `h.say(text, overrides?)` | One CLI line → a `message` Trigger on thread `cli:main` (or `cli:<topic>` for `#topic text`), addressed to the agent. Waits until the engine and the fake runtime are quiet. Override any Trigger field, e.g. `{ addressed: null }` for an unaddressed message. |
 | Scripts | Each worker session plays one script: a list of turns. A turn is a list of steps (`{ tool, args }` or `{ text }`), or a function `(view) => Step[]` that sees the messages the worker received (`view.messages`), the session spec and earlier turns. |
 | Tool calls | Go through the session's guard and the framework's real tool bindings, so a refused report is refused exactly as in production. Results are in `h.runtime.session(key).turns[i].calls`. |
-| Assertions | `h.store.snapshot()` (triggers, threads, tickets, decisions, effects), `h.cli.sent` (messages to people), `h.events` (DomainEvents), `activityOf(ticket)`. |
+| Assertions | `h.store.snapshot()` (triggers, threads, tickets, decisions, dispositions, tool calls, effects), `h.cli.sent` (messages to people), `h.events` (DomainEvents), `activityOf(ticket)`. |
 
 What a worker receives:
 

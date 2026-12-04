@@ -126,8 +126,9 @@ A worker can't hand back its ticket's origin (it reports `dropped` instead), an 
 
 | `resource` | Returns |
 |---|---|
-| `ticket/<id>` | The ticket as JSON: stage, status, mandate, threads, reports, evidence (names, sizes, read pointers), messages sent. Only the worker's own ticket. |
+| `ticket/<id>` | The ticket as JSON: stage, status, mandate, threads, reports, evidence (names, sizes, read pointers), tool calls (the total and the latest 20 with read pointers), messages sent. Only the worker's own ticket. |
 | `ticket/<id>/evidence/<name>` | The latest evidence with that name, as text |
+| `ticket/<id>/tool/<n>` | A host tool call: its number, tool, risk, outcome, time, duration, raw arguments and issues as JSON, a blank line, then the whole result text (at most 1,000,000 characters are kept; a cut result says so) |
 | `trigger/<id>` | A Trigger's fields as JSON, a blank line, then its whole text. Only the origin, Triggers delivered to the ticket, and Triggers on the ticket's threads. |
 | `thread/<ref>` | The messages on one of the ticket's threads, in time order: `{ offset, total, items: [{ id, at, from, kind, text, read? }], next? }`. Texts over 300 characters are cut, with a `read` pointer. Without `offset`, the latest page. |
 
@@ -149,7 +150,7 @@ Text comes in pages of `limit` characters (default 8,000, at most 20,000) as `{ 
 | `Trigger` | A stored `TriggerInput` plus `source` and `receivedAt` |
 | `Thread` | `{ id, triggers, subscriptions, batch }` |
 | `Subscription` | `{ ticket, kind: 'owner' \| 'context' }` |
-| `Ticket` | One unit of work: `mandate`, `status` (`'open' \| 'ended'`), `outcome`, `stage`, `threads`, `channels`, `assignments`, `inputs`, `reports`, `evidence`, `messages`, `effectFailures` |
+| `Ticket` | One unit of work: `mandate`, `status` (`'open' \| 'ended'`), `outcome`, `stage`, `threads`, `channels`, `assignments`, `inputs`, `reports`, `evidence`, `messages`, `effectFailures`, `toolCalls` (the tool call ledger) |
 | `TicketMessage` | An entry in the ticket's message ledger: `{ id, to, text, status: 'queued' \| 'sent' \| 'failed', queuedAt, sentAt?, sourceMessageId?, ackOf? }`. Every message to people is recorded when it is queued. `ackOf`: the message acknowledges that Trigger |
 | `EffectFailure` | `{ kind, key, error, permanent, at, resolvedAt? }`: an effect of the ticket that was parked (`permanent`) or failed 3 times in a row |
 | `TicketInfo` | Read-only view for your code: `{ id, title, playbook, playbookVersion, stage, status, outcome?, data }`. `ticketInfo(ticket)` builds one. |
@@ -159,7 +160,8 @@ Text comes in pages of `limit` characters (default 8,000, at most 20,000) as `{ 
 | `ReportInput` | Arguments of the `report` tool: `{ state, stage?, evidence?, summary, message?, question? }` |
 | `Report`, `Evidence`, `EvidenceInput` | Accepted reports and attached evidence |
 | `Decision` | The outcome for a Trigger that went through the Gate: `kind` is `accept`, `attach`, `ignore`, `stop`, `unavailable` or `would_accept` |
-| `DomainEvent` | Events given to observers: `trigger.disposed`, `ticket.created`, `ticket.stage`, `ticket.ended`, and `health` (`{ component, status: 'ok' \| 'degraded' \| 'error', detail? }`, e.g. component `effect:send_message`) |
+| `DomainEvent` | Events given to observers: `trigger.disposed`, `ticket.created`, `ticket.stage`, `ticket.ended`, `tool.called` (`{ ticket, n, tool, risk?, outcome, durationMs? }`, for every ended or interrupted host tool call), and `health` (`{ component, status: 'ok' \| 'degraded' \| 'error', detail? }`, e.g. component `effect:send_message`) |
+| `ToolCallEntry`, `ToolCall`, `ToolCallOutcome` | The tool call ledger: an entry per call on the ticket, `{ n, tool, risk?, outcome, at, durationMs?, chars? }`; the full record in `Tx.toolCalls`, `{ id: '<ticketId>/<n>', ticket, n, tool, args, issues?, text?, data? }`; outcomes `running`, `ok`, `error`, `failed`, `invalid`, `denied`, `unavailable`, `interrupted`. `TOOL_TEXT_INLINE_MAX` (4,000) and `TOOL_TEXT_STORED_MAX` (1,000,000) are the caps |
 | `Disposition` | What happened to a Trigger: `deliveredTo`, `ownedBy`, `handedBackBy`, `admission`, `decision`, `routing` |
 | `DispositionRecord` | A stored `Disposition` plus `id` (the Trigger id) and `at` (when it was received) |
 
@@ -249,8 +251,7 @@ interface ToolContext { ticket: TicketInfo; signal: AbortSignal; log: Logger }
 interface ToolResult {
   text: string;
   isError?: boolean;
-  data?: unknown;
-  evidence?: { name: string; kind: 'text' | 'log' | 'url' | 'file'; value: string }[];   // not used yet
+  data?: unknown;           // kept in the tool call ledger when it is a document
 }
 ```
 
@@ -419,6 +420,7 @@ interface Tx {
   dispositions: Repo<TriggerId, DispositionRecord>;               // the disposition log
   effects: EffectQueue;
   kv: KeyValue;                                                    // small values by key (Source state)
+  toolCalls: Repo<string, ToolCall>;                               // full tool call records, id '<ticketId>/<n>'
 }
 interface Repo<K, T> { get(id: K): Promise<T | undefined>; put(doc: T): Promise<void> }
 interface DecisionRepo extends Repo<string, Decision> {
@@ -511,7 +513,8 @@ const transition = decide(state, command, env);
 |---|---|
 | `AssignmentStarted` | Pending Assignment → running, in its first turn; Inputs that arrived meanwhile are delivered, recovery notes first |
 | `RuntimeError` | The turn failed. Transient: the Assignment ends with `retry` (and `error`), the session is closed, and a new Assignment launches in a fresh session after 10 s (20 s for the second retry in a row) with a recovery note. A third transient error in a row, or a permanent one: the Ticket ends `failed` and people get a short failure message |
-| `Recover` | The running Assignment ends with `host_restart`; a new one gets a recovery note and launches now (worker was mid-turn) or when the next Input arrives (worker was idle) |
+| `Recover` | The running Assignment ends with `host_restart`; a new one gets a recovery note and launches now (worker was mid-turn) or when the next Input arrives (worker was idle). Tool calls still `running` become `interrupted`, and the note names them |
+| `ToolCallStarted` / `ToolCallEnded` | `{ ticket, tool, args, risk? }` numbers a host tool call in `toolCalls` as `running` and writes its record (reply `{ type: 'tool_call', n }`); `{ ticket, n, outcome, risk?, args, issues?, text?, data? }` sets the outcome, duration and length and writes the full record, the text cut at 1,000,000 characters. Ended tickets record calls too |
 | `TurnStarted` / `TurnEnded` | Track whether a turn is in progress. `TurnEnded` stores the worker's last text, and closes the session if the Ticket ended during the turn |
 | `InputConsumed` | Marks one Input consumed (`TurnEnded` with `consumeDelivered: true` marks all delivered ones, for runtimes that can't report it) |
 | `MessageSent` | Marks a ledger entry `sent`, with the Source's message id. The dispatcher submits it after `Source.send` succeeds |

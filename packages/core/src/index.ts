@@ -54,6 +54,8 @@ export type {
   TicketStatus,
 } from './domain/ticket.js';
 export { ticketInfo } from './domain/ticket.js';
+export type { ToolCall, ToolCallEntry, ToolCallOutcome } from './domain/tool-call.js';
+export { TOOL_TEXT_INLINE_MAX, TOOL_TEXT_STORED_MAX } from './domain/tool-call.js';
 export type { Subscription, Thread, Trigger, TriggerInput } from './domain/trigger.js';
 export { validatePlaybooks } from './domain/validate-playbook.js';
 export type { AllowlistEntry } from './gates/allowlist.js';

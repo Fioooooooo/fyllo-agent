@@ -1,3 +1,4 @@
+import type { Command } from '../core/commands.js';
 import {
   type ActionPolicy,
   actionFor,
@@ -7,10 +8,13 @@ import {
   type Risk,
   toolNameProblem,
 } from '../domain/actions.js';
+import type { TicketId } from '../domain/common.js';
 import type { Playbook } from '../domain/playbook.js';
 import type { TicketInfo } from '../domain/ticket.js';
+import { TOOL_TEXT_INLINE_MAX } from '../domain/tool-call.js';
+import { documentProblem } from '../spi/codec.js';
 import type { Logger } from '../spi/logger.js';
-import type { JsonSchema, ToolBinding } from '../spi/runtime.js';
+import type { JsonSchema, ToolBinding, ToolResult } from '../spi/runtime.js';
 import type { StandardSchemaV1 } from '../spi/standard-schema.js';
 import type { ToolDefinition } from '../spi/tools.js';
 
@@ -107,54 +111,158 @@ function convertInput(tool: ToolDefinition): { schema: JsonSchema } | { problem:
   }
 }
 
+/** How an ended call is recorded; see `ToolCallEnded`. */
+export type ToolCallEnd = Omit<
+  Extract<Command, { type: 'ToolCallEnded' }>,
+  'type' | 'ticket' | 'n'
+>;
+
+/** The tool call ledger of one ticket (design 04, "Observability"). */
+export interface ToolLedger {
+  /**
+   * Records a call as started: before it runs, after its arguments were validated and
+   * classified (`risk`). Returns its number, or `undefined` if not recorded.
+   */
+  start(tool: string, args: unknown, risk?: Risk): Promise<number | undefined>;
+  end(n: number, ended: ToolCallEnd): Promise<void>;
+}
+
 export interface BindOptions {
+  ticketId: TicketId;
   /** The ticket as it is now. */
   ticket(): Promise<TicketInfo>;
   /** The playbook's current action policy. */
   actions(): ActionPolicy;
+  ledger: ToolLedger;
   log: Logger;
 }
 
 /**
  * The binding a session sees for a host tool. Each call (after the runtime's guard allowed
  * it): validate the arguments → compute the risk from the validated value → apply the action
- * policy → `invoke`. Invalid arguments and refusals are tool errors the model can act on.
+ * policy → record the start in the ledger → `invoke` → record the end. Every call is
+ * recorded, also one that never runs. Invalid arguments, refusals and
+ * failures are tool errors the model can act on. A result over `TOOL_TEXT_INLINE_MAX`
+ * characters reaches the model cut, with a `read` pointer to the whole.
  */
 export function bindTool(tool: PreparedTool, options: BindOptions): ToolBinding {
   const { definition } = tool;
+  const { log } = options;
   return {
     name: definition.name,
     description: definition.description,
     inputSchema: tool.inputSchema,
     async invoke(args, call) {
-      const result = await definition.input['~standard'].validate(args);
-      if (result.issues) {
+      /**
+       * Records the call as started, then as ended with `ended`, and caps the text for the
+       * model. Calls that never run are started and ended at once.
+       */
+      const record = async (
+        risk: Risk | undefined,
+        ended: Omit<ToolCallEnd, 'args'>,
+        result: ToolResult,
+      ) => {
+        const n = await options.ledger.start(definition.name, args, risk);
+        return finish(n, ended, result);
+      };
+      const finish = async (
+        n: number | undefined,
+        ended: Omit<ToolCallEnd, 'args'>,
+        result: ToolResult,
+      ) => {
+        if (n !== undefined) {
+          try {
+            await options.ledger.end(n, { args, ...ended });
+          } catch (error) {
+            log.error('tool call not recorded', {
+              tool: definition.name,
+              n,
+              error: errorMessage(error),
+            });
+          }
+        }
+        return { ...result, text: capForModel(result.text, options.ticketId, n) };
+      };
+      const failure = (error: unknown, risk?: Risk) => {
+        const text = `The tool failed: ${errorMessage(error)}`;
+        log.warn('tool failed', { tool: definition.name, error: errorMessage(error) });
         return {
-          text: [
-            `Invalid arguments for '${definition.name}'; nothing ran. Fix these and call it again:`,
-            ...result.issues.map((issue) => `- ${formatIssue(issue)}`),
-          ].join('\n'),
-          isError: true,
+          ended: { outcome: 'failed', text, ...(risk ? { risk } : {}) } as const,
+          result: { text, isError: true },
         };
+      };
+
+      // Validation, risk and policy have no side effects; they run before anything is recorded.
+      let validated: StandardSchemaV1.Result<unknown>;
+      try {
+        validated = await definition.input['~standard'].validate(args);
+      } catch (error) {
+        const { ended, result } = failure(error);
+        return record(undefined, ended, result);
       }
-      const risk = riskOf(definition, result.value, options.log);
+      if (validated.issues) {
+        const issues = validated.issues.map((issue) => {
+          const path = formatPath(issue);
+          return path === '' ? { message: issue.message } : { message: issue.message, path };
+        });
+        const text = [
+          `Invalid arguments for '${definition.name}'; nothing ran. Fix these and call it again:`,
+          ...validated.issues.map((issue) => `- ${formatIssue(issue)}`),
+        ].join('\n');
+        return record(undefined, { outcome: 'invalid', issues, text }, { text, isError: true });
+      }
+
+      const risk = riskOf(definition, validated.value, log);
       if (actionFor(options.actions(), risk) === 'deny') {
-        return {
-          text: `Not allowed: this call to '${definition.name}' has risk '${risk}', and this playbook does not allow ${risk} actions. Nothing ran.`,
-          isError: true,
-        };
+        const text = `Not allowed: this call to '${definition.name}' has risk '${risk}', and this playbook does not allow ${risk} actions. Nothing ran.`;
+        return record(risk, { outcome: 'denied', risk, text }, { text, isError: true });
       }
-      const output = await definition.invoke(result.value, {
-        ticket: await options.ticket(),
-        signal: call?.signal ?? new AbortController().signal,
-        log: options.log,
-      });
+
+      // No unrecorded side effects: if the ledger can't record the call, it doesn't run.
+      const n = await options.ledger.start(definition.name, args, risk);
+      let output: ToolResult;
+      try {
+        output = await definition.invoke(validated.value, {
+          ticket: await options.ticket(),
+          signal: call?.signal ?? new AbortController().signal,
+          log,
+        });
+      } catch (error) {
+        const { ended, result } = failure(error, risk);
+        return finish(n, ended, result);
+      }
       if (typeof output?.text !== 'string') {
-        throw new Error(`tool '${definition.name}' returned no text`);
+        const { ended, result } = failure(
+          new Error(`tool '${definition.name}' returned no text`),
+          risk,
+        );
+        return finish(n, ended, result);
       }
-      return output;
+      const ended: Omit<ToolCallEnd, 'args'> = {
+        outcome: output.isError ? 'error' : 'ok',
+        risk,
+        text: output.text,
+      };
+      if (output.data !== undefined) {
+        const problem = documentProblem(output.data);
+        if (problem) {
+          log.warn('tool result data is not a document; not kept in the ledger', {
+            tool: definition.name,
+            n,
+            problem,
+          });
+        } else ended.data = output.data;
+      }
+      return finish(n, ended, output);
     },
   };
+}
+
+/** The text the model gets: cut at `TOOL_TEXT_INLINE_MAX`, with a pointer to the whole. */
+export function capForModel(text: string, ticket: TicketId, n: number | undefined): string {
+  if (text.length <= TOOL_TEXT_INLINE_MAX) return text;
+  const where = n === undefined ? '' : ` The whole result: read ticket/${ticket}/tool/${n}`;
+  return `${text.slice(0, TOOL_TEXT_INLINE_MAX)}\n… (${text.length} chars)${where}`;
 }
 
 /** The tool decides, not the model. Unknown means irreversible. */
@@ -178,13 +286,19 @@ function riskOf(tool: ToolDefinition, args: unknown, log: Logger): Risk {
 
 /** `items[0].name: Expected string`; an issue without a path is its message alone. */
 export function formatIssue(issue: StandardSchemaV1.Issue): string {
+  const path = formatPath(issue);
+  return path === '' ? issue.message : `${path}: ${issue.message}`;
+}
+
+/** `items[0].name`, or `''` for an issue without a path. */
+function formatPath(issue: StandardSchemaV1.Issue): string {
   let path = '';
   for (const segment of issue.path ?? []) {
     const key = typeof segment === 'object' && segment !== null ? segment.key : segment;
     if (typeof key === 'number') path += `[${key}]`;
     else path += path === '' ? String(key) : `.${String(key)}`;
   }
-  return path === '' ? issue.message : `${path}: ${issue.message}`;
+  return path;
 }
 
 /** The default policy for a playbook without `actions`. */

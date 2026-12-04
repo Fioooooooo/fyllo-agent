@@ -1,6 +1,8 @@
 import type { Assignment, Input, Ticket } from '../domain/ticket.js';
+import type { ToolCallEntry } from '../domain/tool-call.js';
 import type { TransitionBuilder } from './builder.js';
 import type { Command } from './commands.js';
+import { interruptToolCalls } from './tool-calls.js';
 import { addAssignment, liveAssignment, queueLaunch } from './worker.js';
 
 type Of<T extends Command['type']> = Extract<Command, { type: T }>;
@@ -9,7 +11,8 @@ type Of<T extends Command['type']> = Extract<Command, { type: T }>;
  * Recovery on start (design 04, "Recovery"): the host stopped while the ticket's Assignment
  * was running, so its session is gone. End it with `host_restart` and start a new one with a
  * recovery note. A worker that was mid-turn is relaunched now; an idle one launches when its
- * next Input arrives. Unconsumed Inputs are delivered again to the new Assignment.
+ * next Input arrives. Unconsumed Inputs are delivered again to the new Assignment. Tool calls
+ * still running become `interrupted`, and the note names them.
  */
 export function recover(b: TransitionBuilder, cmd: Of<'Recover'>): void {
   const current = b.peekTicket(cmd.ticket);
@@ -25,7 +28,9 @@ export function recover(b: TransitionBuilder, cmd: Of<'Recover'>): void {
   old.endReason = 'host_restart';
   old.endedAt = b.env.now;
   old.inTurn = false;
-  restart(b, ticket, old, recoveryNote(ticket, wasInTurn ? 'turn' : 'idle'), wasInTurn);
+  const interrupted = interruptToolCalls(b, ticket);
+  const note = recoveryNote(ticket, wasInTurn ? 'turn' : 'idle', interrupted);
+  restart(b, ticket, old, note, wasInTurn);
 }
 
 /**
@@ -63,9 +68,14 @@ const MESSAGE_CAP = 200;
 
 /**
  * What a worker is told after its session was lost: what happened, what to check before
- * repeating anything, its last report, and the messages people already received.
+ * repeating anything, the tool calls that were cut off, its last report, and the messages
+ * people already received.
  */
-export function recoveryNote(ticket: Ticket, cause: 'turn' | 'idle' | { error: string }): string {
+export function recoveryNote(
+  ticket: Ticket,
+  cause: 'turn' | 'idle' | { error: string },
+  interrupted: readonly ToolCallEntry[] = [],
+): string {
   const what =
     cause === 'turn'
       ? 'The host restarted during your turn.'
@@ -76,6 +86,16 @@ export function recoveryNote(ticket: Ticket, cause: 'turn' | 'idle' | { error: s
     `${what} This is a new session; your earlier conversation is gone.`,
     'Check your workspace, git state and the external systems before repeating any outside action.',
   ];
+
+  if (interrupted.length > 0) {
+    lines.push(
+      '',
+      'These tool calls were running when the host stopped. They may or may not have taken effect; check before calling them again:',
+    );
+    for (const e of interrupted) {
+      lines.push(`- #${e.n} ${e.tool} (arguments: read ticket/${ticket.id}/tool/${e.n})`);
+    }
+  }
 
   const last = ticket.reports.at(-1);
   if (last) {

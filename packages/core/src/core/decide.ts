@@ -8,6 +8,7 @@ import { receive } from './receive.js';
 import { recover } from './recover.js';
 import { runtimeError } from './runtime-error.js';
 import type { Env, State, Transition } from './state.js';
+import { toolCallEnded, toolCallStarted } from './tool-calls.js';
 import {
   assignmentStarted,
   inputConsumed,
@@ -62,6 +63,12 @@ export function decide(state: State, command: Command, env: Env): Transition {
       break;
     case 'EffectRecovered':
       effectRecovered(b, command);
+      break;
+    case 'ToolCallStarted':
+      toolCallStarted(b, command);
+      break;
+    case 'ToolCallEnded':
+      toolCallEnded(b, command);
       break;
   }
   return b.build();

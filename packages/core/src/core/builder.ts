@@ -1,6 +1,7 @@
 import type { ChannelAddress, ThreadRef, TicketId, TriggerId } from '../domain/common.js';
 import type { DispositionRecord, DomainEvent } from '../domain/events.js';
 import type { Decision, Ticket, TicketMessage } from '../domain/ticket.js';
+import type { ToolCall } from '../domain/tool-call.js';
 import type { Thread, Trigger } from '../domain/trigger.js';
 import type { Effect } from './effects.js';
 import type { Env, Reply, State, Transition } from './state.js';
@@ -16,6 +17,7 @@ export class TransitionBuilder {
   private readonly tickets = new Map<TicketId, Ticket>();
   private readonly decisions: Decision[] = [];
   private readonly dispositions: DispositionRecord[] = [];
+  private readonly toolCalls: ToolCall[] = [];
   private readonly effects: Effect[] = [];
   private readonly events: DomainEvent[] = [];
   reply?: Reply;
@@ -76,6 +78,10 @@ export class TransitionBuilder {
     this.dispositions.push(record);
   }
 
+  toolCall(record: ToolCall): void {
+    this.toolCalls.push(record);
+  }
+
   effect(effect: Effect): void {
     this.effects.push(effect);
   }
@@ -125,6 +131,7 @@ export class TransitionBuilder {
         tickets: [...this.tickets.values()].filter((t) => changed(t, this.state.tickets.get(t.id))),
         decisions: this.decisions,
         dispositions: this.dispositions,
+        toolCalls: this.toolCalls,
       },
       effects: this.effects,
       events: this.events,

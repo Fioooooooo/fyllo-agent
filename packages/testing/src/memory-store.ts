@@ -16,6 +16,7 @@ import {
   type Thread,
   type Ticket,
   type TicketRepo,
+  type ToolCall,
   type Trigger,
   type Tx,
 } from '@fyllo-agent/core';
@@ -29,6 +30,7 @@ interface Data {
   tickets: Docs;
   decisions: Docs;
   dispositions: Docs;
+  toolCalls: Docs;
   /** Encoded values by key. */
   kv: Docs;
   /** Encoded `StoredEffect`s by `kind\0key`. */
@@ -51,6 +53,8 @@ export interface MemorySnapshot {
   tickets: Ticket[];
   decisions: Decision[];
   dispositions: DispositionRecord[];
+  /** Full tool call records, by id. */
+  toolCalls: ToolCall[];
   /** In queue order. Includes parked rows. */
   effects: StoredEffect[];
 }
@@ -87,6 +91,7 @@ export function memoryStore(options: MemoryStoreOptions = {}): MemoryStore {
       tickets: new Map(),
       decisions: new Map(),
       dispositions: new Map(),
+      toolCalls: new Map(),
       kv: new Map(),
       effects: new Map(),
       seq: 0,
@@ -127,6 +132,7 @@ function handle(db: Database, clock: () => Date): MemoryStore {
           tickets: new Map(d.tickets),
           decisions: new Map(d.decisions),
           dispositions: new Map(d.dispositions),
+          toolCalls: new Map(d.toolCalls),
           kv: new Map(d.kv),
           effects: new Map(d.effects),
           seq: d.seq,
@@ -175,6 +181,7 @@ function handle(db: Database, clock: () => Date): MemoryStore {
         tickets: all<Ticket>(d.tickets),
         decisions: all<Decision>(d.decisions),
         dispositions: all<DispositionRecord>(d.dispositions),
+        toolCalls: all<ToolCall>(d.toolCalls),
         effects: all<StoredEffect>(d.effects).sort((a, b) => a.seq - b.seq),
       };
     },
@@ -269,6 +276,7 @@ function txOver(d: Data): Tx {
     tickets: ticketRepo(d.tickets),
     decisions: decisionRepo(d.decisions),
     dispositions: repo(d.dispositions),
+    toolCalls: repo(d.toolCalls),
     kv: keyValue(d.kv),
     effects: {
       async enqueue(effects, now) {

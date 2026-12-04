@@ -192,6 +192,7 @@ function startTicket(
     evidence: [],
     messages: [],
     effectFailures: [],
+    toolCalls: [],
     createdAt: b.env.now,
   };
   b.addTicket(ticket);
