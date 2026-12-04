@@ -64,6 +64,8 @@ export type { LoopOptions, LoopRuntime } from './loop/loop-runtime.js';
 export { loopRuntime } from './loop/loop-runtime.js';
 export type { Framework, FrameworkOptions } from './shell/framework.js';
 export { createFramework } from './shell/framework.js';
+export type { RedactionOptions, TokenPattern } from './shell/redact.js';
+export { REDACTED, TOKEN_PATTERNS } from './shell/redact.js';
 export { decodeDocument, documentProblem, encodeDocument } from './spi/codec.js';
 export { Later, LeaseLostError, PermanentError, TransientError } from './spi/errors.js';
 export type { HeldLease, LeaseBackend } from './spi/lease.js';
@@ -96,6 +98,7 @@ export type {
   ToolResult,
 } from './spi/runtime.js';
 export { renderSections } from './spi/runtime.js';
+export type { SecretResolver } from './spi/secrets.js';
 export type { OutboundMessage, SendResult, Source, SourceContext } from './spi/source.js';
 export type {
   StandardJSONSchemaV1,

@@ -5,6 +5,7 @@ import type { TicketInfo } from '../domain/ticket.js';
 import { silentLogger } from '../spi/logger.js';
 import type { ToolInput } from '../spi/tools.js';
 import { type ToolDefinition, toolInput } from '../spi/tools.js';
+import { createRedactor, REDACTED, secretsFor } from './redact.js';
 import { bindTool, formatIssue, prepareTools } from './tools.js';
 
 const TICKET: TicketInfo = {
@@ -58,6 +59,8 @@ function bind(
   tool: ToolDefinition,
   actions: ActionPolicy = defaults(),
   ledger = recordingLedger().ledger,
+  redactor = createRedactor(),
+  secrets = secretsFor({}, redactor),
 ) {
   const { tools, problems } = prepareTools([tool], []);
   expect(problems).toEqual([]);
@@ -69,6 +72,8 @@ function bind(
     ticket: async () => TICKET,
     actions: () => actions,
     log: silentLogger,
+    secrets,
+    redactor,
   });
 }
 
@@ -509,5 +514,111 @@ describe('bindTool: the ledger and the cap', () => {
     });
     await expect(binding.invoke({ issue: 1 })).rejects.toThrow('store unavailable');
     expect(calls).toEqual([]);
+  });
+});
+
+describe('bindTool: secrets and redaction', () => {
+  const token = `ghs_${'Zy9x'.repeat(9)}`;
+
+  function echoTool(invoke: ToolDefinition<{ say: string }>['invoke']) {
+    const tool: ToolDefinition<{ say: string }> = {
+      name: 'echo',
+      description: 'Echo.',
+      input: toolInput<{ say: string }>({
+        jsonSchema: { type: 'object' },
+        validate: (value) => {
+          const say = (value as { say?: unknown }).say;
+          return typeof say === 'string'
+            ? { value: { say } }
+            : {
+                issues: [
+                  { message: `say must be a string in ${JSON.stringify(value)}`, path: ['say'] },
+                ],
+              };
+        },
+      }),
+      risk: 'read',
+      invoke,
+    };
+    return tool;
+  }
+
+  test('a tool resolves a secret; the value is redacted from the result, its data and the ledger', async () => {
+    const { calls, ledger } = recordingLedger();
+    const redactor = createRedactor();
+    const secrets = secretsFor({ get: async () => 'vault-value-9' }, redactor);
+    const binding = bind(
+      echoTool(async ({ say }, ctx) => {
+        const key = await ctx.secrets.get('API_KEY');
+        return { text: `${say} with ${key} and ${token}`, data: { key, nested: [key] } };
+      }),
+      defaults(),
+      ledger,
+      redactor,
+      secrets,
+    );
+    const result = await binding.invoke({ say: 'called' });
+    expect(result).toEqual({
+      text: `called with ${REDACTED} and ${REDACTED}`,
+      data: { key: REDACTED, nested: [REDACTED] },
+    });
+    expect(calls[0]?.ended).toMatchObject({
+      outcome: 'ok',
+      text: `called with ${REDACTED} and ${REDACTED}`,
+      data: { key: REDACTED, nested: [REDACTED] },
+    });
+  });
+
+  test('a thrown error and validation issues are redacted; the raw arguments are kept', async () => {
+    const { calls, ledger } = recordingLedger();
+    const binding = bind(
+      echoTool(async () => {
+        throw new Error(`401 for ${token}`);
+      }),
+      defaults(),
+      ledger,
+    );
+    expect((await binding.invoke({ say: 'x' })).text).toBe(`The tool failed: 401 for ${REDACTED}`);
+    expect(calls[0]?.ended?.text).toBe(`The tool failed: 401 for ${REDACTED}`);
+
+    // The validator echoes the arguments into its message; the issue is redacted.
+    const invalid = await binding.invoke({ say: 1, note: token });
+    const echoed = `say must be a string in {"say":1,"note":"${REDACTED}"}`;
+    expect(invalid.text).toBe(
+      `Invalid arguments for 'echo'; nothing ran. Fix these and call it again:\n- say: ${echoed}`,
+    );
+    expect(calls[1]?.ended).toMatchObject({
+      outcome: 'invalid',
+      issues: [{ message: echoed, path: 'say' }],
+      args: { say: 1, note: token },
+    });
+    expect(calls[1]?.args).toEqual({ say: 1, note: token });
+  });
+
+  test('a secret that is not configured fails the call, naming the secret', async () => {
+    const { calls, ledger } = recordingLedger();
+    const binding = bind(
+      echoTool(async (_, ctx) => ({ text: await ctx.secrets.get('NOPE') })),
+      defaults(),
+      ledger,
+    );
+    expect(await binding.invoke({ say: 'x' })).toEqual({
+      text: "The tool failed: secret 'NOPE' is not configured",
+      isError: true,
+    });
+    expect(calls[0]?.ended?.outcome).toBe('failed');
+  });
+
+  test('the result is redacted before the cap, and the ledger keeps the redacted length', async () => {
+    const { calls, ledger } = recordingLedger();
+    const binding = bind(
+      echoTool(async () => ({ text: `${token} ${'x'.repeat(5000)}` })),
+      defaults(),
+      ledger,
+    );
+    const result = await binding.invoke({ say: 'x' });
+    expect(result.text.startsWith(`${REDACTED} xxx`)).toBe(true);
+    expect(result.text).toContain(`… (${REDACTED.length + 5001} chars)`);
+    expect(calls[0]?.ended?.text).toBe(`${REDACTED} ${'x'.repeat(5000)}`);
   });
 });

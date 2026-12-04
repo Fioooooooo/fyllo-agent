@@ -15,11 +15,14 @@ import type { Observer } from '../spi/observer.js';
 import type {
   AgentRuntime,
   ModelRef,
+  PromptSection,
   RuntimeEvent,
   SessionSpec,
   ToolBinding,
   ToolGuard,
+  ToolResult,
 } from '../spi/runtime.js';
+import type { SecretResolver } from '../spi/secrets.js';
 import type { Source } from '../spi/source.js';
 import type { DecisionQuery, KeyValue, Lease, Store, StoredEffect } from '../spi/store.js';
 import type { ToolDefinition } from '../spi/tools.js';
@@ -29,6 +32,14 @@ import { loadState } from './load.js';
 import { assignmentCard, inputMessage, workerContext, workerSystem } from './prompt.js';
 import { ackTool, handbackTool, reportTool } from './protocol.js';
 import { readTool } from './read.js';
+import {
+  createRedactor,
+  type RedactionOptions,
+  type Redactor,
+  redactionProblems,
+  secretsFor,
+  secretsProblems,
+} from './redact.js';
 import { actionsOf, bindTool, prepareTools, type ToolLedger } from './tools.js';
 
 export interface FrameworkOptions {
@@ -43,6 +54,18 @@ export interface FrameworkOptions {
    * every input converts to JSON Schema.
    */
   tools?: ToolDefinition[];
+  /**
+   * Where host tools get credentials (`ToolContext.secrets`): a `SecretResolver` (a vault, a
+   * KMS) or a record of names and values. Every value is redacted from what the model sees,
+   * from stored tool results and from outgoing messages: a record's from the start, a
+   * resolver's once a tool resolved it.
+   */
+  secrets?: SecretResolver | Record<string, string>;
+  /**
+   * More to redact besides the secrets and the built-in token patterns: `values` (at least 8
+   * characters each) and `patterns` (a named group `keep` stays).
+   */
+  redact?: RedactionOptions;
   /** Model per role. Omitted: the runtime's default. */
   roles?: { worker?: { model?: ModelRef } };
   /** Application parts of the agents' system prompts (design 04, "Prompt assembly"). */
@@ -127,6 +150,8 @@ export function createFramework(options: FrameworkOptions): Framework {
     ...validatePlaybooks(options.playbooks),
     ...hostTools.problems,
     ...duplicateSourceIds(options.sources),
+    ...secretsProblems(options.secrets),
+    ...redactionProblems(options.redact),
   ];
   if (problems.length > 0) {
     throw new Error(`Invalid Fyllo configuration:\n- ${problems.join('\n- ')}`);
@@ -140,6 +165,8 @@ export function createFramework(options: FrameworkOptions): Framework {
   const sources = new Map<SourceId, Source>(options.sources.map((s) => [s.id, s]));
   const observers = options.observers ?? [];
   const log = options.log ?? silentLogger;
+  const redactor = createRedactor(options.redact, log);
+  const secrets = secretsFor(options.secrets, redactor);
   const clock = options.clock ?? (() => new Date());
   const newId = options.newId ?? (() => ulid(clock().getTime()));
   const workerModel = options.roles?.worker?.model;
@@ -281,11 +308,12 @@ export function createFramework(options: FrameworkOptions): Framework {
           store.transaction(async (tx) => {
             const current = await tx.tickets.get(ticket.id);
             if (!current) return { resource: '', error: 'not_found', message: 'no ticket' };
+            // Redacted before `read` pages or cuts anything, so no part of a secret shows.
             return run({
-              ticket: current,
-              trigger: (id) => tx.triggers.get(id),
-              thread: (ref) => tx.threads.get(ref),
-              toolCall: (id) => tx.toolCalls.get(id),
+              ticket: redactor.deep(current),
+              trigger: async (id) => redactor.deep(await tx.triggers.get(id)),
+              thread: async (ref) => redactor.deep(await tx.threads.get(ref)),
+              toolCall: async (id) => redactor.deep(await tx.toolCalls.get(id)),
             });
           }),
         ),
@@ -302,15 +330,23 @@ export function createFramework(options: FrameworkOptions): Framework {
             // Guardrails follow the current playbook, also for tickets of an older version.
             actions: () => actionsOf(config.playbooks.get(playbook.id) ?? playbook),
             log,
+            secrets,
+            redactor,
           });
         }),
-      ];
+      ].map((binding) => redactedBinding(binding, redactor));
       const spec: SessionSpec = {
         key: assignment.session,
         role: 'worker',
-        system: workerSystem(playbook, promptOptions),
+        system: redactSections(workerSystem(playbook, promptOptions), redactor),
         context: async () =>
-          workerContext(playbook, await store.transaction((tx) => tx.tickets.get(ticket.id))),
+          redactSections(
+            workerContext(
+              playbook,
+              redactor.deep(await store.transaction((tx) => tx.tickets.get(ticket.id))),
+            ),
+            redactor,
+          ),
         tools,
         builtinTools: [],
         guard: recordRefusals(allowOnly(tools.map((t) => t.name)), ledger, log),
@@ -321,7 +357,11 @@ export function createFramework(options: FrameworkOptions): Framework {
       await submit({ type: 'AssignmentStarted', ticket: ticket.id, assignment: assignment.id });
       await runtime.send(
         session,
-        { id: `card:${assignment.id}`, text: assignmentCard(ticket, origin) },
+        {
+          id: `card:${assignment.id}`,
+          // The documents before the card cuts their text, then the card as a backstop.
+          text: redactor.text(assignmentCard(redactor.deep(ticket), redactor.deep(origin))),
+        },
         'queue',
       );
     },
@@ -339,7 +379,10 @@ export function createFramework(options: FrameworkOptions): Framework {
       if (ticket?.status !== 'open' || !input || assignment?.status !== 'running') return;
       await runtime.send(
         { key: assignment.session },
-        { id: input.id, text: inputMessage(input, trigger) },
+        {
+          id: input.id,
+          text: redactor.text(inputMessage(redactor.deep(input), redactor.deep(trigger))),
+        },
         payload.mode,
       );
     },
@@ -347,7 +390,15 @@ export function createFramework(options: FrameworkOptions): Framework {
     async send_message({ payload: { message } }) {
       const source = sources.get(message.to.source);
       if (!source) throw new PermanentError(`no source '${message.to.source}'`);
-      const result = await source.send(message);
+      const { text, matches } = redactor.scan(message.text);
+      if (matches > 0) {
+        log.warn('secrets redacted from an outgoing message', {
+          message: message.id,
+          ticket: message.ticket,
+          matches,
+        });
+      }
+      const result = await source.send({ ...message, text });
       if (!result.ok) {
         throw result.retry && !result.gone
           ? new TransientError(result.reason)
@@ -580,6 +631,28 @@ function recordRefusals(guard: ToolGuard, ledger: ToolLedger, log: Logger): Tool
     }
     return verdict;
   };
+}
+
+/** What the model sees from a tool, results and errors alike, with secrets redacted. */
+function redactedBinding(binding: ToolBinding, redactor: Redactor): ToolBinding {
+  return {
+    ...binding,
+    async invoke(args, call) {
+      try {
+        const result = await binding.invoke(args, call);
+        const shown: ToolResult = { ...result, text: redactor.text(result.text) };
+        if (result.data !== undefined) shown.data = redactor.deep(result.data);
+        return shown;
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        throw new Error(redactor.text(message));
+      }
+    },
+  };
+}
+
+function redactSections(sections: PromptSection[], redactor: Redactor): PromptSection[] {
+  return sections.map((s) => ({ ...s, text: redactor.text(s.text) }));
 }
 
 function duplicateSourceIds(sources: Source[]): string[] {

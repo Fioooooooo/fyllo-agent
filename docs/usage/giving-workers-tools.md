@@ -2,7 +2,7 @@
 
 A tool is a function a worker can call: read an issue, query metrics, open a pull request. Fyllo runs every tool **host-side**, in the framework's own process, not in the model's sandbox. A tool that needs a token reads it on the host and returns only its result, so credentials never reach the model.
 
-> **Status (M3, in progress):** this page covers defining a tool, its input schema, risk levels and the playbook's `actions`, capped results and the tool call ledger. Still to come in M3: secret redaction, workspaces and the tools they bring, and the GitHub tools in `@fyllo-agent/source-github`. Approvals (`approve` in `actions`) come later.
+> **Status (M3, in progress):** this page covers defining a tool, its input schema, risk levels and the playbook's `actions`, capped results, the tool call ledger, secrets and redaction. Still to come in M3: workspaces and the tools they bring, and the GitHub tools in `@fyllo-agent/source-github`. Approvals (`approve` in `actions`) come later.
 
 ## A complete example
 
@@ -24,7 +24,7 @@ export const trackerIssueRead: ToolDefinition<z.output<typeof issueInput>> = {
   input: issueInput,
   risk: 'read',
   async invoke({ issue, withComments }, ctx) {
-    const token = process.env.TRACKER_TOKEN;   // stays on the host
+    const token = await ctx.secrets.get('TRACKER_TOKEN');   // stays on the host (see Secrets)
     const res = await fetch(`https://tracker.example.com/api/issues/${issue}`, {
       headers: { authorization: `Bearer ${token}` },
       signal: ctx.signal,                      // aborts when the worker's turn is interrupted
@@ -50,6 +50,7 @@ const fyllo = createFramework({
   /* store, runtime, sources, gate, */
   playbooks: [triage],
   tools: [trackerIssueRead],
+  secrets: { TRACKER_TOKEN: process.env.TRACKER_TOKEN ?? '' },   // what ctx.secrets resolves
 });
 ```
 
@@ -83,6 +84,7 @@ interface ToolContext {
   ticket: TicketInfo;      // the worker's ticket as it is now: id, title, playbook, stage, status, data
   signal: AbortSignal;     // aborts when the turn is interrupted or the session closes
   log: Logger;             // the framework's logger
+  secrets: SecretResolver; // get(name): the application's secrets; see Secrets
 }
 
 interface ToolResult {
@@ -214,6 +216,54 @@ Every host tool call is recorded, including calls that never ran:
 - **Observers** get a `tool.called` event for every ended or interrupted call: `{ ticket, n, tool, risk?, outcome, durationMs? }`. Use it for logs and metrics.
 - **After a crash,** calls still `running` become `interrupted`, and the worker's recovery note names them, with a pointer to their arguments, so it checks the outside system before calling them again. Give tools that create things a way to find what they created (a branch name, a marker in a comment), so a repeated call can notice the first one succeeded.
 
+## Secrets
+
+A tool that needs a credential gets it from `ctx.secrets` on the host, uses it, and returns only the result. Give the framework your secrets as a record of names and values, or as a `SecretResolver` that looks them up in a vault or KMS:
+
+```ts
+import { createFramework, type SecretResolver } from '@fyllo-agent/core';
+
+// A record: every value is known (and redacted) from the start.
+const fromEnv = {
+  TRACKER_TOKEN: process.env.TRACKER_TOKEN ?? '',
+  METRICS_KEY: process.env.METRICS_KEY ?? '',
+};
+
+// Or a resolver: called on every get(); a value is redacted once a tool resolved it.
+const fromVault: SecretResolver = {
+  async get(name) {
+    const value = await vault.read(`fyllo/${name}`);   // your vault client
+    if (!value) throw new Error(`secret '${name}' is not configured`);
+    return value;
+  },
+};
+
+const fyllo = createFramework({
+  /* store, runtime, sources, gate, playbooks, tools, */
+  secrets: fromEnv,            // or fromVault
+  redact: {                    // optional: more to redact
+    values: [process.env.MODEL_API_KEY ?? ''],   // values held outside `secrets`, e.g. the model key
+    patterns: [/acme_[a-z0-9]{32}/],              // your own token formats
+  },
+});
+```
+
+`ctx.secrets.get(name)` of a name that isn't configured throws `secret '<name>' is not configured`; the call fails and the model sees that message, never a value. An empty string counts as not configured.
+
+**Redaction.** The framework replaces secrets with `[REDACTED]` in:
+
+- everything it hands the model: the system prompt and stage sections, the assignment card, Inputs, and every tool result and tool error (`read` included). A token a person pasted into an issue is redacted too;
+- the tool call ledger, before it is stored (`text`, validation issues, `data`);
+- every message sent to people, right before the Source sends it (a warning in the log counts the matches).
+
+It recognizes:
+
+- **Known values:** a `secrets` record's values, every value a `SecretResolver` returned since the process started, and `redact.values`; each also URL-encoded and as it appears inside a JSON string. Values shorter than 8 characters are not matched (they would cut ordinary words out of text); the log warns once per such secret.
+- **Token patterns** (exported as `TOKEN_PATTERNS`): GitHub tokens (`ghp_`, `gho_`, `ghu_`, `ghs_`, `ghr_`, `github_pat_`), `sk-` API keys, AWS access key ids, Slack tokens, Google API keys, Stripe live keys, JWTs, PEM private key blocks, the credential in an `Authorization: Bearer|Basic|token` header, and the password in a URL (`https://x-access-token:[REDACTED]@github.com/…`).
+- **Your patterns** in `redact.patterns`: the whole match is redacted, except a named group `keep`: `/(?<keep>X-Api-Key: )\S+/` keeps the header name. `createFramework` refuses a pattern that matches the empty string.
+
+Not redacted: a tool's raw arguments in the ledger (the model wrote them), the Triggers and Threads your Sources record, and your own logs. Redaction is a safety net, not a design: a secret the framework doesn't know and no pattern matches gets through. Return what the model needs, never a credential, a full config file or a raw HTTP request with its headers.
+
 ## Risk levels and `actions`
 
 Every tool declares what its calls do:
@@ -321,4 +371,4 @@ test('invalid arguments and denied calls never reach the tracker', async () => {
 
 `model.requests` records every request: the tools offered (`tools`, with their JSON Schemas) and the conversation, including each tool result the model saw.
 
-To test what `invoke` does, build the tool from a client you can replace, for example `export function trackerIssueRead(tracker: Tracker): ToolDefinition<…>`, and pass a fake tracker in tests. Call `tool.invoke(args, { ticket, signal: new AbortController().signal, log })` directly, or run it through the scripted model as above. See [Testing your application](testing.md) for the harness and the scripted model.
+To test what `invoke` does, build the tool from a client you can replace, for example `export function trackerIssueRead(tracker: Tracker): ToolDefinition<…>`, and pass a fake tracker in tests. Call `tool.invoke(args, { ticket, signal: new AbortController().signal, log, secrets: { get: async () => 'test-token-1' } })` directly, or run it through the scripted model as above. See [Testing your application](testing.md) for the harness and the scripted model.

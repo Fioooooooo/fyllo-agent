@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { recordingLedger } from '../__tests__/fixtures.js';
 import { silentLogger } from '../spi/logger.js';
 import type { ToolDefinition } from '../spi/tools.js';
+import { createRedactor, secretsFor } from './redact.js';
 import { bindTool, prepareTools } from './tools.js';
 
 const input = z.object({
@@ -56,6 +57,8 @@ function bound(tool: ToolDefinition) {
       }),
       actions: () => actions,
       log: silentLogger,
+      secrets: secretsFor({}, createRedactor()),
+      redactor: createRedactor(),
     }),
   };
 }

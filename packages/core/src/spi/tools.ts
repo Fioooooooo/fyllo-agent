@@ -2,6 +2,7 @@ import type { Risk } from '../domain/actions.js';
 import type { TicketInfo } from '../domain/ticket.js';
 import type { Logger } from './logger.js';
 import type { JsonSchema, ToolResult } from './runtime.js';
+import type { SecretResolver } from './secrets.js';
 import type { StandardJSONSchemaV1, StandardSchemaV1 } from './standard-schema.js';
 
 /**
@@ -39,6 +40,12 @@ export interface ToolContext {
   /** Aborts when the worker's turn is interrupted or its session closes. */
   signal: AbortSignal;
   log: Logger;
+  /**
+   * The application's secrets (`createFramework({ secrets })`). Use a value inside the tool and
+   * never return it: the framework redacts every value resolved here from the result, but a
+   * tool shouldn't rely on that.
+   */
+  secrets: SecretResolver;
 }
 
 /** One problem with a tool's arguments, as `toolInput`'s `validate` reports it. */

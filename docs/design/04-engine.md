@@ -224,6 +224,7 @@ Dispatcher rules (from DeepSeek's `effects.ts`):
 `send_message` effects are the outbox. Each message has a framework-generated id that stays the same across retries, and Sources are idempotent on it ([02](02-spi.md#source)). The dispatcher can still call `send` twice for one message, after a crash between `send` returning and the row being deleted; the Source's idempotency makes that harmless.
 
 - **Decision:** every message a ticket queues is recorded in the ticket's **message ledger** (id, channel, text, status `queued`). When `send` succeeds, the dispatcher submits `MessageSent` and the entry becomes `sent`; a parked message becomes `failed`. The ledger feeds the recovery note, the panel and the attention metrics ([08](08-roadmap.md#measuring-what-the-design-claims)).
+- **Decision (v0.20):** the dispatcher redacts secrets from a message right before `Source.send` ([05](05-safety.md#credentials)); the ledger keeps the text as queued.
 - **Decision:** a report's message identical to a `queued` or `sent` ledger entry for the same channel is not posted again ([03](03-playbooks.md#stages-evidence-and-reports), rule 6).
 
 ## Recovery
@@ -244,6 +245,7 @@ DeepSeek's "Inline & Spill", made a framework rule:
 - **Inline with caps:** every card and tool result is capped (trigger text 2000 chars, thread messages 200 each, report summaries 600, tool results 4000).
 - **Spill with pointers:** anything cut becomes `{ "preview": "…", "chars": N, "read": "<resource>" }`.
 - **Navigable resources:** every id the agent sees can be read: `trigger/<id>`, `thread/<id>?offset=`, `ticket/<id>`, `ticket/<id>/evidence/<name>`, `ticket/<id>/reports`, `ticket/<id>/tool/<n>` (a tool call's full arguments and output), plus Source-specific `source/<id>/<ref>` resolved through `Source.read`. Following ids from one resource to the next is the "chain of recall".
+- **Redacted:** everything handed to a session (prompt sections, cards, Inputs, tool results) passes the secret redaction of [05](05-safety.md#credentials); text is redacted before the caps above cut it, so no part of a secret shows at a cut.
 - **Router stays small:** it sees summaries, never transcripts unless it explicitly reads `ticket/<id>/transcript`, and it is told not to.
 
 ## Health and the watchdog (v1: deterministic)

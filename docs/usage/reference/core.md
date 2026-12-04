@@ -22,6 +22,8 @@ const fyllo = createFramework({
   gate: allowlistGate({ chat: { humans: ['alice'] } }),
   playbooks: [echo],
   tools: [trackerIssueRead],   // optional; ToolDefinition[]: host tools that playbooks name
+  secrets: { TRACKER_TOKEN: process.env.TRACKER_TOKEN ?? '' },   // optional; a record or a SecretResolver
+  redact: { values: [], patterns: [] },   // optional; more to redact besides secrets and TOKEN_PATTERNS
   roles: { worker: { model: { provider: 'gateway', id: 'some-model' } } },   // optional
   prompt: { team: '# Team\nWrite in plain English. Link the PR in every result.' },   // optional
   observers: [{ on: (event) => console.log(event.type) }],                   // optional
@@ -45,7 +47,7 @@ await fyllo.stop();    // stops Sources, waits for queued work, releases the lea
 fyllo.lost.then(() => process.exit(1));   // another engine took over: exit and restart
 ```
 
-`createFramework` throws when `validatePlaybooks` reports problems, two Sources share an id, a tool fails its checks (name, duplicates, input conversion; see [Tools](#tools)), or a playbook names a tool that isn't in `tools`.
+`createFramework` throws when `validatePlaybooks` reports problems, two Sources share an id, a tool fails its checks (name, duplicates, input conversion; see [Tools](#tools)), a playbook names a tool that isn't in `tools`, a `secrets` record holds a value that isn't a string, or a `redact` entry is malformed (a value that isn't a string, a pattern that isn't a `RegExp` or matches the empty string).
 
 **One active engine.** Several processes may run the same application against one store, for example an active engine and a standby. `start()` takes the store's engine lease (`lease.name`, default `'engine'`) and waits while another engine holds it, so a standby waits inside `start()`; while it waits, the process stays alive. The active engine renews the lease every `ttlMs / 3`. If it dies, a standby takes over within `ttlMs` (default 15 s).
 
@@ -247,7 +249,7 @@ interface ToolDefinition<A = any> {
 type Risk = 'read' | 'draft' | 'reversible' | 'irreversible';
 type ToolInput<A> = StandardSchemaV1<unknown, A> & StandardJSONSchemaV1<unknown, A>;
 
-interface ToolContext { ticket: TicketInfo; signal: AbortSignal; log: Logger }
+interface ToolContext { ticket: TicketInfo; signal: AbortSignal; log: Logger; secrets: SecretResolver }
 interface ToolResult {
   text: string;
   isError?: boolean;
@@ -262,6 +264,26 @@ Each call: the session's guard checks the playbook names the tool → `input['~s
 ### `toolInput<A>({ jsonSchema, validate }): ToolInput<A>`
 
 A tool input without a schema library. `jsonSchema` is a draft-07 JSON Schema for the model; `validate(value)` returns `{ value }` or `{ issues: [{ message, path? }] }` (`ToolInputIssue`). Conversion to any target other than `draft-07` throws.
+
+### Secrets and redaction
+
+Guide: [Giving workers tools, Secrets](../giving-workers-tools.md#secrets).
+
+```ts
+interface SecretResolver {
+  get(name: string): Promise<string>;   // throw when the name isn't configured
+}
+
+interface RedactionOptions {
+  values?: string[];     // at least 8 characters each; shorter ones are skipped with a warning
+  patterns?: RegExp[];   // the whole match is redacted, except a named group `keep`
+}
+
+const REDACTED: '[REDACTED]';
+const TOKEN_PATTERNS: readonly { name: string; pattern: RegExp }[];
+```
+
+`createFramework({ secrets })` takes a `SecretResolver` or a `Record<string, string>`. `ToolContext.secrets` wraps it: `get` of a name that isn't configured (or whose value is empty) throws `secret '<name>' is not configured`, and every value it returns joins the redaction set for the life of the process; a record's values join at startup. Known values are matched as they are, URL-encoded and JSON-escaped. Redaction applies to everything handed to a session (prompt sections, cards, Inputs, every tool result and thrown tool error), before any text is cut for a preview, a `read` page or the result cap, to the stored tool call record (`text`, `issues`, `data`), and to outgoing messages before `Source.send`. It does not apply to raw tool arguments, stored Triggers and Threads, or logs. Redacting text twice gives the same text.
 
 ## Interfaces you implement
 

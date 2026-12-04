@@ -15,8 +15,10 @@ import { TOOL_TEXT_INLINE_MAX } from '../domain/tool-call.js';
 import { documentProblem } from '../spi/codec.js';
 import type { Logger } from '../spi/logger.js';
 import type { JsonSchema, ToolBinding, ToolResult } from '../spi/runtime.js';
+import type { SecretResolver } from '../spi/secrets.js';
 import type { StandardSchemaV1 } from '../spi/standard-schema.js';
 import type { ToolDefinition } from '../spi/tools.js';
+import type { Redactor } from './redact.js';
 
 /** A host tool checked at startup, with its input converted once. */
 export interface PreparedTool {
@@ -135,6 +137,10 @@ export interface BindOptions {
   actions(): ActionPolicy;
   ledger: ToolLedger;
   log: Logger;
+  /** `ToolContext.secrets`. */
+  secrets: SecretResolver;
+  /** Applied to what is stored and what the model sees. */
+  redactor: Redactor;
 }
 
 /**
@@ -170,9 +176,20 @@ export function bindTool(tool: PreparedTool, options: BindOptions): ToolBinding 
         ended: Omit<ToolCallEnd, 'args'>,
         result: ToolResult,
       ) => {
+        // Before anything is kept or shown: the stored record is readable by the model later.
+        const { redactor } = options;
+        const safe: Omit<ToolCallEnd, 'args'> = { ...ended };
+        if (safe.text !== undefined) safe.text = redactor.text(safe.text);
+        if (safe.issues) {
+          safe.issues = safe.issues.map((issue) => ({
+            ...issue,
+            message: redactor.text(issue.message),
+          }));
+        }
+        if (safe.data !== undefined) safe.data = redactor.deep(safe.data);
         if (n !== undefined) {
           try {
-            await options.ledger.end(n, { args, ...ended });
+            await options.ledger.end(n, { args, ...safe });
           } catch (error) {
             log.error('tool call not recorded', {
               tool: definition.name,
@@ -181,7 +198,10 @@ export function bindTool(tool: PreparedTool, options: BindOptions): ToolBinding 
             });
           }
         }
-        return { ...result, text: capForModel(result.text, options.ticketId, n) };
+        const text = capForModel(redactor.text(result.text), options.ticketId, n);
+        const shown: ToolResult = { ...result, text };
+        if (result.data !== undefined) shown.data = redactor.deep(result.data);
+        return shown;
       };
       const failure = (error: unknown, risk?: Risk) => {
         const text = `The tool failed: ${errorMessage(error)}`;
@@ -226,6 +246,7 @@ export function bindTool(tool: PreparedTool, options: BindOptions): ToolBinding 
           ticket: await options.ticket(),
           signal: call?.signal ?? new AbortController().signal,
           log,
+          secrets: options.secrets,
         });
       } catch (error) {
         const { ended, result } = failure(error, risk);

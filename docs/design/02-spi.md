@@ -54,6 +54,8 @@ const fyllo = createFramework({
   },
   scheduler: { slots: 4, reserved: { urgent: 1, human: 1 } },
   observers: [auditLog(), metrics()],
+  secrets: vaultSecrets({ /* … */ }),  // a SecretResolver, or a record { NAME: value }; ToolContext.secrets
+  redact: { values: [/* … */], patterns: [/* … */] },   // more to redact (05, Credentials)
 });
 
 await fyllo.start();  // takes the engine lease, starts sources, recovers state
@@ -413,6 +415,11 @@ interface ToolContext {
   secrets: SecretResolver;                   // host-side only; never returned to the model
   signal: AbortSignal;
   log: Logger;
+}
+
+/** Where host tools get credentials (05, Credentials). Every value it returns is redacted from then on. */
+interface SecretResolver {
+  get(name: string): Promise<string>;        // throws, naming the secret, when it isn't configured
 }
 
 interface ToolResult {
