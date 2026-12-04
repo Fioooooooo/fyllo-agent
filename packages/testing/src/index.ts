@@ -13,6 +13,8 @@ export type {
   TurnView,
 } from './fake-runtime.js';
 export { fakeRuntime } from './fake-runtime.js';
+export type { FakeWorkspace, FakeWorkspaceCall, FakeWorkspaceOptions } from './fake-workspace.js';
+export { fakeWorkspace } from './fake-workspace.js';
 export type { Harness, HarnessOptions } from './harness.js';
 export { createHarness } from './harness.js';
 export type { MemorySnapshot, MemoryStore } from './memory-store.js';

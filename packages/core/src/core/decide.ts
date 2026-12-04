@@ -16,6 +16,7 @@ import {
   turnStarted,
   workerReported,
 } from './worker.js';
+import { workspacePrepared, workspaceReleased } from './workspace.js';
 
 /**
  * The functional core: given a state snapshot, one command and the environment, return what
@@ -69,6 +70,12 @@ export function decide(state: State, command: Command, env: Env): Transition {
       break;
     case 'ToolCallEnded':
       toolCallEnded(b, command);
+      break;
+    case 'WorkspacePrepared':
+      workspacePrepared(b, command);
+      break;
+    case 'WorkspaceReleased':
+      workspaceReleased(b, command);
       break;
   }
   return b.build();

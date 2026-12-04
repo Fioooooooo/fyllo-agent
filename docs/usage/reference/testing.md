@@ -166,6 +166,29 @@ const second = store.connect();              // another handle on the same data,
 - `connect(options?)` opens another handle on the same data. Handles hold leases and are fenced separately, so two handles behave like two engine processes sharing one database. Use it for restart and failover tests.
 - `kill()` simulates the handle's process dying: every later call on it fails, and its leases are neither renewed nor released, so they expire after their `ttlMs`. The data and other handles are untouched. Used by `harness.crash()`.
 
+## `fakeWorkspace(options?): FakeWorkspace`
+
+A `WorkspaceProvider` that keeps each ticket's files in memory, for tests of playbooks with a `workspace`.
+
+```ts
+import { fakeWorkspace } from '@fyllo-agent/testing';
+import { PermanentError } from '@fyllo-agent/core';
+
+const ws = fakeWorkspace({
+  kind: 'git',                                   // default 'fake'; what the playbook's `workspace` names
+  files: { 'src/app.ts': 'export const x = 1;' },   // every new workspace starts with these
+  describe: 'A checkout of the app.',            // or (ticket) => string; default names the short name
+  failPrepare: (ticket, attempt) => (attempt === 1 ? new PermanentError('no disk') : undefined),   // optional
+});
+const fyllo = createFramework({ /* … */ playbooks: [fixer], workspaces: [ws] });
+// … run the scenario …
+ws.calls;            // [{ op: 'prepare', ticket }, { op: 'prepare', ticket }, { op: 'release', ticket, mode: 'destroy' }]
+ws.files(ticketId);  // { 'src/app.ts': '…' }, or undefined once destroyed (or never prepared)
+ws.state(ticketId);  // 'prepared' | 'kept' | undefined
+```
+
+Its tools, with the names and risk levels of `@fyllo-agent/workspace-git`'s file tools: `workspace_list_files` (`{ dir? }`, `read`), `workspace_read_file` (`{ path }`, `read`; a missing file is a tool error) and `workspace_write_file` (`{ path, content }`, `draft`). Paths are relative; an absolute path or one with `..` is invalid. The handle is `{ id: '<kind>-<shortName>', cwd: '/workspaces/<shortName>', env: {}, describe }`. `release(…, 'destroy')` removes the files; `'keep'` keeps them, and a later `prepare` returns them.
+
 ## Contract suites: `@fyllo-agent/testing/contract`
 
 ### `storeContract(name, create)`
@@ -187,6 +210,26 @@ storeContract('myStore', async () => {
 ```
 
 The lease tests give each handle its own clock, so a store must take the lease-expiry clock as an option.
+
+### `workspaceContract(name, create)`
+
+Registers the Vitest tests every `WorkspaceProvider` must pass: a valid `kind` and tool names; `prepare` returns a usable handle, the same one for the same ticket (also after `keep`) and a different one per ticket; `release` succeeds for a ticket never prepared, is idempotent in both modes, and leaves other tickets alone; `prepare` works again after `destroy`. What the provider's tools do is for your own tests.
+
+```ts
+import { workspaceContract } from '@fyllo-agent/testing/contract';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { myWorkspace } from './my-workspace.js';   // yours, taking its root directory
+
+workspaceContract('myWorkspace', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'ws-'));
+  return {
+    provider: myWorkspace({ root }),
+    cleanup: () => rm(root, { recursive: true, force: true }),
+  };
+});
+```
 
 ### `modelClientContract(name, create)`
 

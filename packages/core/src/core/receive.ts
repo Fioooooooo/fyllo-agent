@@ -2,6 +2,7 @@ import type { TicketId } from '../domain/common.js';
 import type { Disposition } from '../domain/events.js';
 import type { Admission } from '../domain/gate.js';
 import type { Playbook } from '../domain/playbook.js';
+import { shortNameFor } from '../domain/short-name.js';
 import { type Input, type Ticket, ticketInfo } from '../domain/ticket.js';
 import type { Trigger } from '../domain/trigger.js';
 import { documentProblem } from '../spi/codec.js';
@@ -10,6 +11,7 @@ import type { Command } from './commands.js';
 import { sessionOrderKey } from './effects.js';
 import { titleFrom } from './text.js';
 import { addAssignment, queueLaunch, wakeIfWaiting } from './worker.js';
+import { queuePrepare } from './workspace.js';
 
 type Receive = Extract<Command, { type: 'Receive' }>;
 
@@ -171,6 +173,7 @@ function startTicket(
   const ticket: Ticket = {
     id,
     title,
+    shortName: shortNameFor(playbook.id, title, id),
     mandate: {
       playbook: playbook.id,
       playbookVersion: playbook.version,
@@ -195,6 +198,7 @@ function startTicket(
     toolCalls: [],
     createdAt: b.env.now,
   };
+  if (playbook.workspace) ticket.workspace = { kind: playbook.workspace };
   b.addTicket(ticket);
   const assignment = addAssignment(b, ticket);
   b.thread(primary).subscriptions.push({ ticket: id, kind: 'owner' });
@@ -224,6 +228,7 @@ function startTicket(
       trigger.id,
     );
   }
+  queuePrepare(b, ticket);
   queueLaunch(b, ticket, assignment);
   b.event({ type: 'ticket.created', ticket: ticketInfo(ticket) });
 }

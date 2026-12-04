@@ -30,6 +30,7 @@ export type {
   Priority,
   StageSpec,
 } from './domain/playbook.js';
+export { shortNameFor } from './domain/short-name.js';
 export type {
   Activity,
   Assignment,
@@ -52,6 +53,7 @@ export type {
   TicketMessage,
   TicketOutcome,
   TicketStatus,
+  TicketWorkspace,
 } from './domain/ticket.js';
 export { ticketInfo } from './domain/ticket.js';
 export type { ToolCall, ToolCallEntry, ToolCallOutcome } from './domain/tool-call.js';
@@ -121,3 +123,8 @@ export type {
 export { decisionLimit } from './spi/store.js';
 export type { ToolContext, ToolDefinition, ToolInput, ToolInputIssue } from './spi/tools.js';
 export { toolInput } from './spi/tools.js';
+export type {
+  WorkspaceHandle,
+  WorkspaceProvider,
+  WorkspaceReleaseMode,
+} from './spi/workspace.js';

@@ -6,10 +6,10 @@ import type { Disposable, SourceId, TicketId, TriggerId } from '../domain/common
 import type { DispositionRecord, DomainEvent } from '../domain/events.js';
 import type { Gate } from '../domain/gate.js';
 import type { Playbook } from '../domain/playbook.js';
-import { type Decision, ticketInfo } from '../domain/ticket.js';
+import { type Decision, type Ticket, ticketInfo } from '../domain/ticket.js';
 import type { Trigger } from '../domain/trigger.js';
 import { validatePlaybooks } from '../domain/validate-playbook.js';
-import { PermanentError, TransientError } from '../spi/errors.js';
+import { Later, PermanentError, TransientError } from '../spi/errors.js';
 import { type Logger, silentLogger } from '../spi/logger.js';
 import type { Observer } from '../spi/observer.js';
 import type {
@@ -26,6 +26,7 @@ import type { SecretResolver } from '../spi/secrets.js';
 import type { Source } from '../spi/source.js';
 import type { DecisionQuery, KeyValue, Lease, Store, StoredEffect } from '../spi/store.js';
 import type { ToolDefinition } from '../spi/tools.js';
+import type { WorkspaceHandle, WorkspaceProvider } from '../spi/workspace.js';
 import { createDispatcher, type Dispatcher, type EffectOutcome } from './dispatcher.js';
 import { ulid } from './ids.js';
 import { loadState } from './load.js';
@@ -54,6 +55,13 @@ export interface FrameworkOptions {
    * every input converts to JSON Schema.
    */
   tools?: ToolDefinition[];
+  /**
+   * Workspace providers, by `kind`. A playbook with `workspace: '<kind>'` gets a workspace per
+   * ticket: prepared before its worker starts, released when the ticket ends (destroyed when
+   * done, dropped or closed; kept when failed or stopped). Its worker gets the provider's
+   * tools and its `describe`.
+   */
+  workspaces?: WorkspaceProvider[];
   /**
    * Where host tools get credentials (`ToolContext.secrets`): a `SecretResolver` (a vault, a
    * KMS) or a record of names and values. Every value is redacted from what the model sees,
@@ -145,10 +153,11 @@ export interface Framework {
  * tickets recover on start. Not yet: the router.
  */
 export function createFramework(options: FrameworkOptions): Framework {
-  const hostTools = prepareTools(options.tools ?? [], options.playbooks);
+  const hostTools = prepareTools(options.tools ?? [], options.playbooks, options.workspaces);
   const problems = [
     ...validatePlaybooks(options.playbooks),
     ...hostTools.problems,
+    ...builtinToolProblems(options.playbooks, options.runtime.capabilities.builtinTools),
     ...duplicateSourceIds(options.sources),
     ...secretsProblems(options.secrets),
     ...redactionProblems(options.redact),
@@ -163,6 +172,11 @@ export function createFramework(options: FrameworkOptions): Framework {
     playbooks: new Map(options.playbooks.map((p) => [p.id, p])),
   };
   const sources = new Map<SourceId, Source>(options.sources.map((s) => [s.id, s]));
+  const workspaces = new Map((options.workspaces ?? []).map((w) => [w.kind, w]));
+  /** Worker sessions in a turn in this process, from runtime events. */
+  const inTurn = new Set<string>();
+  /** Aborts workspace preparation when the engine stops. */
+  let stopping = new AbortController();
   const observers = options.observers ?? [];
   const log = options.log ?? silentLogger;
   const redactor = createRedactor(options.redact, log);
@@ -279,6 +293,8 @@ export function createFramework(options: FrameworkOptions): Framework {
       const playbook = config.playbooks.get(ticket.mandate.playbook);
       if (!playbook)
         throw new PermanentError(`playbook '${ticket.mandate.playbook}' is not configured`);
+      // Prepared again (idempotent): a restart or a removed container is rebuilt here.
+      const workspace = ticket.workspace && (await prepareWorkspace(ticket));
 
       const ledger: ToolLedger = {
         async start(tool, args, risk) {
@@ -317,10 +333,15 @@ export function createFramework(options: FrameworkOptions): Framework {
             });
           }),
         ),
-        ...(playbook.tools ?? []).map((name) => {
-          const tool = hostTools.tools.get(name);
-          if (!tool) throw new PermanentError(`tool '${name}' is not configured`);
-          return bindTool(tool, {
+        ...[
+          ...(playbook.tools ?? []).map((name) => {
+            const tool = hostTools.tools.get(name);
+            if (!tool) throw new PermanentError(`tool '${name}' is not configured`);
+            return tool;
+          }),
+          ...(ticket.workspace ? (hostTools.workspaceTools.get(ticket.workspace.kind) ?? []) : []),
+        ].map((tool) =>
+          bindTool(tool, {
             ticketId: ticket.id,
             ledger,
             async ticket() {
@@ -332,13 +353,21 @@ export function createFramework(options: FrameworkOptions): Framework {
             log,
             secrets,
             redactor,
-          });
-        }),
+            ...(workspace ? { workspace } : {}),
+          }),
+        ),
       ].map((binding) => redactedBinding(binding, redactor));
+      const builtinTools = playbook.builtinTools ?? [];
       const spec: SessionSpec = {
         key: assignment.session,
         role: 'worker',
-        system: redactSections(workerSystem(playbook, promptOptions), redactor),
+        system: redactSections(
+          workerSystem(playbook, {
+            ...promptOptions,
+            ...(workspace ? { workspace: workspace.describe } : {}),
+          }),
+          redactor,
+        ),
         context: async () =>
           redactSections(
             workerContext(
@@ -348,9 +377,14 @@ export function createFramework(options: FrameworkOptions): Framework {
             redactor,
           ),
         tools,
-        builtinTools: [],
-        guard: recordRefusals(allowOnly(tools.map((t) => t.name)), ledger, log),
+        builtinTools,
+        guard: recordRefusals(
+          allowOnly([...tools.map((t) => t.name), ...builtinTools]),
+          ledger,
+          log,
+        ),
       };
+      if (workspace) spec.workspace = workspace;
       if (workerModel) spec.model = workerModel;
       const session = await runtime.openSession(spec);
       // Record the start before the card goes out, so the turn's events find a running assignment.
@@ -364,6 +398,25 @@ export function createFramework(options: FrameworkOptions): Framework {
         },
         'queue',
       );
+    },
+
+    async prepare_workspace({ payload }) {
+      const ticket = await store.transaction((tx) => tx.tickets.get(payload.ticket));
+      if (ticket?.status !== 'open' || !ticket.workspace) return;
+      await prepareWorkspace(ticket);
+    },
+
+    async release_workspace({ payload }) {
+      const ticket = await store.transaction((tx) => tx.tickets.get(payload.ticket));
+      if (!ticket || ticket.workspace?.released) return;
+      // Never under a running turn: the turn's end queues the release again.
+      if (ticket.assignments.some((a) => inTurn.has(a.session))) {
+        throw new Later("the worker's last turn still runs", { retryAfterMs: 1000 });
+      }
+      const provider = workspaces.get(payload.kind);
+      if (!provider) throw new PermanentError(`no workspace provider of kind '${payload.kind}'`);
+      await provider.release(ticketInfo(ticket), payload.mode);
+      await submit({ type: 'WorkspaceReleased', ticket: ticket.id, mode: payload.mode });
     },
 
     async deliver_input({ payload }) {
@@ -424,6 +477,28 @@ export function createFramework(options: FrameworkOptions): Framework {
     },
   };
 
+  /**
+   * Prepares the ticket's workspace (idempotent per ticket) and records it on the ticket when
+   * it is new or changed.
+   */
+  async function prepareWorkspace(ticket: Ticket): Promise<WorkspaceHandle> {
+    const kind = ticket.workspace?.kind as string;
+    const provider = workspaces.get(kind);
+    if (!provider) throw new PermanentError(`no workspace provider of kind '${kind}'`);
+    const handle = await provider.prepare(ticketInfo(ticket), stopping.signal);
+    const problem = handleProblem(handle);
+    if (problem) {
+      throw new PermanentError(`workspace '${kind}' returned an invalid handle: ${problem}`);
+    }
+    const recorded = ticket.workspace;
+    if (!recorded?.preparedAt || recorded.id !== handle.id || recorded.cwd !== handle.cwd) {
+      const prepared: Command = { type: 'WorkspacePrepared', ticket: ticket.id, id: handle.id };
+      if (handle.cwd !== undefined) prepared.cwd = handle.cwd;
+      await submit(prepared);
+    }
+    return handle;
+  }
+
   // ── Recovery on start (design 04, "Recovery") ───────────────────────────────
 
   /**
@@ -477,9 +552,11 @@ export function createFramework(options: FrameworkOptions): Framework {
     let command: Command | undefined;
     switch (event.type) {
       case 'turn.started':
+        inTurn.add(event.session);
         command = { type: 'TurnStarted', ticket };
         break;
       case 'turn.ended':
+        inTurn.delete(event.session);
         command = {
           type: 'TurnEnded',
           ticket,
@@ -493,6 +570,7 @@ export function createFramework(options: FrameworkOptions): Framework {
         }
         break;
       case 'error':
+        inTurn.delete(event.session);
         log.warn('runtime error', { session: event.session, message: event.message });
         command = {
           type: 'RuntimeError',
@@ -541,6 +619,7 @@ export function createFramework(options: FrameworkOptions): Framework {
       const held = lease;
       void held.lost.then(() => onLeaseLost(held));
       started = true;
+      stopping = new AbortController();
       dispatcher = createDispatcher({
         store,
         clock,
@@ -574,6 +653,7 @@ export function createFramework(options: FrameworkOptions): Framework {
       if (!started) return;
       for (const source of sources.values()) await source.stop();
       await this.settle();
+      stopping.abort(new Error('the engine is stopping'));
       await dispatcher?.stop();
       await runtimeSubscription?.dispose();
       started = false;
@@ -631,6 +711,28 @@ function recordRefusals(guard: ToolGuard, ledger: ToolLedger, log: Logger): Tool
     }
     return verdict;
   };
+}
+
+/** Why a workspace handle can't be used, or `undefined` when it can. */
+function handleProblem(handle: WorkspaceHandle | undefined): string | undefined {
+  if (typeof handle !== 'object' || handle === null) return 'not an object';
+  if (typeof handle.id !== 'string' || handle.id === '') return 'id must be a non-empty string';
+  if (handle.cwd !== undefined && typeof handle.cwd !== 'string') return 'cwd must be a string';
+  if (typeof handle.describe !== 'string') return 'describe must be a string';
+  if (typeof handle.env !== 'object' || handle.env === null) return 'env must be an object';
+  return undefined;
+}
+
+/** Built-in runtime tools a playbook lists must be ones the runtime offers. */
+function builtinToolProblems(playbooks: Playbook[], offered: string[]): string[] {
+  return playbooks.flatMap((playbook) =>
+    (Array.isArray(playbook.builtinTools) ? playbook.builtinTools : [])
+      .filter((name) => !offered.includes(name))
+      .map(
+        (name) =>
+          `playbook '${playbook.id}': builtinTools names '${name}', which the runtime doesn't offer (it offers: ${offered.length > 0 ? offered.join(', ') : 'none'})`,
+      ),
+  );
 }
 
 /** What the model sees from a tool, results and errors alike, with secrets redacted. */

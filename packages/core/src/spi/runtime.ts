@@ -1,5 +1,6 @@
 import type { Disposable } from '../domain/common.js';
 import type { EvidenceInput } from '../domain/ticket.js';
+import type { WorkspaceHandle } from './workspace.js';
 
 /**
  * Runs agent sessions. M0 subset of the design: the framework calls `openSession`, `send` and
@@ -70,6 +71,8 @@ export interface SessionSpec {
   tools: ToolBinding[];
   /** Subset of `capabilities.builtinTools` enabled for this session. */
   builtinTools: string[];
+  /** The ticket's workspace: where built-in tools work (`cwd`) and their environment (`env`). */
+  workspace?: WorkspaceHandle;
   /** Must be called before every tool call, built-in or host-side. */
   guard: ToolGuard;
 }

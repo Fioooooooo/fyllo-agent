@@ -514,6 +514,7 @@ function ticket(id: string, status: Ticket['status'], createdAt: Date): Ticket {
   return {
     id,
     title: id,
+    shortName: `echo-${id}`,
     mandate: {
       playbook: 'echo',
       playbookVersion: 1,

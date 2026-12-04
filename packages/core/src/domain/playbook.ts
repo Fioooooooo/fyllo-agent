@@ -36,7 +36,7 @@ export interface CommunicationPolicy {
 }
 
 /**
- * An application-defined kind of work. A subset of the design: correlation, workspaces,
+ * An application-defined kind of work. A subset of the design: correlation,
  * `endOn`, limits, hooks, spawning and approvals come in later milestones.
  */
 export interface Playbook {
@@ -58,6 +58,16 @@ export interface Playbook {
    * protocol tools (`report`, `ack`, `handback`, `read`) are always there; don't list them.
    */
   tools?: string[];
+  /**
+   * The `kind` of a workspace provider passed to `createFramework({ workspaces })`. The worker
+   * gets that workspace's tools besides `tools`, and its `describe` in the system prompt.
+   */
+  workspace?: string;
+  /**
+   * Tools of the runtime itself (a harness's shell or editor) the worker may use, from the
+   * runtime's `capabilities.builtinTools`. Needs a `workspace`, which makes them safe to run.
+   */
+  builtinTools?: string[];
 
   stages: Record<string, StageSpec>;
   initialStage: string;

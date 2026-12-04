@@ -206,6 +206,7 @@ describe('Receive: accept', () => {
     expect(ticket).toEqual({
       id: 'id-1',
       title: '!echo hi',
+      shortName: 'echo-echo-hi-id1',
       mandate: {
         playbook: 'echo',
         playbookVersion: 1,

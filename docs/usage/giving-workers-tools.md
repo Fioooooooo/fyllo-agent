@@ -2,7 +2,7 @@
 
 A tool is a function a worker can call: read an issue, query metrics, open a pull request. Fyllo runs every tool **host-side**, in the framework's own process, not in the model's sandbox. A tool that needs a token reads it on the host and returns only its result, so credentials never reach the model.
 
-> **Status (M3, in progress):** this page covers defining a tool, its input schema, risk levels and the playbook's `actions`, capped results, the tool call ledger, secrets and redaction. Still to come in M3: workspaces and the tools they bring, and the GitHub tools in `@fyllo-agent/source-github`. Approvals (`approve` in `actions`) come later.
+> **Status (M3, in progress):** this page covers defining a tool, its input schema, risk levels and the playbook's `actions`, capped results, the tool call ledger, secrets and redaction, and workspaces. Still to come in M3: `@fyllo-agent/workspace-git` with its file and command tools, and the GitHub tools in `@fyllo-agent/source-github`. Approvals (`approve` in `actions`) come later.
 
 ## A complete example
 
@@ -263,6 +263,84 @@ It recognizes:
 - **Your patterns** in `redact.patterns`: the whole match is redacted, except a named group `keep`: `/(?<keep>X-Api-Key: )\S+/` keeps the header name. `createFramework` refuses a pattern that matches the empty string.
 
 Not redacted: a tool's raw arguments in the ledger (the model wrote them), the Triggers and Threads your Sources record, and your own logs. Redaction is a safety net, not a design: a secret the framework doesn't know and no pattern matches gets through. Return what the model needs, never a credential, a full config file or a raw HTTP request with its headers.
+
+## Workspaces
+
+A workspace is where a ticket's worker works: a checkout of a repository, a scratch directory, a container. A playbook names one by `kind`; the framework prepares one per ticket before the worker starts, gives the worker the tools that come with it, and releases it when the ticket ends. `@fyllo-agent/workspace-git` (a git worktree per ticket, in its own container) is coming; until then, or for anything else, write a `WorkspaceProvider`:
+
+```ts
+// workspaces/scratch.ts
+import { mkdir, readFile, rm } from 'node:fs/promises';
+import { join, relative, resolve } from 'node:path';
+import type { ToolDefinition, WorkspaceProvider } from '@fyllo-agent/core';
+import { z } from 'zod';
+
+const ROOT = '/var/lib/my-app/workspaces';
+const pathInput = z.object({ path: z.string().describe('A path relative to the workspace.') });
+
+const scratchReadFile: ToolDefinition<z.output<typeof pathInput>> = {
+  name: 'scratch_read_file',
+  description: 'Read a file of your scratch workspace.',
+  input: pathInput,
+  risk: 'read',
+  async invoke({ path }, ctx) {
+    const cwd = ctx.workspace?.cwd;                        // the ticket's prepared workspace
+    if (!cwd) return { text: 'No workspace is prepared.', isError: true };
+    const file = resolve(cwd, path);
+    if (relative(cwd, file).startsWith('..')) {
+      return { text: `'${path}' is outside the workspace.`, isError: true };
+    }
+    return { text: await readFile(file, 'utf8') };
+  },
+};
+
+export const scratchWorkspace: WorkspaceProvider = {
+  kind: 'scratch',
+  tools: [scratchReadFile],
+  async prepare(ticket) {
+    const cwd = join(ROOT, ticket.shortName);
+    await mkdir(cwd, { recursive: true });               // idempotent: the same directory every time
+    return {
+      id: ticket.shortName,
+      cwd,
+      env: {},                                           // non-secret variables only
+      describe: 'A scratch directory for this ticket. Read files with scratch_read_file.',
+    };
+  },
+  async release(ticket, mode) {
+    // 'destroy' when the ticket is done, dropped or closed; 'keep' when it failed or was stopped.
+    if (mode === 'destroy') await rm(join(ROOT, ticket.shortName), { recursive: true, force: true });
+  },
+};
+```
+
+```ts
+// main.ts
+const fyllo = createFramework({
+  /* store, runtime, sources, gate, tools, */
+  playbooks: [notes],             // definePlaybook({ …, workspace: 'scratch' })
+  workspaces: [scratchWorkspace],
+});
+```
+
+What the framework does with it:
+
+- **Accept:** the ticket records `workspace: { kind }`, and `prepare` runs before the worker starts. The handle is recorded on the ticket (`ticket.workspace.id`, `cwd`, `preparedAt`).
+- **Every launch** (the first, a retry, after a restart) calls `prepare` again. So `prepare` must be **idempotent per ticket**: return the existing workspace, and rebuild only what is missing (a container that is gone after a reboot).
+- **The worker** gets the provider's `tools` besides its playbook's `tools`, and `describe` as a `# Workspace` section of its system prompt. Each tool gets the handle as `ctx.workspace`. Workspace tools go through the same checks as any tool: validation, risk, `actions`, the ledger, redaction.
+- **End:** `release(ticket, mode)` runs once the worker's last turn is over: `destroy` for outcomes `done`, `dropped` and `closed`; `keep` for `failed` and `stopped`, so a person can look at what went wrong. The ticket records `ticket.workspace.released`. `release` must be idempotent and must succeed for a ticket whose workspace was never prepared. After `keep`, a later `prepare` for the same ticket returns the kept work.
+- **Failures:** throw `TransientError` (or any error) from `prepare` to retry with backoff; `PermanentError` parks it, and the ticket shows as blocked until a person looks. A handle without `id`, `describe` or `env` counts as a permanent failure.
+- **`signal`** in `prepare(ticket, signal)` aborts when the engine stops; pass it to long operations (a clone, an image pull).
+
+`ticket.shortName` (on `TicketInfo`) is made for directories, branches and project names: `<playbook>-<up to 4 title words>-<last 6 characters of the ticket id>`, e.g. `bugfix-null-pointer-on-login-7k2qpx`, lowercase ASCII letters, digits and `-`, at most 48 characters.
+
+**Never put secrets in a workspace.** A worker's commands run there; whatever is in its files or `env` can end up in the model's context. Tools that need credentials run on the host and use `ctx.secrets` (see [Secrets](#secrets)).
+
+`createFramework` refuses to start when two providers share a `kind`, a playbook names a `kind` no provider has, a workspace tool's name is already taken, or a playbook lists a workspace's tool in its own `tools` (set `workspace` instead).
+
+**Built-in runtime tools.** A runtime with its own tools (a harness's shell or editor) lists them in `capabilities.builtinTools`; a playbook allows some with `builtinTools: ['shell']`. That needs a `workspace` (the tools run there), and the runtime must offer each one; otherwise `createFramework` refuses to start. `loopRuntime` has no built-in tools.
+
+**Testing.** `fakeWorkspace()` from `@fyllo-agent/testing` is a provider with in-memory files and the tools `workspace_list_files`, `workspace_read_file` and `workspace_write_file`; `workspaceContract()` from `@fyllo-agent/testing/contract` checks your own provider's lifecycle. See [the testing reference](reference/testing.md#fakeworkspaceoptions-fakeworkspace).
 
 ## Risk levels and `actions`
 

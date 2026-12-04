@@ -134,6 +134,21 @@ definePlaybook({
 
 Without `actions`, a playbook gets the default above: its workers may create what a person reviews, nothing that changes live state. A refused call never runs; the worker gets the reason as the tool result. `'approve'` is not available yet, and a playbook that uses it is refused at startup. `actions` always comes from your current configuration, also for tickets accepted under an older `version`. How to define tools and choose their risk: [Giving workers tools](giving-workers-tools.md).
 
+## Workspace
+
+`workspace` names the kind of a workspace provider registered with `createFramework({ workspaces })`. Each ticket gets its own workspace, prepared before the worker starts and released when the ticket ends. The worker gets the provider's tools besides `tools`, and its description in the system prompt:
+
+```ts
+definePlaybook({
+  // …
+  workspace: 'git',                  // brings the workspace's tools, e.g. workspace_read_file
+  tools: ['tracker_issue_read'],     // don't list the workspace's tools here
+  builtinTools: [],                  // a harness runtime's own tools (shell, edit); needs `workspace`
+});
+```
+
+A finished ticket (`done`, `dropped`, `closed`) has its workspace destroyed; a `failed` or `stopped` one keeps it for a person to look at. See [Giving workers tools, Workspaces](giving-workers-tools.md#workspaces).
+
 ## Talking to people
 
 `communication` controls what the framework posts on the ticket's channels (the `replyTo` addresses of the Trigger that started it):

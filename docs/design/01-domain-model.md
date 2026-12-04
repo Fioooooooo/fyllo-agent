@@ -108,7 +108,7 @@ Derived `activity`. The first matching row wins:
 | Source instance | app-chosen | `github-main`, `alerts-prod` |
 | Trigger | `<source>:<source-local id>` | `github-main:issue-comment/1876543` |
 | Thread | `<source>:<local thread id>` | `github-main:org/repo#123`, `alerts-prod:fp/3f9a…` |
-| Ticket | ULID | `01JEX…`; short name `bugfix-123-null-pointer` for directories and branches |
+| Ticket | ULID | `01JEX…`; short name `bugfix-null-pointer-on-login-7k2qpx` for directories, branches and project names (**Decision (v0.21):** `<playbook>-<up to 4 title words, 24 chars>-<last 6 chars of the id>`, lowercase ASCII, at most 48 chars, `^[a-z0-9][a-z0-9-]*$`; set when the Ticket is created, on `TicketInfo.shortName`) |
 | Effect | `(kind, key)` | `(send_message, <message id>)` |
 
 ## Deferred or rejected

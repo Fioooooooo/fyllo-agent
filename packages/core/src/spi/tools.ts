@@ -4,6 +4,7 @@ import type { Logger } from './logger.js';
 import type { JsonSchema, ToolResult } from './runtime.js';
 import type { SecretResolver } from './secrets.js';
 import type { StandardJSONSchemaV1, StandardSchemaV1 } from './standard-schema.js';
+import type { WorkspaceHandle } from './workspace.js';
 
 /**
  * A tool's input schema: it validates (Standard Schema) and converts to JSON Schema (Standard
@@ -37,6 +38,8 @@ export interface ToolDefinition<A = any> {
 export interface ToolContext {
   /** The ticket whose worker called the tool, as it is now. */
   ticket: TicketInfo;
+  /** The ticket's workspace, when its playbook has one (`Playbook.workspace`). */
+  workspace?: WorkspaceHandle;
   /** Aborts when the worker's turn is interrupted or its session closes. */
   signal: AbortSignal;
   log: Logger;

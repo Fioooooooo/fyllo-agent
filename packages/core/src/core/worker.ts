@@ -11,6 +11,7 @@ import type { TransitionBuilder } from './builder.js';
 import type { Command } from './commands.js';
 import { sessionOrderKey } from './effects.js';
 import { channelsWithout } from './outbox.js';
+import { queueRelease } from './workspace.js';
 
 type Of<T extends Command['type']> = Extract<Command, { type: T }>;
 
@@ -112,6 +113,8 @@ export function turnEnded(b: TransitionBuilder, cmd: Of<'TurnEnded'>): void {
   }
   if (assignment.status === 'ended') {
     closeSession(b, ticket, assignment);
+    // The release queued at the end waited for this turn; queued again, it is due now.
+    if (ticket.status === 'ended' && ticket.outcome) queueRelease(b, ticket, ticket.outcome);
     return;
   }
   if (cmd.lastText !== undefined) ticket.lastTurnText = cmd.lastText;
@@ -240,6 +243,7 @@ export function endTicket(b: TransitionBuilder, ticket: Ticket, outcome: TicketO
     // Let the current turn finish; the session is closed when it ends.
     if (!assignment.inTurn) closeSession(b, ticket, assignment);
   }
+  queueRelease(b, ticket, outcome);
   b.event({ type: 'ticket.ended', ticket: ticketInfo(ticket) });
 }
 

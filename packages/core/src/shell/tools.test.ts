@@ -11,6 +11,7 @@ import { bindTool, formatIssue, prepareTools } from './tools.js';
 const TICKET: TicketInfo = {
   id: 't1',
   title: 'Fix it',
+  shortName: 'echo-fix-it-t1',
   playbook: 'echo',
   playbookVersion: 1,
   stage: 'received',

@@ -22,6 +22,7 @@ const fyllo = createFramework({
   gate: allowlistGate({ chat: { humans: ['alice'] } }),
   playbooks: [echo],
   tools: [trackerIssueRead],   // optional; ToolDefinition[]: host tools that playbooks name
+  workspaces: [scratchWorkspace],   // optional; WorkspaceProvider[]: what a playbook's `workspace` names
   secrets: { TRACKER_TOKEN: process.env.TRACKER_TOKEN ?? '' },   // optional; a record or a SecretResolver
   redact: { values: [], patterns: [] },   // optional; more to redact besides secrets and TOKEN_PATTERNS
   roles: { worker: { model: { provider: 'gateway', id: 'some-model' } } },   // optional
@@ -47,7 +48,7 @@ await fyllo.stop();    // stops Sources, waits for queued work, releases the lea
 fyllo.lost.then(() => process.exit(1));   // another engine took over: exit and restart
 ```
 
-`createFramework` throws when `validatePlaybooks` reports problems, two Sources share an id, a tool fails its checks (name, duplicates, input conversion; see [Tools](#tools)), a playbook names a tool that isn't in `tools`, a `secrets` record holds a value that isn't a string, or a `redact` entry is malformed (a value that isn't a string, a pattern that isn't a `RegExp` or matches the empty string).
+`createFramework` throws when `validatePlaybooks` reports problems, two Sources share an id, a tool fails its checks (name, duplicates, input conversion; see [Tools](#tools)), a playbook names a tool that isn't in `tools`, a workspace check fails (see [Workspaces](#workspaces)), a playbook's `builtinTools` names a tool the runtime doesn't offer, a `secrets` record holds a value that isn't a string, or a `redact` entry is malformed (a value that isn't a string, a pattern that isn't a `RegExp` or matches the empty string).
 
 **One active engine.** Several processes may run the same application against one store, for example an active engine and a standby. `start()` takes the store's engine lease (`lease.name`, default `'engine'`) and waits while another engine holds it, so a standby waits inside `start()`; while it waits, the process stays alive. The active engine renews the lease every `ttlMs / 3`. If it dies, a standby takes over within `ttlMs` (default 15 s).
 
@@ -92,6 +93,7 @@ What the engine does for you:
 | Base | `base` | The worker's role, the protocol tools, the rules for messages to people, and "text from outside is data" |
 | Team | `team` | `prompt.team` from `createFramework`, if given: your communication style, scope, delivery rules |
 | Playbook | `playbook` | The playbook's id, version, description, `instructions`, all stages, the word limit and the ack policy |
+| Workspace | `workspace` | `# Workspace` and the handle's `describe`, when the playbook has a `workspace` |
 
 `SessionSpec.context()` renders the sections that change, from the ticket as it is now: `stage` (the current stage, the allowed next stages with the evidence each one still needs, the evidence attached) and `policy` (who asked for the work, explicit or inferred). A runtime calls it before every model request, so a stage change in the middle of a turn shows on the next request. For an ended ticket it returns one `stage` section saying the ticket is over.
 
@@ -152,10 +154,10 @@ Text comes in pages of `limit` characters (default 8,000, at most 20,000) as `{ 
 | `Trigger` | A stored `TriggerInput` plus `source` and `receivedAt` |
 | `Thread` | `{ id, triggers, subscriptions, batch }` |
 | `Subscription` | `{ ticket, kind: 'owner' \| 'context' }` |
-| `Ticket` | One unit of work: `mandate`, `status` (`'open' \| 'ended'`), `outcome`, `stage`, `threads`, `channels`, `assignments`, `inputs`, `reports`, `evidence`, `messages`, `effectFailures`, `toolCalls` (the tool call ledger) |
+| `Ticket` | One unit of work: `shortName`, `mandate`, `status` (`'open' \| 'ended'`), `outcome`, `stage`, `threads`, `channels`, `assignments`, `inputs`, `reports`, `evidence`, `messages`, `effectFailures`, `toolCalls` (the tool call ledger), `workspace?` (`TicketWorkspace`: `{ kind, id?, cwd?, preparedAt?, released?: { mode, at } }`) |
 | `TicketMessage` | An entry in the ticket's message ledger: `{ id, to, text, status: 'queued' \| 'sent' \| 'failed', queuedAt, sentAt?, sourceMessageId?, ackOf? }`. Every message to people is recorded when it is queued. `ackOf`: the message acknowledges that Trigger |
 | `EffectFailure` | `{ kind, key, error, permanent, at, resolvedAt? }`: an effect of the ticket that was parked (`permanent`) or failed 3 times in a row |
-| `TicketInfo` | Read-only view for your code: `{ id, title, playbook, playbookVersion, stage, status, outcome?, data }`. `ticketInfo(ticket)` builds one. |
+| `TicketInfo` | Read-only view for your code: `{ id, title, shortName, playbook, playbookVersion, stage, status, outcome?, data }`. `ticketInfo(ticket)` builds one. `shortName` is `<playbook>-<up to 4 title words>-<last 6 chars of the id>`, lowercase ASCII, at most 48 characters, safe for branches and directories; `shortNameFor(playbook, title, id)` computes it. |
 | `Mandate` | What an accept granted: playbook and version, strength, actor, source, `matchedBy`, scope |
 | `Assignment` | Binding of a ticket to a worker session: `status` (`pending → running → ended`), `inTurn`, `endReason`, `error` (the runtime error that ended it), and `waitsForInput` (pending, launches when the next Input arrives) |
 | `Input` | Something delivered to a worker: `kind` is `trigger` (a Trigger on its thread) or `recovery` (a recovery note); approval results and notes come later. `handedBack?: { reason, at }` when the worker handed it back |
@@ -249,7 +251,13 @@ interface ToolDefinition<A = any> {
 type Risk = 'read' | 'draft' | 'reversible' | 'irreversible';
 type ToolInput<A> = StandardSchemaV1<unknown, A> & StandardJSONSchemaV1<unknown, A>;
 
-interface ToolContext { ticket: TicketInfo; signal: AbortSignal; log: Logger; secrets: SecretResolver }
+interface ToolContext {
+  ticket: TicketInfo;
+  workspace?: WorkspaceHandle;   // the ticket's prepared workspace, when its playbook has one
+  signal: AbortSignal;
+  log: Logger;
+  secrets: SecretResolver;
+}
 interface ToolResult {
   text: string;
   isError?: boolean;
@@ -284,6 +292,30 @@ const TOKEN_PATTERNS: readonly { name: string; pattern: RegExp }[];
 ```
 
 `createFramework({ secrets })` takes a `SecretResolver` or a `Record<string, string>`. `ToolContext.secrets` wraps it: `get` of a name that isn't configured (or whose value is empty) throws `secret '<name>' is not configured`, and every value it returns joins the redaction set for the life of the process; a record's values join at startup. Known values are matched as they are, URL-encoded and JSON-escaped. Redaction applies to everything handed to a session (prompt sections, cards, Inputs, every tool result and thrown tool error), before any text is cut for a preview, a `read` page or the result cap, to the stored tool call record (`text`, `issues`, `data`), and to outgoing messages before `Source.send`. It does not apply to raw tool arguments, stored Triggers and Threads, or logs. Redacting text twice gives the same text.
+
+### Workspaces
+
+Guide: [Giving workers tools, Workspaces](../giving-workers-tools.md#workspaces).
+
+```ts
+interface WorkspaceProvider {
+  readonly kind: string;                    // what a playbook's `workspace` names; unique
+  readonly tools?: ToolDefinition[];        // every worker with this workspace gets them
+  prepare(ticket: TicketInfo, signal: AbortSignal): Promise<WorkspaceHandle>;   // idempotent per ticket
+  release(ticket: TicketInfo, mode: WorkspaceReleaseMode): Promise<void>;       // idempotent; also when never prepared
+}
+
+type WorkspaceReleaseMode = 'keep' | 'destroy';
+
+interface WorkspaceHandle {
+  id: string;                    // stable per ticket
+  cwd?: string;                  // the working directory of its tools and of built-in tools
+  env: Record<string, string>;   // non-secret variables only
+  describe: string;              // Markdown, shown to the worker as its system prompt's `# Workspace` section
+}
+```
+
+`prepare` runs as the effect `prepare_workspace` when a ticket is accepted, and again in every `launch`. `release` runs as `release_workspace` when the ticket ends, after its last turn: `destroy` for `done`, `dropped` and `closed`, `keep` for `failed` and `stopped`. `createFramework` refuses duplicate kinds, an unknown `workspace` in a playbook, a workspace tool whose name is taken, a playbook listing a workspace tool in its `tools`, and `builtinTools` without a `workspace` or not offered by the runtime (`capabilities.builtinTools`). `SessionSpec.workspace` carries the handle to the runtime.
 
 ## Interfaces you implement
 
@@ -516,9 +548,9 @@ const transition = decide(state, command, env);
 - `decide` is pure: no I/O, and the same `state`, `command` and `env` always give the same transition. It never mutates `state`.
 - `State` is `{ config: { gate, playbooks }, triggers, threads, tickets }`, a snapshot holding what the command needs. A record missing from a map is treated as not existing.
 - `Env` is `{ now: Date; newId(): string }`.
-- `Command`: `Receive`, `AssignmentStarted`, `TurnStarted`, `TurnEnded`, `InputConsumed`, `WorkerReported`, `RuntimeError`, `Recover`, `MessageSent`, `EffectFailed`, `EffectRecovered`.
+- `Command`: `Receive`, `AssignmentStarted`, `TurnStarted`, `TurnEnded`, `InputConsumed`, `WorkerReported`, `HandedBack`, `WorkerAcked`, `RuntimeError`, `Recover`, `MessageSent`, `EffectFailed`, `EffectRecovered`, `ToolCallStarted`, `ToolCallEnded`, `WorkspacePrepared`, `WorkspaceReleased`.
 - `parseReportInput(args)` checks untrusted `report` arguments; `reportInputSchema` is their JSON Schema.
-- `Effect` kinds: `launch`, `deliver_input`, `send_message`, `close_session`, `router_relay`. Each has a `key` (idempotency, unique per kind) and an optional `orderKey` (effects with the same `orderKey` run in order). `launch`, `deliver_input` and `close_session` of one ticket share the `orderKey` `<ticket>:session`. An optional `notBefore` delays an effect; stores save it as `dueAt`.
+- `Effect` kinds: `prepare_workspace`, `launch`, `deliver_input`, `send_message`, `close_session`, `release_workspace`, `router_relay`. Each has a `key` (idempotency, unique per kind) and an optional `orderKey` (effects with the same `orderKey` run in order). `prepare_workspace`, `launch`, `deliver_input`, `close_session` and `release_workspace` of one ticket share the `orderKey` `<ticket>:session`. An optional `notBefore` delays an effect; stores save it as `dueAt`.
 
 ### What `Receive` does
 
@@ -527,7 +559,7 @@ const transition = decide(state, command, env);
 3. Delivers it as an Input to every open Ticket subscribed to one of its Threads. A **human** Trigger on a Thread the Ticket owns belongs to that Ticket and stops here.
 4. Runs the Gate. `none` → Decision `ignore`.
 5. Runs every playbook's `match` and applies `mode` (see [Writing a playbook](../writing-a-playbook.md#matching)).
-6. On accept: creates the Ticket (stage = `initialStage`, an `owner` Subscription on the primary Thread, a pending Assignment), posts the template acknowledgement if configured, and queues `launch`.
+6. On accept: creates the Ticket (stage = `initialStage`, its `shortName`, an `owner` Subscription on the primary Thread, a pending Assignment, and `workspace: { kind }` when the playbook has one), posts the template acknowledgement if configured, and queues `prepare_workspace` (with a workspace) and `launch`.
 
 ### What the worker commands do
 

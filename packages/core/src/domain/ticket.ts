@@ -1,4 +1,5 @@
 import type { Actor, ChannelAddress, SourceId, ThreadRef, TicketId, TriggerId } from './common.js';
+import { shortNameFor } from './short-name.js';
 import type { ToolCallEntry } from './tool-call.js';
 import type { Subscription } from './trigger.js';
 
@@ -149,10 +150,27 @@ export interface TicketMessage {
   ackOf?: TriggerId;
 }
 
+/** The Ticket's workspace (design 02, "Workspace"), when its playbook names one. */
+export interface TicketWorkspace {
+  /** The `WorkspaceProvider` kind, from the playbook when the Ticket was created. */
+  kind: string;
+  /** Set once prepared: the handle's id and working directory. */
+  id?: string;
+  cwd?: string;
+  preparedAt?: Date;
+  /** Set once released at the Ticket's end. */
+  released?: { mode: 'keep' | 'destroy'; at: Date };
+}
+
 /** One unit of authorized work following one playbook. */
 export interface Ticket {
   id: TicketId;
   title: string;
+  /**
+   * For directories, branches and project names: `<playbook>-<title words>-<id end>`, e.g.
+   * `bugfix-null-pointer-on-login-7k2qpx`. Matches `^[a-z0-9][a-z0-9-]*$`, at most 48 chars.
+   */
+  shortName: string;
   mandate: Mandate;
   status: TicketStatus;
   outcome?: TicketOutcome;
@@ -174,6 +192,7 @@ export interface Ticket {
   effectFailures: EffectFailure[];
   /** The tool call ledger: every host tool call, in order. Full records are in `Tx.toolCalls`. */
   toolCalls: ToolCallEntry[];
+  workspace?: TicketWorkspace;
   /** The worker's last text when a turn ended without a report. */
   lastTurnText?: string;
   createdAt: Date;
@@ -184,6 +203,8 @@ export interface Ticket {
 export interface TicketInfo {
   id: TicketId;
   title: string;
+  /** See `Ticket.shortName`. */
+  shortName: string;
   playbook: string;
   playbookVersion: number;
   stage: string;
@@ -210,6 +231,8 @@ export function ticketInfo(ticket: Ticket): TicketInfo {
   const info: TicketInfo = {
     id: ticket.id,
     title: ticket.title,
+    // Tickets stored before short names existed get theirs computed the same way.
+    shortName: ticket.shortName ?? shortNameFor(ticket.mandate.playbook, ticket.title, ticket.id),
     playbook: ticket.mandate.playbook,
     playbookVersion: ticket.mandate.playbookVersion,
     stage: ticket.stage,

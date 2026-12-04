@@ -18,6 +18,7 @@ import type { JsonSchema, ToolBinding, ToolResult } from '../spi/runtime.js';
 import type { SecretResolver } from '../spi/secrets.js';
 import type { StandardSchemaV1 } from '../spi/standard-schema.js';
 import type { ToolDefinition } from '../spi/tools.js';
+import type { WorkspaceHandle, WorkspaceProvider } from '../spi/workspace.js';
 import type { Redactor } from './redact.js';
 
 /** A host tool checked at startup, with its input converted once. */
@@ -26,51 +27,107 @@ export interface PreparedTool {
   inputSchema: JsonSchema;
 }
 
+/** Host tools after the startup checks. */
+export interface PreparedTools {
+  /** The application's tools (`createFramework({ tools })`), by name. */
+  tools: Map<string, PreparedTool>;
+  /** The tools each workspace kind brings. */
+  workspaceTools: Map<string, PreparedTool[]>;
+  problems: string[];
+}
+
 /**
- * The startup checks for host tools (design 02, "Tools"; design 03, "Validation at startup"):
- * names follow the rule and are unique, protocol tools included; every input converts to
- * JSON Schema (draft-07, the input side); every playbook names only known tools.
+ * The startup checks for host tools (design 02, "Tools" and "Workspace"; design 03,
+ * "Validation at startup"): names follow the rule and are unique across protocol,
+ * application and workspace tools; every input converts to JSON Schema (draft-07, the input
+ * side); workspace kinds are unique; every playbook names only known tools and workspaces.
  */
 export function prepareTools(
   tools: readonly ToolDefinition[],
   playbooks: readonly Playbook[],
-): { tools: Map<string, PreparedTool>; problems: string[] } {
+  workspaces: readonly WorkspaceProvider[] = [],
+): PreparedTools {
   const prepared = new Map<string, PreparedTool>();
+  const workspaceTools = new Map<string, PreparedTool[]>();
   const problems: string[] = [];
   const names = new Set<string>();
-  for (const tool of tools) {
-    const label = `tool '${String(tool?.name)}'`;
+  /** Which workspace brings a tool, by tool name. */
+  const broughtBy = new Map<string, string>();
+
+  const prepareOne = (tool: ToolDefinition, label: string): PreparedTool | undefined => {
     const nameProblem = toolNameProblem(tool?.name);
     if (nameProblem) {
       problems.push(`${label}: ${nameProblem}`);
-      continue;
+      return undefined;
     }
     if (PROTOCOL_TOOLS.includes(tool.name)) {
       problems.push(`${label}: the name belongs to a protocol tool`);
-      continue;
+      return undefined;
     }
     if (names.has(tool.name)) {
       problems.push(`${label}: two tools have this name`);
-      continue;
+      return undefined;
     }
     names.add(tool.name);
     const own = definitionProblems(tool);
     if (own.length > 0) {
       problems.push(...own.map((p) => `${label}: ${p}`));
-      continue;
+      return undefined;
     }
     const converted = convertInput(tool);
-    if ('problem' in converted) problems.push(`${label}: ${converted.problem}`);
-    else prepared.set(tool.name, { definition: tool, inputSchema: converted.schema });
+    if ('problem' in converted) {
+      problems.push(`${label}: ${converted.problem}`);
+      return undefined;
+    }
+    return { definition: tool, inputSchema: converted.schema };
+  };
+
+  for (const tool of tools) {
+    const ready = prepareOne(tool, `tool '${String(tool?.name)}'`);
+    if (ready) prepared.set(tool.name, ready);
   }
-  for (const playbook of playbooks) {
-    for (const name of playbook.tools ?? []) {
-      if (!names.has(name)) {
-        problems.push(`playbook '${playbook.id}': tools names unknown tool '${name}'`);
+  for (const provider of workspaces) {
+    const kind = provider?.kind;
+    const label = `workspace '${String(kind)}'`;
+    if (typeof kind !== 'string' || kind.trim() === '') {
+      problems.push(`${label}: kind must be a non-empty string`);
+      continue;
+    }
+    if (workspaceTools.has(kind)) {
+      problems.push(`${label}: two workspace providers have this kind`);
+      continue;
+    }
+    if (typeof provider.prepare !== 'function' || typeof provider.release !== 'function') {
+      problems.push(`${label}: prepare and release must be functions`);
+    }
+    const own: PreparedTool[] = [];
+    for (const tool of provider.tools ?? []) {
+      const ready = prepareOne(tool, `${label} tool '${String(tool?.name)}'`);
+      if (ready) {
+        own.push(ready);
+        broughtBy.set(tool.name, kind);
       }
     }
+    workspaceTools.set(kind, own);
   }
-  return { tools: prepared, problems };
+
+  for (const playbook of playbooks) {
+    const label = `playbook '${playbook.id}'`;
+    for (const name of playbook.tools ?? []) {
+      const kind = broughtBy.get(name);
+      if (kind !== undefined) {
+        problems.push(
+          `${label}: tools names '${name}', which comes with workspace '${kind}'; set workspace: '${kind}' instead`,
+        );
+      } else if (!names.has(name)) {
+        problems.push(`${label}: tools names unknown tool '${name}'`);
+      }
+    }
+    if (playbook.workspace !== undefined && !workspaceTools.has(playbook.workspace)) {
+      problems.push(`${label}: workspace names unknown workspace kind '${playbook.workspace}'`);
+    }
+  }
+  return { tools: prepared, workspaceTools, problems };
 }
 
 function definitionProblems(tool: ToolDefinition): string[] {
@@ -139,6 +196,8 @@ export interface BindOptions {
   log: Logger;
   /** `ToolContext.secrets`. */
   secrets: SecretResolver;
+  /** `ToolContext.workspace`: the ticket's prepared workspace, if its playbook has one. */
+  workspace?: WorkspaceHandle;
   /** Applied to what is stored and what the model sees. */
   redactor: Redactor;
 }
@@ -247,6 +306,7 @@ export function bindTool(tool: PreparedTool, options: BindOptions): ToolBinding 
           signal: call?.signal ?? new AbortController().signal,
           log,
           secrets: options.secrets,
+          ...(options.workspace ? { workspace: options.workspace } : {}),
         });
       } catch (error) {
         const { ended, result } = failure(error, risk);

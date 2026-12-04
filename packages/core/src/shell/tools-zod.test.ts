@@ -49,6 +49,7 @@ function bound(tool: ToolDefinition) {
       ticket: async () => ({
         id: 't1',
         title: 't',
+        shortName: 'p-t-t1',
         playbook: 'p',
         playbookVersion: 1,
         stage: 's',

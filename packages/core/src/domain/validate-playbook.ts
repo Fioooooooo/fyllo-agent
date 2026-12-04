@@ -65,6 +65,28 @@ function validatePlaybook(playbook: Playbook): string[] {
       }
     }
   }
+  if (
+    playbook.workspace !== undefined &&
+    (typeof playbook.workspace !== 'string' || playbook.workspace.trim() === '')
+  ) {
+    errors.push('workspace must be the kind of a workspace provider');
+  }
+  if (playbook.builtinTools !== undefined) {
+    if (
+      !Array.isArray(playbook.builtinTools) ||
+      playbook.builtinTools.some((t) => typeof t !== 'string' || t === '')
+    ) {
+      errors.push('builtinTools must be an array of tool names');
+    } else {
+      const twice = playbook.builtinTools.filter((t, i, all) => all.indexOf(t) !== i);
+      for (const name of new Set(twice)) errors.push(`builtinTools: '${name}' is listed twice`);
+      if (playbook.builtinTools.length > 0 && playbook.workspace === undefined) {
+        errors.push(
+          'builtinTools needs a workspace: built-in tools run in the workspace, which makes them safe',
+        );
+      }
+    }
+  }
   if (playbook.actions !== undefined) errors.push(...actionPolicyProblems(playbook.actions));
   return errors;
 }

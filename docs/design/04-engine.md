@@ -84,10 +84,10 @@ interface Transition {
 4. **Match.** Run playbooks ([03](03-playbooks.md#matching)). Correlation is checked first: a matching open ticket with the same key absorbs the Trigger.
 5. **Route.** A single `start` creates the ticket (respecting mode). A `candidate` joins the Thread's pending batch. When no routing decision is running on that Thread, the engine queues a `router_relay` effect with a **candidate card**.
 6. **Accept.** Creating a ticket happens in one transaction: Ticket + Mandate + Subscriptions (primary thread + correlated threads), an `ack` (if the playbook's `ack` is `template`), `prepare_workspace` and `launch` effects, and the `onAccept` hook.
-7. **Launch.** When a slot is free ([Scheduling](#scheduling)): prepare the workspace, open the worker session, send the **assignment card** as the first message.
+7. **Launch.** When a slot is free ([Scheduling](#scheduling)): prepare the workspace (again; it is idempotent, [02](02-spi.md#workspace)), open the worker session, send the **assignment card** as the first message.
 8. **Work.** Inputs are delivered as they arrive (`steer` if supported). Tool calls go through the guard. Reports update stage, evidence and attention.
 9. **Talk.** Messages go through the outbox to the Ticket's channels, in order.
-10. **End.** A terminal stage, `endOn`, `dropped`, a stop, or giving up after failure ends the Ticket: `onEnd` hook, release the workspace (keep or destroy per outcome), close the session when the current turn ends (immediately if no turn is running; there is no grace period). Subscriptions are kept for resume, and expire after a configurable window (default 14 days).
+10. **End.** A terminal stage, `endOn`, `dropped`, a stop, or giving up after failure ends the Ticket: `onEnd` hook, release the workspace (destroy for `done`, `dropped`, `closed`; keep for `failed`, `stopped`; never under a running turn, [02](02-spi.md#workspace)), close the session when the current turn ends (immediately if no turn is running; there is no grace period). Subscriptions are kept for resume, and expire after a configurable window (default 14 days).
 
 ## The router
 
@@ -196,7 +196,7 @@ Every side effect is an **effect row** written in the same transaction as the de
 ```sql
 create table effect (
   kind        text not null,        -- 'router_relay' | 'launch' | 'deliver_input' | 'send_message' | 'run_hook'
-                                    -- | 'prepare_workspace' | 'execute_action' | 'source_follow' | 'close_session'
+                                    -- | 'prepare_workspace' | 'release_workspace' | 'execute_action' | 'source_follow' | 'close_session'
   key         text not null,        -- idempotency key (e.g. message id, '<ticket>:<input>')
   payload     jsonb not null,
   order_key   text,                 -- effects with the same order_key run strictly in sequence (e.g. '<ticket>:<channel>')
@@ -215,7 +215,7 @@ Dispatcher rules (from DeepSeek's `effects.ts`):
 - `Later` reschedules after its `retryAfterMs` (default 30 s) without counting a failure. `TransientError`, and any error that isn't one of the three classes, backs off with `min(5 min, 1 s·2^attempts)` and retries without a limit. `PermanentError` parks the row (`due_at` null) with its error.
 - **Decision:** a parked row **releases its `order_key`**: later effects with the same key still run. One undeliverable message must not silence a ticket on its channel; the failure itself is visible as Attention (below).
 - **Decision:** when an effect that belongs to a ticket is parked, or fails 3 times in a row, the dispatcher submits `EffectFailed`. The ticket records the failure and shows `needs_person/blocked` until the effect succeeds (`EffectRecovered`), a person's Input arrives, or the ticket ends. Each such failure also emits a `health` event (`degraded` after 3 transient failures, `error` when parked; `ok` on recovery).
-- Per-kind concurrency limits. `order_key` makes effects run head-of-line: messages to one channel for one ticket (`<ticket>:<source>:<target>`), router relays, and a worker session's effects (`<ticket>:session`: `launch`, `deliver_input` and `close_session` share it, so an Input never reaches a worker before its assignment card).
+- Per-kind concurrency limits. `order_key` makes effects run head-of-line: messages to one channel for one ticket (`<ticket>:<source>:<target>`), router relays, and a worker session's effects (`<ticket>:session`: `prepare_workspace`, `launch`, `deliver_input`, `close_session` and `release_workspace` share it, so the workspace is ready before the worker starts and an Input never reaches a worker before its assignment card).
 - The dispatcher wakes itself at the earliest `due_at` in the table, and whenever a commit enqueues effects.
 - An effect may carry `notBefore` (e.g. a relaunch after backoff); it is stored as its `due_at`.
 

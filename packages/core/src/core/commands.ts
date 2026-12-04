@@ -3,6 +3,7 @@ import type { SourceId, TicketId, TriggerId } from '../domain/common.js';
 import type { ReportInput } from '../domain/ticket.js';
 import type { ToolCall, ToolCallOutcome } from '../domain/tool-call.js';
 import type { TriggerInput } from '../domain/trigger.js';
+import type { WorkspaceReleaseMode } from '../spi/workspace.js';
 
 /** Everything that can change the engine's state. Processed one at a time. */
 export type Command =
@@ -56,6 +57,10 @@ export type Command =
       text?: string;
       data?: unknown;
     }
+  /** The ticket's workspace is prepared (by `prepare_workspace`, or again before a launch). */
+  | { type: 'WorkspacePrepared'; ticket: TicketId; id: string; cwd?: string }
+  /** The ticket's workspace was released after the ticket ended. */
+  | { type: 'WorkspaceReleased'; ticket: TicketId; mode: WorkspaceReleaseMode }
   /** An effect recorded by `EffectFailed` has since succeeded. */
   | { type: 'EffectRecovered'; ticket: TicketId; effect: { kind: string; key: string } };
 

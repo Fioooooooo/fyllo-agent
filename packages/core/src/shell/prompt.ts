@@ -33,9 +33,11 @@ You are a worker in Fyllo. You do the work of one Ticket, following its playbook
 export interface WorkerPromptOptions {
   /** Section 2: the application's team section (communication style, scope, delivery rules). */
   team?: string;
+  /** Section 5: the ticket's workspace, from its handle's `describe`. */
+  workspace?: string;
 }
 
-/** The stable system sections of a worker session: base, team, playbook. */
+/** The stable system sections of a worker session: base, team, playbook, workspace. */
 export function workerSystem(
   playbook: Playbook,
   options: WorkerPromptOptions = {},
@@ -43,6 +45,13 @@ export function workerSystem(
   const sections: PromptSection[] = [{ name: 'base', text: WORKER_BASE }];
   if (options.team?.trim()) sections.push({ name: 'team', text: options.team.trim() });
   sections.push({ name: 'playbook', text: playbookSection(playbook) });
+  if (options.workspace !== undefined) {
+    const describe = options.workspace.trim();
+    sections.push({
+      name: 'workspace',
+      text: describe === '' ? '# Workspace' : `# Workspace\n\n${describe}`,
+    });
+  }
   return sections;
 }
 

@@ -1,11 +1,13 @@
 import type { ThreadRef, TicketId } from '../domain/common.js';
 import type { OutboundMessage } from '../spi/source.js';
+import type { WorkspaceReleaseMode } from '../spi/workspace.js';
 
 /**
  * A durable side effect, committed with the decision that caused it and run after commit.
  * Idempotent by `(kind, key)`. Effects with the same `orderKey` run strictly in sequence.
  */
 export type Effect =
+  | EffectOf<'prepare_workspace', { ticket: TicketId }>
   | EffectOf<'launch', { ticket: TicketId; assignment: string }>
   | EffectOf<
       'deliver_input',
@@ -13,6 +15,7 @@ export type Effect =
     >
   | EffectOf<'send_message', { message: OutboundMessage }>
   | EffectOf<'close_session', { ticket: TicketId; session: string }>
+  | EffectOf<'release_workspace', { ticket: TicketId; kind: string; mode: WorkspaceReleaseMode }>
   | EffectOf<'router_relay', { thread: ThreadRef }>;
 
 export type EffectKind = Effect['kind'];
@@ -27,8 +30,9 @@ interface EffectOf<K extends string, P> {
 }
 
 /**
- * The `orderKey` of a worker session's effects (`launch`, `deliver_input`, `close_session`):
- * they run strictly in order, so an Input never reaches a worker before its assignment card.
+ * The `orderKey` of a worker session's effects (`prepare_workspace`, `launch`, `deliver_input`,
+ * `close_session`, `release_workspace`): they run strictly in order, so the workspace is ready
+ * before the worker starts and an Input never reaches a worker before its assignment card.
  */
 export function sessionOrderKey(ticket: TicketId): string {
   return `${ticket}:session`;
@@ -37,9 +41,11 @@ export function sessionOrderKey(ticket: TicketId): string {
 /** The Ticket an effect works for, if any. */
 export function ticketOfEffect(effect: Effect): TicketId | undefined {
   switch (effect.kind) {
+    case 'prepare_workspace':
     case 'launch':
     case 'deliver_input':
     case 'close_session':
+    case 'release_workspace':
       return effect.payload.ticket;
     case 'send_message':
       return effect.payload.message.ticket;
