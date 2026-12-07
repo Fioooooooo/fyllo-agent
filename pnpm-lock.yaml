@@ -207,12 +207,21 @@ importers:
         specifier: workspace:*
         version: link:../core
     devDependencies:
+      '@ai-sdk/openai-compatible':
+        specifier: 3.0.94
+        version: 3.0.94(zod@4.6.7)
+      '@fyllo-agent/runtime-ai-sdk':
+        specifier: workspace:*
+        version: link:../runtime-ai-sdk
       '@fyllo-agent/testing':
         specifier: workspace:*
         version: link:../testing
       '@fyllo-agent/workspace-git':
         specifier: workspace:*
         version: link:../workspace-git
+      ai:
+        specifier: 7.0.181
+        version: 7.0.181(zod@4.6.7)
 
   packages/store-postgres:
     dependencies:
