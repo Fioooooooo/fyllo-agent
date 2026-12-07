@@ -1,5 +1,6 @@
 import { execFile } from 'node:child_process';
 import { PermanentError } from '@fyllo-agent/core';
+import type { ComposeOptions } from './compose.js';
 
 /** A container per ticket for its commands (`isolation: { container }`). */
 export interface ContainerOptions {
@@ -23,6 +24,12 @@ export interface ContainerOptions {
   pidsLimit?: number;
   /** The docker CLI. Default `'docker'`, on `PATH`; it uses `DOCKER_HOST` or the current context. */
   docker?: string;
+  /**
+   * Services next to the container (a database, a cache): a docker compose project per ticket,
+   * on an internal network the container joins. With a `network` chosen as well, the container
+   * is on both; the services only on theirs.
+   */
+  compose?: ComposeOptions;
 }
 
 /** Where the checkout and the home are inside the container. */
@@ -44,6 +51,10 @@ export interface ContainerSpec {
   env: Record<string, string>;
   user: string;
   options: ContainerOptions;
+  /** The network it starts on: `options.network`, or the compose project's. */
+  network: string;
+  /** With compose and a chosen `options.network`: connected to it as well. */
+  extraNetwork?: string;
 }
 
 /** The container's name for a ticket: `fyllo-<short name>`. */
@@ -88,7 +99,7 @@ export function runArgs(spec: ContainerSpec): string[] {
     '--pids-limit',
     String(o.pidsLimit ?? 1024),
     '--network',
-    o.network ?? 'none',
+    spec.network,
     '--pull',
     'missing',
     '--mount',
@@ -177,6 +188,15 @@ export async function ensureContainer(spec: ContainerSpec, signal?: AbortSignal)
   }
   try {
     await docker(cli, runArgs(spec), signal);
+    if (spec.extraNetwork) {
+      // Half-made (without its second network) it would be taken as ready next time.
+      await docker(cli, ['network', 'connect', spec.extraNetwork, spec.name], signal).catch(
+        async (e) => {
+          await removeContainer(cli, spec.name);
+          throw e;
+        },
+      );
+    }
   } catch (e) {
     if (e instanceof DockerError && PERMANENT.test(e.stderr)) {
       throw new PermanentError(`gitWorkspace: ${e.message}`);

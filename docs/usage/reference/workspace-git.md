@@ -8,7 +8,6 @@ pnpm add @fyllo-agent/core @fyllo-agent/workspace-git
 
 Requires Node.js 22.13 or later, git 2.30 or later, and Linux (macOS works with `isolation: 'none'`). Containers need Docker on the same machine as the engine.
 
-> **Status:** a docker compose project per ticket (services such as a database next to the worker's container) comes next.
 
 ## `gitWorkspace(options): GitWorkspace`
 
@@ -115,6 +114,7 @@ isolation: {
     memory: '4g',                   // default '4g'
     pidsLimit: 1024,                // default 1024
     docker: 'docker',               // the CLI, default 'docker' on PATH
+    compose: { repositoryFile: 'ops/compose.test.yml' },   // optional, see Docker compose
   },
 },
 ```
@@ -149,6 +149,55 @@ docker network create fyllo-registries
 
 **When things go wrong:** a missing image (or a name Docker can't pull) is a `PermanentError`, so the ticket shows as blocked; other Docker failures are retried. If a container stops or is removed (a reboot, a person), the next `prepare` or command starts or recreates it; the files are on the host and survive.
 
+## Docker compose
+
+Services the worker's tests need (a database, a cache, a fake of an external API) run as a docker compose project per ticket, next to its container:
+
+```ts
+isolation: {
+  container: {
+    image: 'my-app-dev:latest',
+    compose: {
+      repositoryFile: 'ops/compose.test.yml',   // or file: '/etc/my-app/compose.test.yml'
+      env: { POSTGRES_VERSION: '17' },          // for ${…} in the file; not secrets
+      waitSeconds: 120,                         // default 120
+    },
+  },
+},
+```
+
+```yaml
+# ops/compose.test.yml in the repository
+services:
+  db:
+    image: postgres:${POSTGRES_VERSION}
+    environment:
+      POSTGRES_PASSWORD: test          # a throwaway test password, not a secret
+    volumes:
+      - ./db/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "postgres"]
+      interval: 2s
+```
+
+The worker's commands then reach `db:5432` by name.
+
+**Where the file comes from.** Either `file`, an absolute path on the host that your application provides, or `repositoryFile`, a path in the repository. A repository file is read at the commit the ticket's work started from, never from the checkout: the worker can edit the checkout, and a compose file is enough to mount the host's files or run privileged containers. The file's directory at that commit is copied into the ticket's directory (no container mounts it), so relative paths like `./db/init.sql` work. The services therefore run the base commit's configuration, whatever the worker changes.
+
+**What a compose file may not do.** Before starting it, the provider asks `docker compose config` for the file as compose would run it and refuses it, as a permanent failure that names every problem, when it:
+
+- builds images (`build`): use images; the code under test runs in the worker's container;
+- is `privileged`, uses host namespaces (`pid`, `ipc`, `uts`, `userns_mode`, `cgroup`), `network_mode`, `cap_add`, `devices`, or unconfined `security_opt`;
+- publishes `ports` or sets `container_name`;
+- bind-mounts anything outside the compose file's directory (symlinks resolved), or reads secret or config files from outside it, or secrets from the environment;
+- uses external networks, volumes, secrets or configs, or any network but the default.
+
+**Networks.** The project's default network is made `internal`: the services reach each other and the ticket's container, and nothing else. The ticket's container starts on that network; with a `network` chosen as well (for registries), it is connected to both. The services never are.
+
+**Variables.** `docker compose` runs with a clean environment: how to reach Docker (`PATH`, `HOME`, `DOCKER_HOST`, `DOCKER_CONTEXT`, `DOCKER_CONFIG`, …) and `compose.env`. Compose fills `${…}` from its environment, so the engine's own variables, which hold your secrets, never reach it. A `.env` file next to the compose file is read as usual.
+
+**Lifecycle.** `prepare` runs `docker compose up --detach --wait` before starting the container, and again on every later `prepare` (which starts stopped services). The workspace description lists the services by name. `keep` stops them; `destroy` runs `docker compose down --volumes`. The project's name is the container's: `fyllo-<short name>`.
+
 ## Isolation
 
 With `isolation: 'none'` a command runs **on the host, as the engine's user**. The clean environment keeps the engine's secrets out of its variables, but the command can still read any file that user can: `~/.ssh`, other tickets' checkouts, the engine's configuration, and the network the host can reach. SSH uses the user's keys whatever `HOME` says. So use it only:
@@ -160,7 +209,7 @@ For anything else, use [containers](#containers).
 
 ## Constants
 
-`EXEC_DEFAULT_TIMEOUT_S` (120), `EXEC_MAX_TIMEOUT_S` (600), `EXEC_TAIL_CHARS` (3,000), `EXEC_OUTPUT_MAX` (200,000), `DEFAULT_BLOCKED_COMMANDS`, `CONTAINER_WORKDIR` (`/workspace`), `CONTAINER_HOME` (`/home/fyllo`). Types: `GitWorkspaceOptions`, `GitWorkspace`, `GitRepository`, `GitCredentials`, `ContainerOptions`.
+`EXEC_DEFAULT_TIMEOUT_S` (120), `EXEC_MAX_TIMEOUT_S` (600), `EXEC_TAIL_CHARS` (3,000), `EXEC_OUTPUT_MAX` (200,000), `DEFAULT_BLOCKED_COMMANDS`, `CONTAINER_WORKDIR` (`/workspace`), `CONTAINER_HOME` (`/home/fyllo`). Types: `GitWorkspaceOptions`, `GitWorkspace`, `GitRepository`, `GitCredentials`, `ContainerOptions`, `ComposeOptions`.
 
 ## Testing
 

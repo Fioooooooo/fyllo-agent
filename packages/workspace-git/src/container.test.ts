@@ -36,6 +36,7 @@ describe('runArgs', () => {
       env: { NODE_ENV: 'test', HOME: '/root' },
       user: '1000:1000',
       options: { image: 'node:24-slim' },
+      network: 'none',
     });
     expect(args).toEqual([
       'run',
@@ -100,6 +101,7 @@ describe('runArgs', () => {
       env: {},
       user: '1:1',
       options: { image: 'i', network: 'fyllo-egress', cpus: 0.5, memory: '1g', pidsLimit: 64 },
+      network: 'fyllo-egress',
     });
     const value = (flag: string) => args[args.indexOf(flag) + 1];
     expect([value('--network'), value('--cpus'), value('--memory'), value('--pids-limit')]).toEqual(
@@ -322,6 +324,138 @@ describe.skipIf(!LIVE)('containers (live: FYLLO_DOCKER=1)', () => {
       PermanentError,
     );
     await bad.release(b, 'destroy');
+  }, 120_000);
+});
+
+describe.skipIf(!LIVE)('docker compose (live: FYLLO_DOCKER=1)', () => {
+  const SERVER =
+    "const fs=require('fs');require('http').createServer((q,s)=>s.end(fs.readFileSync('/greeting.txt','utf8').trim()+'|'+process.env.SECRET)).listen(8080)";
+  // `${…}` here are compose variables, filled in by docker compose, not by JavaScript.
+  const COMPOSE = [
+    'services:',
+    '  web:',
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: a compose variable
+    '    image: ${IMAGE}',
+    `    command: ["node", "-e", ${JSON.stringify(SERVER)}]`,
+    '    environment:',
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: a compose variable
+    '      SECRET: "${FYLLO_TEST_ENGINE_SECRET:-not-set}"',
+    '    volumes:',
+    '      - ./greeting.txt:/greeting.txt:ro',
+    '',
+  ].join('\n');
+  const FETCH =
+    'for i in $(seq 1 40); do node -e "fetch(\'http://web:8080\').then(r=>r.text()).then(t=>{console.log(t)})" 2>/dev/null && exit 0; sleep 0.5; done; echo unreachable';
+
+  let dir: string;
+  let ws: GitWorkspace;
+  const t = ticket('compose');
+  const project = containerName(t.shortName);
+  const states = () =>
+    execFileSync(
+      'docker',
+      [
+        'ps',
+        '-a',
+        '--filter',
+        `label=com.docker.compose.project=${project}`,
+        '--format',
+        '{{.State}}',
+      ],
+      { encoding: 'utf8' },
+    )
+      .trim()
+      .split('\n')
+      .filter((x) => x !== '');
+
+  beforeAll(() => {
+    dir = tempDir('compose-live');
+    process.env.FYLLO_TEST_ENGINE_SECRET = 'engine-secret-789';
+    ws = gitWorkspace({
+      root: join(dir, 'root'),
+      repository: makeRemote(dir, {
+        'ops/compose.yml': COMPOSE,
+        'ops/greeting.txt': 'hello from base\n',
+        'src/app.js': 'x',
+      }),
+      isolation: {
+        container: { image: IMAGE, compose: { repositoryFile: 'ops/compose.yml', env: { IMAGE } } },
+      },
+    });
+  });
+
+  afterAll(async () => {
+    delete process.env.FYLLO_TEST_ENGINE_SECRET;
+    await ws?.release(t, 'destroy');
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  async function exec(command: string): Promise<string> {
+    const handle = await ws.prepare(t, new AbortController().signal);
+    const tool = ws.tools.find((x) => x.name === 'workspace_exec') as ToolDefinition;
+    const ctx: ToolContext = {
+      ticket: t,
+      workspace: handle,
+      signal: new AbortController().signal,
+      log: silentLogger,
+      secrets: { get: async () => '' },
+    };
+    return (await tool.invoke({ command, timeoutSeconds: 60 }, ctx)).text;
+  }
+
+  test('the services run next to the container, reachable by name, from the base commit', async () => {
+    const handle = await ws.prepare(t, new AbortController().signal);
+    expect(handle.describe).toContain('reachable by name: web.');
+    expect(states()).toEqual(['running']);
+    // The engine's secret isn't filled into the compose file.
+    expect(await exec(FETCH)).toContain('hello from base|not-set');
+    // The worker's change to the checkout doesn't reach the services.
+    writeFileSync(join(handle.cwd as string, 'ops/greeting.txt'), 'changed by the worker\n');
+    expect(await exec(FETCH)).toContain('hello from base|not-set');
+  }, 300_000);
+
+  test('the container is only on the project network, which is internal', () => {
+    const networks = Object.keys(
+      (dockerJson(
+        'inspect',
+        '--format',
+        '{{json .NetworkSettings.Networks}}',
+        project,
+      ) as object) ?? {},
+    );
+    expect(networks).toEqual([`${project}_default`]);
+    const [net] = dockerJson('network', 'inspect', `${project}_default`) as { Internal: boolean }[];
+    expect(net?.Internal).toBe(true);
+  });
+
+  test('keep stops the services; prepare starts them again; destroy removes the project', async () => {
+    await ws.release(t, 'keep');
+    expect(states()).toEqual(['exited']);
+    await ws.prepare(t, new AbortController().signal);
+    expect(states()).toEqual(['running']);
+    await ws.release(t, 'destroy');
+    expect(states()).toEqual([]);
+    expect(() =>
+      execFileSync('docker', ['network', 'inspect', `${project}_default`], { stdio: 'ignore' }),
+    ).toThrow();
+  }, 300_000);
+
+  test('a compose file that breaks the rules is refused before anything starts', async () => {
+    const d = tempDir('compose-bad');
+    const bad = gitWorkspace({
+      root: join(d, 'root'),
+      repository: makeRemote(d, {
+        'compose.yml': `services:\n  x:\n    image: ${IMAGE}\n    privileged: true\n    ports: ["8080:8080"]\n`,
+      }),
+      isolation: { container: { image: IMAGE, compose: { repositoryFile: 'compose.yml' } } },
+    });
+    const b = ticket('badcompose');
+    const failure = bad.prepare(b, new AbortController().signal);
+    await expect(failure).rejects.toBeInstanceOf(PermanentError);
+    await expect(failure).rejects.toThrow(/privileged[\s\S]*ports/);
+    expect(containerState(containerName(b.shortName))).toBeUndefined();
+    await bad.release(b, 'destroy');
+    rmSync(d, { recursive: true, force: true });
   }, 120_000);
 });
 

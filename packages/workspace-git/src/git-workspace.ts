@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { chmod, mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
-import { basename, dirname, join, resolve } from 'node:path';
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import {
   type Logger,
   PermanentError,
@@ -13,6 +13,14 @@ import {
 } from '@fyllo-agent/core';
 import { DEFAULT_BLOCKED_COMMANDS } from './blocked.js';
 import {
+  type ComposeProject,
+  composeDown,
+  composeSource,
+  composeStop,
+  composeUp,
+  projectNetwork,
+} from './compose.js';
+import {
   CONTAINER_WORKDIR,
   type ContainerOptions,
   type ContainerSpec,
@@ -23,6 +31,7 @@ import {
 } from './container.js';
 import { DockerExecError, execInContainer, execOnHost } from './exec.js';
 import { type GitCredentials, git, writeAskpass } from './git.js';
+import { confine } from './input.js';
 import { type Checkout, workspaceTools } from './tools.js';
 
 /** The repository a ticket works on. */
@@ -104,6 +113,7 @@ export function gitWorkspace(options: GitWorkspaceOptions): GitWorkspace {
   ) {
     throw new Error(`gitWorkspace: isolation is 'none' or { container: { image } }`);
   }
+  checkCompose(container?.compose);
   const user = container ? hostUser() : '';
   const dockerCli = container?.docker ?? 'docker';
   const kind = options.kind ?? 'git';
@@ -181,9 +191,14 @@ export function gitWorkspace(options: GitWorkspaceOptions): GitWorkspace {
       return { mirror, base: resolvedBase, baseCommit };
     });
 
+  const compose = container?.compose;
+  const chosenNetwork = container?.network ?? 'none';
+
   const specOf = (shortName: string): ContainerSpec => {
     const dir = join(tickets, shortName);
     return {
+      network: compose ? projectNetwork(containerName(shortName)) : chosenNetwork,
+      ...(compose && chosenNetwork !== 'none' ? { extraNetwork: chosenNetwork } : {}),
       name: containerName(shortName),
       workspace: `${kind}-${shortName}`,
       root,
@@ -196,10 +211,54 @@ export function gitWorkspace(options: GitWorkspaceOptions): GitWorkspace {
   };
 
   const commands = container
-    ? `in the ticket's container (image ${container.image}), in ${CONTAINER_WORKDIR}, which is the checkout. Processes it starts in the background keep running until the ticket ends; send their output to a file (\`npm start > app.log 2>&1 &\`).${(container.network ?? 'none') === 'none' ? ' The container has no network.' : ''}`
+    ? `in the ticket's container (image ${container.image}), in ${CONTAINER_WORKDIR}, which is the checkout. Processes it starts in the background keep running until the ticket ends; send their output to a file (\`npm start > app.log 2>&1 &\`).${chosenNetwork === 'none' ? (compose ? ' The container reaches only the compose services, no other network.' : ' The container has no network.') : ''}`
     : 'in the checkout (on the host, without a container). Anything it starts in the background stops when the command ends, so start a server and use it in the same command.';
 
-  const handleOf = (ticket: TicketInfo, made: Made): WorkspaceHandle => {
+  /** The ticket's compose project; `undefined` without compose. */
+  const projectOf = (
+    shortName: string,
+  ): Omit<ComposeProject, 'file' | 'directory' | 'override'> | undefined =>
+    compose && {
+      name: containerName(shortName),
+      env: { ...compose.env },
+      waitSeconds: compose.waitSeconds ?? 120,
+      docker: dockerCli,
+    };
+
+  /** Starts the ticket's services (with compose), then its container. Returns the service names. */
+  const bringUp = async (shortName: string, made: Made, signal?: AbortSignal) => {
+    let services: string[] = [];
+    const project = projectOf(shortName);
+    if (compose && project) {
+      const mirror = join(mirrors, `${mirrorKey(made.url)}.git`);
+      const source = await composeSource(
+        compose,
+        join(tickets, shortName),
+        mirror,
+        made.baseCommit,
+      );
+      services = await composeUp({ ...project, ...source }, signal);
+    }
+    await ensureContainer(specOf(shortName), signal);
+    return services;
+  };
+
+  /** The project as `release` finds it: `undefined` when it was never brought up. */
+  const existingProject = async (shortName: string): Promise<ComposeProject | undefined> => {
+    const project = projectOf(shortName);
+    if (!compose || !project) return undefined;
+    const base = join(tickets, shortName, 'compose');
+    const override = join(base, 'override.yml');
+    if (!(await exists(override))) return undefined;
+    const file =
+      'file' in compose
+        ? compose.file
+        : join(base, 'project', confine(compose.repositoryFile) as string);
+    if (!(await exists(file))) return undefined;
+    return { ...project, file, override, directory: dirname(file) };
+  };
+
+  const handleOf = (ticket: TicketInfo, made: Made, services: string[] = []): WorkspaceHandle => {
     const notes = typeof options.notes === 'function' ? options.notes(ticket) : options.notes;
     const start =
       made.startedFrom === 'branch'
@@ -211,6 +270,11 @@ export function gitWorkspace(options: GitWorkspaceOptions): GitWorkspace {
       '- Read with workspace_list_files, workspace_read_file and workspace_search; change files with workspace_write_file and workspace_edit_file.',
       `- workspace_exec runs a shell command, with a time limit, ${commands}`,
       "- Commit with git as usual. The workspace has no credentials: it can't push, and pushing from a command is refused.",
+      ...(services.length > 0
+        ? [
+            `- Services of the ticket's docker compose project run next to the container, reachable by name: ${services.join(', ')}. They are already started; their files and configuration come from \`${made.base}\`, not from your changes.`,
+          ]
+        : []),
       ...(notes ? ['', notes] : []),
     ].join('\n');
     return {
@@ -246,7 +310,12 @@ export function gitWorkspace(options: GitWorkspaceOptions): GitWorkspace {
           container: name,
           error: e.message,
         });
-        await ensureContainer(specOf(checkout.shortName), run.signal);
+        const record = join(dirname(checkout.repo), 'workspace.json');
+        await bringUp(
+          checkout.shortName,
+          JSON.parse(await readFile(record, 'utf8')) as Made,
+          run.signal,
+        );
         return execInContainer(dockerCli, name, command, run);
       }
     },
@@ -263,10 +332,10 @@ export function gitWorkspace(options: GitWorkspaceOptions): GitWorkspace {
     GIT_CONFIG_NOSYSTEM: '1',
   });
 
-  /** After the checkout exists: its container runs (with containers). */
+  /** After the checkout exists: its services and container run (with containers). */
   const ready = async (ticket: TicketInfo, made: Made, signal: AbortSignal) => {
-    if (container) await ensureContainer(specOf(ticket.shortName), signal);
-    return handleOf(ticket, made);
+    const services = container ? await bringUp(ticket.shortName, made, signal) : [];
+    return handleOf(ticket, made, services);
   };
 
   return {
@@ -335,8 +404,14 @@ export function gitWorkspace(options: GitWorkspaceOptions): GitWorkspace {
         // With isolation 'none' nothing runs between commands, so 'keep' has nothing to stop.
         if (container) {
           const name = containerName(ticket.shortName);
-          if (mode === 'keep') await stopContainer(dockerCli, name);
-          else await removeContainer(dockerCli, name);
+          const project = await existingProject(ticket.shortName);
+          if (mode === 'keep') {
+            await stopContainer(dockerCli, name);
+            if (project) await composeStop(project);
+          } else {
+            await removeContainer(dockerCli, name);
+            if (project) await composeDown(project);
+          }
         }
         if (mode === 'destroy') {
           await removeTree(ticketDir(ticket));
@@ -356,6 +431,23 @@ export function gitWorkspace(options: GitWorkspaceOptions): GitWorkspace {
     for (const n of names) {
       if (n.startsWith(`.tmp-${shortName}-`)) await removeTree(join(tickets, n));
     }
+  }
+}
+
+/** Exactly one of `file` (an absolute host path) and `repositoryFile` (inside the repository). */
+function checkCompose(compose: ContainerOptions['compose']): void {
+  if (compose === undefined) return;
+  const c = compose as { file?: unknown; repositoryFile?: unknown };
+  const ok =
+    (typeof c.file === 'string' && isAbsolute(c.file) && c.repositoryFile === undefined) ||
+    (typeof c.repositoryFile === 'string' &&
+      confine(c.repositoryFile) !== undefined &&
+      confine(c.repositoryFile) !== '.' &&
+      c.file === undefined);
+  if (!ok) {
+    throw new Error(
+      'gitWorkspace: compose takes { file } (an absolute path on the host) or { repositoryFile } (a path in the repository)',
+    );
   }
 }
 
