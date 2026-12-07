@@ -10,10 +10,12 @@ export interface GitCredentials {
 
 export class GitError extends Error {
   readonly stderr: string;
+  readonly stdout: string;
 
-  constructor(message: string, stderr: string) {
+  constructor(message: string, stderr: string, stdout = '') {
     super(message);
     this.stderr = stderr;
+    this.stdout = stdout;
   }
 }
 
@@ -52,7 +54,7 @@ export function git(args: string[], run: GitRun = {}): Promise<string> {
       (error, stdout, stderr) => {
         if (error) {
           const detail = stderr.trim() || error.message;
-          reject(new GitError(`git ${args[0]} failed: ${detail}`, stderr));
+          reject(new GitError(`git ${args[0]} failed: ${detail}`, stderr, stdout));
         } else resolve(stdout);
       },
     );

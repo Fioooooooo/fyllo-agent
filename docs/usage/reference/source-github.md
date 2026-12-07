@@ -32,6 +32,7 @@ type GitHubAuth =
 interface GitHubSource extends Source {
   webhook(request: WebhookRequest): Promise<WebhookResponse>;   // never throws
   sync(): Promise<void>;               // poll every repository now; rejects if the poll fails
+  gitCredentials(url: string): Promise<{ username: string; password: string } | undefined>;
 }
 interface WebhookRequest { headers: Record<string, string | string[] | undefined>; body: string | Uint8Array }
 interface WebhookResponse { status: number; body: string }
@@ -58,6 +59,8 @@ GitHub records a `labeled` event also for labels chosen when an issue is created
 **`send(message)`.** `message.to.target` must be `owner/repo#number`. Posts `text` plus `\n\n<!-- fyllo:message:<message.id> -->` as a comment, unless a comment by the agent with that marker exists (then returns its id). Results: `{ ok: true, messageId: '<comment id>' }`; `404`/`410` → `{ ok: false, retry: false, gone: true }`; `429`, a rate-limited `403`, `5xx` or a network error → `retry: true`; other errors (`401`, `422`, a `403` such as a locked issue) → `retry: false`.
 
 **`read(ref, page, { signal })` and `threadOf(ref)`.** Refs: `owner/repo#<n>` (the issue), `owner/repo#<n>/comments`, `owner/repo#<n>/comment/<id>`; `threadOf` gives `<id>:owner/repo#<n>` for a watched repository (in the configured spelling, case aside) and `undefined` for anything else. The issue: `GET /repos/<repo>/issues/<n>`. The comments: that request for the count, then `GET /repos/<repo>/issues/<n>/comments?per_page=100&page=<p>` for the one or two pages holding the window. One comment: `GET /repos/<repo>/issues/comments/<id>`, `null` unless its `issue_url` is issue `<n>`. `404`/`410` → `null`; other failures throw a `GitHubError`. Pages follow the core's `read` defaults; see [Connecting GitHub](../connecting-github.md#3-what-reaches-your-playbooks) for what they contain.
+
+**`gitCredentials(url)`.** Pass it as `gitWorkspace({ credentials: github.gitCredentials })`. For an HTTPS clone URL of a watched repository on this Source's GitHub host (`https://github.com/owner/repo`, with or without `.git`, case aside; for GitHub Enterprise Server the host of `baseUrl`), it returns `{ username: 'x-access-token', password }` with the token, or an installation token for a GitHub App (shared with the API requests and renewed 5 minutes before it expires). Any other URL gets `undefined`: another repository or host, `http:`, SSH, a URL with a user name or a query. Pushing needs `contents: write` on the repository.
 
 **`webhook(request)`.** Checks `X-Hub-Signature-256` against the raw body (constant time). `ping` → `200`. `issues` and `issue_comment` deliveries for a watched repository and a non-PR issue → `202 accepted`, and the Source syncs that issue in the background. Other events and repositories → `202 ignored`. Bad or missing signature → `401`; no `webhookSecret` → `404`; payload without an issue → `400`; Source stopped → `503`.
 

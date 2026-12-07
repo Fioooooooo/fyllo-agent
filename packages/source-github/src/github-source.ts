@@ -72,6 +72,12 @@ export interface GitHubSource extends Source {
   webhook(request: WebhookRequest): Promise<WebhookResponse>;
   /** Polls every repository now and resolves when done. For tests and operations. */
   sync(): Promise<void>;
+  /**
+   * Credentials for `gitWorkspace({ credentials })`: for an HTTPS URL of a watched repository on
+   * this Source's GitHub host, the token (or a fresh installation token) as
+   * `{ username: 'x-access-token', password }`; `undefined` for any other URL.
+   */
+  gitCredentials(url: string): Promise<{ username: string; password: string } | undefined>;
 }
 
 interface RepoState {
@@ -98,6 +104,7 @@ export function githubSource(options: GitHubSourceOptions): GitHubSource {
     if (!/^[\w.-]+\/[\w.-]+$/.test(repo)) throw new Error(`repo '${repo}' must be 'owner/repo'`);
   }
   const clock = options.clock ?? (() => new Date());
+  const gitHost = gitHostOf(options.baseUrl ?? 'https://api.github.com');
   const pollIntervalMs = options.pollIntervalMs ?? 60_000;
   const client: GitHubClient = createClient({
     auth: options.auth,
@@ -312,6 +319,22 @@ export function githubSource(options: GitHubSourceOptions): GitHubSource {
     }
   }
 
+  /** The watched repository an HTTPS clone URL names on this Source's GitHub host. */
+  function watchedRepoOf(url: string): string | undefined {
+    let u: URL;
+    try {
+      u = new URL(url);
+    } catch {
+      return undefined;
+    }
+    if (u.protocol !== 'https:' || u.username || u.password || u.search || u.hash) return undefined;
+    if (u.host.toLowerCase() !== gitHost) return undefined;
+    const m = /^\/([\w.-]+)\/([\w.-]+?)(?:\.git)?\/?$/.exec(u.pathname);
+    if (!m) return undefined;
+    const name = `${m[1]}/${m[2]}`.toLowerCase();
+    return repos.find((r) => r.toLowerCase() === name);
+  }
+
   async function findSent(repo: string, number: number, marker: string, me: GhUser) {
     const comments = await client.paginate<GhComment>(`/repos/${repo}/issues/${number}/comments`);
     return comments.find((c) => c.user?.id === me.id && c.body?.includes(marker));
@@ -387,6 +410,11 @@ export function githubSource(options: GitHubSourceOptions): GitHubSource {
       }
     },
 
+    async gitCredentials(url) {
+      if (!watchedRepoOf(url)) return undefined;
+      return { username: 'x-access-token', password: await client.token() };
+    },
+
     threadOf: (ref) => threadOfRef(id, repos, ref),
 
     read: (ref, page, { signal }) => readRef(ref, page, signal),
@@ -456,4 +484,10 @@ export function verifySignature(
 function order(t: TriggerInput): number {
   if (t.kind === 'issue.opened') return 0;
   return t.kind === 'issue.comment' ? 2 : 1;
+}
+
+/** Where repositories are cloned from: `github.com` for `api.github.com`, else the API's host. */
+export function gitHostOf(baseUrl: string): string {
+  const host = new URL(baseUrl).host.toLowerCase();
+  return host === 'api.github.com' ? 'github.com' : host;
 }

@@ -68,6 +68,8 @@ export interface GitHubClient {
   ): Promise<GitHubResponse<T>>;
   /** Every page of a list, following `link: rel="next"`. */
   paginate<T>(path: string, query?: Query): Promise<T[]>;
+  /** The token requests use now: the configured one, or a fresh installation token. */
+  token(): Promise<string>;
 }
 
 export function createClient(options: GitHubClientOptions): GitHubClient {
@@ -167,6 +169,10 @@ export function createClient(options: GitHubClientOptions): GitHubClient {
   return {
     request(method, path, opts = {}) {
       return serial(() => send(method, url(path, opts.query), opts));
+    },
+    async token() {
+      const header = await serial(() => authorization(false));
+      return header.slice('Bearer '.length);
     },
     async paginate<T>(path: string, query: Query = {}) {
       const items: T[] = [];

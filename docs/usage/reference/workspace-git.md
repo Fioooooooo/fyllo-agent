@@ -33,7 +33,7 @@ const fyllo = createFramework({ /* store, runtime, sources, gate */ playbooks: [
 | `root` | required | A directory on the host for the mirrors and checkouts. Created when missing. Keep it out of any directory a web server or another user can read. |
 | `repository` | required | The repository: a URL, `{ url, base }`, or a function of the ticket (`TicketInfo`) returning `{ url, base? }`. `url` is a clone URL **without credentials** (a URL with a password is refused) or a local path. `base` is the branch, tag or commit the work starts from; default: the repository's default branch. |
 | `isolation` | required | `{ container: { image, … } }`: commands run in a container per ticket, see [Containers](#containers). `'none'`: commands run on the host, for tests and single-user trials only, see [Isolation](#isolation). |
-| `credentials(url)` | none | Credentials for fetching `url` on the host: `{ username, password }` (for a GitHub token: username `x-access-token`, the token as password), or `undefined`. Called for every fetch, so a short-lived token is fresh. Without it, git uses the host's own configuration (SSH keys, credential helpers). |
+| `credentials(url)` | none | Credentials for fetching and pushing `url` on the host: `{ username, password }` (for a GitHub token: username `x-access-token`, the token as password), or `undefined`. With `@fyllo-agent/source-github`, pass `github.gitCredentials`. Called for every fetch and push, so a short-lived token is fresh. Without it, git uses the host's own configuration (SSH keys, credential helpers). |
 | `kind` | `'git'` | What a playbook's `workspace` names. |
 | `branchPrefix` | `'fyllo/'` | The ticket's branch is `<branchPrefix><ticket short name>`, e.g. `fyllo/bugfix-null-pointer-on-login-7k2qpx`. |
 | `env` | `{}` | Variables for every command, e.g. `{ NODE_ENV: 'test' }`. Also the handle's `env`. **Not secrets**: the worker can print them. |
@@ -42,7 +42,7 @@ const fyllo = createFramework({ /* store, runtime, sources, gate */ playbooks: [
 | `notes` | none | Added to the workspace's description in the worker's prompt: how to install, run the app and run the tests. A string or a function of the ticket. Markdown. |
 | `log` | silent | A `Logger`. |
 
-`GitWorkspace` is a `WorkspaceProvider` with two more methods, for host-side tools and tests: `checkoutPath(ticket)` (the checkout's directory) and `branchName(ticket)`.
+`GitWorkspace` is a `WorkspaceProvider` with more methods, for host-side tools and tests: `checkoutPath(ticket)` (the checkout's directory), `branchName(ticket)`, `checkout(ticket)` and `push(ticket, { signal })` (see [Pushing](#pushing)).
 
 ### What `prepare` does
 
@@ -65,14 +65,42 @@ The handle: `id` `git-<short name>`, `cwd` the checkout, `env` the `env` option,
 
 ### The checkout belongs to the worker
 
-The worker's commands can change anything in the checkout, its `.git/config` and hooks included. So host-side code **must not run git inside a checkout** once the worker has used it: a hook or a configured program (`core.fsmonitor`, a filter) would run on the host with the host's credentials. To push a ticket's branch, fetch it from the checkout into a repository the host controls and push from there:
+The worker's commands can change anything in the checkout, its `.git/config` and hooks included. So host-side code **must not run git on a checkout** once the worker has used it, not even a `git fetch` from it:
+
+- Inside it, a hook or a configured program (`core.fsmonitor`, a filter) would run on the host, with the host's credentials.
+- Fetching from it follows its redirects: a `.git` file saying `gitdir: /some/other/repo`, or `.git/objects/info/alternates`, makes git read another repository on the host. What you then push could be another ticket's work or a private repository.
+
+To push a ticket's branch, use `push` below. It never reads the checkout as a repository.
+
+### Pushing
 
 ```ts
-// Host-side: the checkout is only read by `git fetch`, which runs nothing of it.
-await execFile('git', ['-C', trustedRepo, 'fetch', ws.checkoutPath(ticket), `${ws.branchName(ticket)}:${ws.branchName(ticket)}`]);
+const result = await git.push(ticket, { signal });
+// { url, branch: 'fyllo/<short name>', commit, created: boolean, upToDate: boolean }
+const made = await git.checkout(ticket);
+// { url, base, baseCommit, branch, startedFrom: 'base' | 'branch' } | undefined
 ```
 
-The GitHub tools of `@fyllo-agent/source-github` will do this for you.
+`push` sends the ticket's own branch to the repository, host-side:
+
+1. The workspace makes a bundle where the ticket's commands run (in its container): `git bundle create $HOME/.fyllo/push.bundle refs/heads/<branch> ^<base commit>`. A redirect in the checkout's `.git` can then reach only what the container sees. So **the image needs `git`**, which commits need anyway.
+2. The host copies the bundle out as the file tools open files (no symlink, the opened file inside the ticket's home), at most `PUSH_BUNDLE_MAX_BYTES` (1 GiB), into the ticket's directory, which no container mounts.
+3. In the mirror: `git bundle verify`, then a fetch of the branch from the copy into `refs/fyllo/push/<short name>`, with `transfer.fsckObjects`.
+4. `git push origin refs/fyllo/push/<short name>:refs/heads/<branch>` with `credentials(url)`. **Fast-forward only**: it never overwrites commits a person pushed to the branch. On success the mirror's branch follows, so a resumed ticket continues from what was pushed.
+
+Only the ticket's branch is pushed: other branches and tags in the checkout stay there. It runs under the ticket's lock, so a `release` waits for it. Failures the worker can act on throw `GitPushError` with a `code`:
+
+| `code` | When |
+|---|---|
+| `no_checkout` | The ticket has no checkout (never prepared, or destroyed). |
+| `nothing_to_push` | The branch has no commits beyond the base. |
+| `not_fast_forward` | The remote branch has commits the ticket's branch doesn't, or the worker rewrote history. Forcing comes later. |
+| `bundle` | The workspace couldn't make the bundle (the branch is gone, the checkout's `.git` is broken), or the bundle is missing, a symlink, too big, or refused by `git bundle verify` or fsck. |
+| `rejected` | The repository refused the push for another reason: a protected branch, a server hook. |
+
+Anything else (network, authentication) throws as it is. With `isolation: 'none'` step 1 runs on the host, like every command in that mode.
+
+The GitHub tools of `@fyllo-agent/source-github` call `push` for you.
 
 ## The tools
 

@@ -4,6 +4,9 @@
 //   FYLLO_DOCKER=1 [FYLLO_DOCKER_IMAGE=node:24-slim] pnpm vitest run packages/workspace-git
 //
 // The image needs sh and GNU grep (Debian-based images have both). It is pulled when missing.
+// Pushing from a container needs git in the image; those tests run when one is named:
+//
+//   FYLLO_DOCKER=1 FYLLO_DOCKER_GIT_IMAGE=node:24 pnpm vitest run packages/workspace-git
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -18,12 +21,14 @@ import {
 } from '@fyllo-agent/core';
 import { workspaceContract } from '@fyllo-agent/testing/contract';
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
-import { makeRemote, tempDir, ticket } from './__tests__/repos.js';
+import { makeRemote, sh, tempDir, ticket } from './__tests__/repos.js';
 import { CONTAINER_HOME, CONTAINER_WORKDIR, containerName, runArgs } from './container.js';
 import { type GitWorkspace, gitWorkspace } from './git-workspace.js';
+import { GitPushError } from './push.js';
 
 const LIVE = process.env.FYLLO_DOCKER === '1';
 const IMAGE = process.env.FYLLO_DOCKER_IMAGE ?? 'node:24.22.3-slim';
+const GIT_IMAGE = process.env.FYLLO_DOCKER_GIT_IMAGE;
 
 describe('runArgs', () => {
   test('a locked-down, idle container with the checkout and home mounted', () => {
@@ -470,6 +475,82 @@ describe.skipIf(!LIVE)('docker compose (live: FYLLO_DOCKER=1)', () => {
     rmSync(d, { recursive: true, force: true });
   }, 120_000);
 });
+
+describe.skipIf(!LIVE || !GIT_IMAGE)(
+  'pushing from a container (live: FYLLO_DOCKER=1, FYLLO_DOCKER_GIT_IMAGE)',
+  () => {
+    let dir: string;
+    let remote: string;
+    let ws: GitWorkspace;
+    const tickets = [ticket('pushok'), ticket('gitdir'), ticket('alternates')];
+
+    beforeAll(() => {
+      dir = tempDir('cpush');
+      remote = makeRemote(dir, { 'app.js': 'v1\n' });
+      ws = gitWorkspace({
+        root: join(dir, 'root'),
+        repository: remote,
+        isolation: { container: { image: GIT_IMAGE as string } },
+      });
+    });
+
+    afterAll(async () => {
+      for (const k of tickets) await ws?.release(k, 'destroy');
+      rmSync(dir, { recursive: true, force: true });
+    });
+
+    /** Runs a command in the ticket's container, as the worker's commands run. */
+    const inContainer = (shortName: string, command: string) =>
+      execFileSync('docker', ['exec', containerName(shortName), 'sh', '-c', command], {
+        encoding: 'utf8',
+      });
+    const branches = () => sh('git', ['for-each-ref', '--format=%(refname)'], remote).trim();
+
+    test('a commit made in the container is pushed', async () => {
+      const t = tickets[0] as (typeof tickets)[number];
+      await ws.prepare(t, new AbortController().signal);
+      inContainer(t.shortName, 'echo v2 > app.js && git commit --quiet -am v2');
+      const result = await ws.push(t, { signal: new AbortController().signal });
+      expect(result).toMatchObject({ created: true, branch: `fyllo/${t.shortName}` });
+      expect(sh('git', ['show', `fyllo/${t.shortName}:app.js`], remote)).toBe('v2\n');
+    }, 300_000);
+
+    // A host-side fetch from the checkout followed both redirects (design 02, v0.26). Made in
+    // the container, the bundle can reach only what the container sees.
+    function secretRepo(branch: string): { path: string; commit: string } {
+      const path = join(dir, `secret-${branch.replace(/\W/g, '-')}`);
+      sh('git', ['init', '--quiet', '-b', branch, path]);
+      writeFileSync(join(path, 'secret.txt'), 'private\n');
+      sh('git', ['add', '-A'], path);
+      sh('git', ['commit', '--quiet', '-m', 'private'], path);
+      return { path, commit: sh('git', ['rev-parse', 'HEAD'], path).trim() };
+    }
+
+    test("a .git file pointing at another repository on the host doesn't get it pushed", async () => {
+      const t = tickets[1] as (typeof tickets)[number];
+      const repo = (await ws.prepare(t, new AbortController().signal)).cwd as string;
+      const secret = secretRepo(`fyllo/${t.shortName}`);
+      rmSync(join(repo, '.git'), { recursive: true, force: true });
+      writeFileSync(join(repo, '.git'), `gitdir: ${secret.path}/.git\n`);
+      const error = await ws.push(t, { signal: new AbortController().signal }).catch((e) => e);
+      expect(error).toBeInstanceOf(GitPushError);
+      expect(error.code).toBe('bundle');
+      expect(branches()).not.toContain(t.shortName);
+    }, 300_000);
+
+    test("alternates pointing at another repository on the host don't get it pushed", async () => {
+      const t = tickets[2] as (typeof tickets)[number];
+      const repo = (await ws.prepare(t, new AbortController().signal)).cwd as string;
+      const secret = secretRepo('main');
+      writeFileSync(join(repo, '.git/objects/info/alternates'), `${secret.path}/.git/objects\n`);
+      writeFileSync(join(repo, `.git/refs/heads/fyllo/${t.shortName}`), `${secret.commit}\n`);
+      const error = await ws.push(t, { signal: new AbortController().signal }).catch((e) => e);
+      expect(error).toBeInstanceOf(GitPushError);
+      expect(branches()).not.toContain(t.shortName);
+      expect(() => sh('git', ['cat-file', '-e', secret.commit], remote)).toThrow();
+    }, 300_000);
+  },
+);
 
 /** The contract suite's tickets, to remove their containers afterwards. */
 function contractTicket(key: string) {

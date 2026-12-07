@@ -29,10 +29,17 @@ import {
   removeContainer,
   stopContainer,
 } from './container.js';
-import { DockerExecError, execInContainer, execOnHost } from './exec.js';
-import { type GitCredentials, git, writeAskpass } from './git.js';
+import { DockerExecError, type ExecRun, execInContainer, execOnHost } from './exec.js';
+import { type GitCredentials, GitError, git, writeAskpass } from './git.js';
 import { confine } from './input.js';
-import { type Checkout, workspaceTools } from './tools.js';
+import {
+  copyBundle,
+  GitPushError,
+  type GitPushResult,
+  PUSH_BUNDLE,
+  porcelainOutcome,
+} from './push.js';
+import { type Checkout, quote, workspaceTools } from './tools.js';
 
 /** The repository a ticket works on. */
 export interface GitRepository {
@@ -85,6 +92,29 @@ export interface GitWorkspace extends WorkspaceProvider {
   checkoutPath(ticket: Pick<TicketInfo, 'shortName'>): string;
   /** The ticket's branch name. */
   branchName(ticket: Pick<TicketInfo, 'shortName'>): string;
+  /** What the ticket's checkout was made from; `undefined` when it has none. */
+  checkout(ticket: Pick<TicketInfo, 'shortName'>): Promise<GitCheckoutInfo | undefined>;
+  /**
+   * Host-side: pushes the ticket's branch to the repository, fast-forward only, with
+   * `credentials`. The workspace bundles the branch where its commands run; the host never reads
+   * the checkout as a repository. Throws `GitPushError` for what the worker can fix.
+   */
+  push(
+    ticket: Pick<TicketInfo, 'id' | 'shortName'>,
+    options: { signal: AbortSignal },
+  ): Promise<GitPushResult>;
+}
+
+/** What a ticket's checkout was made from. */
+export interface GitCheckoutInfo {
+  url: string;
+  /** The branch, tag or commit the work started from. */
+  base: string;
+  baseCommit: string;
+  /** The ticket's branch. */
+  branch: string;
+  /** `branch`: the repository already had the ticket's branch, and the checkout continued it. */
+  startedFrom: 'base' | 'branch';
 }
 
 /** What `prepare` records next to a checkout, so later calls need no network. */
@@ -285,6 +315,31 @@ export function gitWorkspace(options: GitWorkspaceOptions): GitWorkspace {
     };
   };
 
+  /** Runs `sh -c command` where the ticket's commands run: the tools' runner, and `push`'s. */
+  const runCommand = async (checkout: Checkout, command: string, run: ExecRun) => {
+    if (!container) {
+      return execOnHost(command, { cwd: checkout.repo, env: hostEnv(checkout) }, run);
+    }
+    const name = containerName(checkout.shortName);
+    try {
+      return await execInContainer(dockerCli, name, command, run);
+    } catch (e) {
+      if (!(e instanceof DockerExecError)) throw e;
+      // The container stopped or is gone (a reboot, a person): bring it back, once.
+      log.warn('git workspace container not running; starting it', {
+        container: name,
+        error: e.message,
+      });
+      const record = join(dirname(checkout.repo), 'workspace.json');
+      await bringUp(
+        checkout.shortName,
+        JSON.parse(await readFile(record, 'utf8')) as Made,
+        run.signal,
+      );
+      return execInContainer(dockerCli, name, command, run);
+    }
+  };
+
   const tools = workspaceTools({
     blockedCommands: options.blockedCommands ?? DEFAULT_BLOCKED_COMMANDS,
     checkout(ctx: ToolContext): Checkout {
@@ -296,29 +351,7 @@ export function gitWorkspace(options: GitWorkspaceOptions): GitWorkspace {
       return { repo, home: join(dirname(repo), 'home'), shortName: basename(dirname(repo)) };
     },
     where: container ? ` (in the ticket's container, in ${CONTAINER_WORKDIR})` : '',
-    async run(checkout, command, run) {
-      if (!container) {
-        return execOnHost(command, { cwd: checkout.repo, env: hostEnv(checkout) }, run);
-      }
-      const name = containerName(checkout.shortName);
-      try {
-        return await execInContainer(dockerCli, name, command, run);
-      } catch (e) {
-        if (!(e instanceof DockerExecError)) throw e;
-        // The container stopped or is gone (a reboot, a person): bring it back, once.
-        log.warn('git workspace container not running; starting it', {
-          container: name,
-          error: e.message,
-        });
-        const record = join(dirname(checkout.repo), 'workspace.json');
-        await bringUp(
-          checkout.shortName,
-          JSON.parse(await readFile(record, 'utf8')) as Made,
-          run.signal,
-        );
-        return execInContainer(dockerCli, name, command, run);
-      }
-    },
+    run: (checkout, command, run) => runCommand(checkout, command, run),
   });
 
   /** A command's environment on the host: never this process's (it holds the secrets). */
@@ -343,6 +376,64 @@ export function gitWorkspace(options: GitWorkspaceOptions): GitWorkspace {
     tools,
     checkoutPath: (t) => join(ticketDir(t), 'repo'),
     branchName,
+
+    async checkout(ticket) {
+      const made = await madeOf(ticket);
+      if (!made) return undefined;
+      const { url, base, baseCommit, branch, startedFrom } = made;
+      return { url, base, baseCommit, branch, startedFrom };
+    },
+
+    push(ticket, { signal }) {
+      // Under the ticket's lock: a release can't remove the checkout halfway.
+      return lock(`ticket:${ticket.shortName}`, async () => {
+        const made = await madeOf(ticket);
+        if (!made) {
+          throw new GitPushError('no_checkout', `ticket ${ticket.id} has no checkout to push`);
+        }
+        const dir = ticketDir(ticket);
+        const checkout: Checkout = {
+          repo: join(dir, 'repo'),
+          home: join(dir, 'home'),
+          shortName: ticket.shortName,
+        };
+        // 1. In the workspace, where its commands run: any redirect in the checkout's .git
+        // reaches only what the workspace can see.
+        const bundled = await runCommand(
+          checkout,
+          [
+            'mkdir -p "$HOME/.fyllo"',
+            `rm -f "$HOME/${PUSH_BUNDLE}"`,
+            `git bundle create --quiet "$HOME/${PUSH_BUNDLE}" ${quote(`refs/heads/${made.branch}`)} ${quote(`^${made.baseCommit}`)}`,
+          ].join(' && '),
+          { timeoutMs: PUSH_BUNDLE_TIMEOUT_MS, signal, maxChars: 20_000 },
+        );
+        if (bundled.exitCode !== 0) {
+          if (/empty bundle/i.test(bundled.output)) {
+            throw new GitPushError(
+              'nothing_to_push',
+              `the branch ${made.branch} has no commits beyond ${made.base}; commit the changes first`,
+            );
+          }
+          throw new GitPushError(
+            'bundle',
+            `the workspace could not bundle ${made.branch}: ${bundled.output.trim().slice(-1000)}`,
+          );
+        }
+        // 2. Copied out with the file tools' checks, into a directory no container mounts.
+        const copy = join(dir, 'push.bundle');
+        try {
+          await copyBundle(checkout.home, copy);
+          // 3 and 4. Into the mirror, and from there to the repository.
+          return await lock(`mirror:${made.url}`, () =>
+            pushFromMirror(made, ticket.shortName, copy, signal),
+          );
+        } finally {
+          await rm(copy, { force: true });
+          await rm(join(checkout.home, PUSH_BUNDLE), { force: true }).catch(() => {});
+        }
+      });
+    },
 
     prepare(ticket, signal) {
       return lock(`ticket:${ticket.shortName}`, async () => {
@@ -421,6 +512,83 @@ export function gitWorkspace(options: GitWorkspaceOptions): GitWorkspace {
     },
   };
 
+  async function madeOf(ticket: Pick<TicketInfo, 'shortName'>): Promise<Made | undefined> {
+    try {
+      return JSON.parse(await readFile(join(ticketDir(ticket), 'workspace.json'), 'utf8')) as Made;
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+      throw e;
+    }
+  }
+
+  /** Fetches the bundle into a private ref of the mirror, then pushes it, fast-forward only. */
+  async function pushFromMirror(
+    made: Made,
+    shortName: string,
+    bundle: string,
+    signal: AbortSignal,
+  ): Promise<GitPushResult> {
+    const ap = await setup();
+    const mirror = join(mirrors, `${mirrorKey(made.url)}.git`);
+    const ref = `refs/fyllo/push/${shortName}`;
+    try {
+      await git(['bundle', 'verify', '--quiet', bundle], { cwd: mirror, signal });
+      await git(
+        [
+          '-c',
+          'transfer.fsckObjects=true',
+          '-c',
+          'fetch.fsckObjects=true',
+          'fetch',
+          '--quiet',
+          '--no-tags',
+          '--no-write-fetch-head',
+          bundle,
+          `+refs/heads/${made.branch}:${ref}`,
+        ],
+        { cwd: mirror, signal },
+      );
+    } catch (e) {
+      if (!(e instanceof GitError)) throw e;
+      throw new GitPushError('bundle', `the bundle was refused: ${e.stderr.trim().slice(-500)}`);
+    }
+    const commit = (
+      await git(['rev-parse', '--verify', `${ref}^{commit}`], { cwd: mirror })
+    ).trim();
+    const credentials = (await options.credentials?.(made.url)) ?? undefined;
+    let out: string;
+    try {
+      out = await git(['push', '--porcelain', 'origin', `${ref}:refs/heads/${made.branch}`], {
+        cwd: mirror,
+        signal,
+        credentials,
+        askpass: ap,
+      });
+    } catch (e) {
+      const rejected = e instanceof GitError ? porcelainOutcome(e.stdout) : undefined;
+      if (rejected?.flag === '!') {
+        if (/non-fast-forward|fetch first|stale info/.test(rejected.summary)) {
+          throw new GitPushError(
+            'not_fast_forward',
+            `the repository's ${made.branch} has commits this branch doesn't (${rejected.summary}); a forced push is not available`,
+          );
+        }
+        throw new GitPushError('rejected', `the repository refused the push: ${rejected.summary}`);
+      }
+      throw e;
+    }
+    const outcome = porcelainOutcome(out);
+    await git(['update-ref', `refs/heads/${made.branch}`, commit], { cwd: mirror });
+    log.info('git workspace pushed', { branch: made.branch, commit, outcome: outcome?.summary });
+    return {
+      url: made.url,
+      branch: made.branch,
+      commit,
+      created: outcome?.flag === '*',
+      upToDate: outcome?.flag === '=',
+    };
+  }
+
   async function removeLeftovers(shortName: string) {
     let names: string[];
     try {
@@ -433,6 +601,9 @@ export function gitWorkspace(options: GitWorkspaceOptions): GitWorkspace {
     }
   }
 }
+
+/** How long the workspace may take to bundle the branch. */
+const PUSH_BUNDLE_TIMEOUT_MS = 300_000;
 
 /** Exactly one of `file` (an absolute host path) and `repositoryFile` (inside the repository). */
 function checkCompose(compose: ContainerOptions['compose']): void {

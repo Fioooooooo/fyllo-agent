@@ -9,7 +9,7 @@ A tester opens a GitHub issue labelled `bug`. The system checks whether it is a 
 | Source | `@fyllo-agent/source-github`: a reconcile poll of the REST API, with webhooks as a nudge to poll one issue at once; see [The GitHub Source](#the-github-source). Issues in M2; pull requests, reviews and checks in M5 ([08](08-roadmap.md)) |
 | Gate | Allowlist: QA and dev accounts are `explicit` when they mention the agent, `inferred` otherwise; `dependabot[bot]` is `inferred`; everyone else `none` |
 | Workspace | `git` from `@fyllo-agent/workspace-git`: a checkout (a clone of a host-side mirror) on branch `fyllo/<short-name>` in a container per ticket, plus a docker compose project (one per ticket, on the container's network) to run the app and tests. No secrets. |
-| Host tools | `github_comment`, `github_push_branch`, `github_open_pr`, `github_update_pr`, `github_search_issues` |
+| Host tools | `github_comment`, `github_push_branch` (built on `GitWorkspace.push`, v0.26), `github_open_pr`, `github_update_pr`, `github_search_issues` |
 | Workspace tools | `workspace_list_files`, `workspace_read_file`, `workspace_search`, `workspace_write_file`, `workspace_edit_file`, `workspace_exec` (in the ticket's container; `git push`, `ssh`, `kubectl`, cloud CLIs blocked) |
 
 ## Threads and triggers
@@ -49,6 +49,7 @@ Checked against GitHub's REST API documentation on 2026-12-03 (API version `2026
 - **Sending:** one comment per message, with a hidden marker `<!-- fyllo:message:<id> -->`. Before posting, the Source looks for a comment by the agent with that marker, so a retry after a crash never posts twice (GitHub keeps HTML comments in the body). `404`/`410`: `gone`. `401`, `422`, and a `403` that isn't a rate limit: permanent. `429`, a rate-limited `403`, `5xx` and network errors: retry.
 - **Rate limits:** requests run one at a time, with at least 1 s between writes (GitHub's advice for secondary limits). On a rate limit the Source waits for `retry-after`, else for `x-ratelimit-reset`, else at least a minute.
 - **Auth:** a token (fine-grained PAT, or a bot account's token), or a GitHub App: an RS256 JWT (`iss` = client id or app id, `iat` 60 s in the past, `exp` within 10 min) exchanged for an installation token (1 hour, refreshed 5 min before `expires_at`). No SDK: `fetch` and `node:crypto`.
+- **Git credentials (v0.26):** `gitCredentials(url)` for `gitWorkspace({ credentials })`: for an HTTPS URL of a watched repository on the Source's GitHub host (`github.com` for `api.github.com`, the same host for GitHub Enterprise Server's `/api/v3`), `{ username: 'x-access-token', password }` with the token, or a fresh installation token for a GitHub App; `undefined` for anything else. Pushing needs the token or App to have `contents: write`.
 - **Webhooks:** `webhook({ headers, body })` checks `X-Hub-Signature-256` (HMAC-SHA256 of the raw body, compared in constant time) and nudges a sync for `issues` and `issue_comment` deliveries of configured repositories. Unsigned deliveries are refused when a secret is configured; with no secret configured, webhooks are refused.
 
 **Decision (v0.25): resources.** The Source implements `read` and `threadOf` ([02](02-spi.md#source)) for an issue of a configured repository; every ref belongs to the Thread `<src>:<owner>/<repo>#<n>`:

@@ -71,6 +71,25 @@ Options of `githubSource`:
 
 `start()` fails when the credentials are wrong (for example `GitHub 401: Bad credentials`); a network failure only delays the first poll.
 
+### Giving a git workspace the agent's credentials
+
+A `gitWorkspace` from `@fyllo-agent/workspace-git` fetches the repository into a host-side mirror and pushes tickets' branches from there. Give it the Source's credentials, so it uses the agent's own identity and nothing is stored on disk:
+
+```ts
+import { githubSource } from '@fyllo-agent/source-github';
+import { gitWorkspace } from '@fyllo-agent/workspace-git';
+
+const github = githubSource({ repos: ['acme/shop'], auth: { token: process.env.FYLLO_GITHUB_TOKEN ?? '' } });
+const git = gitWorkspace({
+  root: '/var/lib/my-app/workspaces',
+  repository: 'https://github.com/acme/shop.git',
+  isolation: { container: { image: 'my-app-dev:latest' } },
+  credentials: (url) => github.gitCredentials(url),   // only for the watched repositories
+});
+```
+
+For pushing, the token or the App needs **Contents: read and write** on the repository; fetching needs read.
+
 ## 3. What reaches your playbooks
 
 On its first start the Source records the time (or `backfillSince`) per repository. Nothing created before it ever becomes a Trigger, so starting the agent on an old repository doesn't replay its history. After that, it polls every `pollIntervalMs` and keeps its cursor in the store, so a restart picks up what happened while it was down.
