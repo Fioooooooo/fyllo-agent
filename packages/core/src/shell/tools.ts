@@ -16,6 +16,7 @@ import { documentProblem } from '../spi/codec.js';
 import type { Logger } from '../spi/logger.js';
 import type { JsonSchema, ToolBinding, ToolResult } from '../spi/runtime.js';
 import type { SecretResolver } from '../spi/secrets.js';
+import type { PageRequest, ReadPage } from '../spi/source.js';
 import type { StandardSchemaV1 } from '../spi/standard-schema.js';
 import type { ToolDefinition } from '../spi/tools.js';
 import type { WorkspaceHandle, WorkspaceProvider } from '../spi/workspace.js';
@@ -198,6 +199,10 @@ export interface BindOptions {
   secrets: SecretResolver;
   /** `ToolContext.workspace`: the ticket's prepared workspace, if its playbook has one. */
   workspace?: WorkspaceHandle;
+  /** `ToolContext.sources`, with the call's signal. */
+  sources: {
+    read(resource: string, page: PageRequest | undefined, signal: AbortSignal): Promise<ReadPage>;
+  };
   /** Applied to what is stored and what the model sees. */
   redactor: Redactor;
 }
@@ -300,12 +305,14 @@ export function bindTool(tool: PreparedTool, options: BindOptions): ToolBinding 
       // No unrecorded side effects: if the ledger can't record the call, it doesn't run.
       const n = await options.ledger.start(definition.name, args, risk);
       let output: ToolResult;
+      const signal = call?.signal ?? new AbortController().signal;
       try {
         output = await definition.invoke(validated.value, {
           ticket: await options.ticket(),
-          signal: call?.signal ?? new AbortController().signal,
+          signal,
           log,
           secrets: options.secrets,
+          sources: { read: (resource, page) => options.sources.read(resource, page, signal) },
           ...(options.workspace ? { workspace: options.workspace } : {}),
         });
       } catch (error) {

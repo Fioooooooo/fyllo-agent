@@ -3,6 +3,7 @@ import type { TicketInfo } from '../domain/ticket.js';
 import type { Logger } from './logger.js';
 import type { JsonSchema, ToolResult } from './runtime.js';
 import type { SecretResolver } from './secrets.js';
+import type { PageRequest, ReadPage } from './source.js';
 import type { StandardJSONSchemaV1, StandardSchemaV1 } from './standard-schema.js';
 import type { WorkspaceHandle } from './workspace.js';
 
@@ -49,6 +50,12 @@ export interface ToolContext {
    * tool shouldn't rely on that.
    */
   secrets: SecretResolver;
+  /**
+   * Reads `source/<id>/<ref>` with the worker's scope: only refs of the ticket's Threads, the
+   * page redacted and capped, like the worker's `read`. A tool that needs more calls its
+   * system itself.
+   */
+  sources: { read(resource: string, page?: PageRequest): Promise<ReadPage> };
 }
 
 /** One problem with a tool's arguments, as `toolInput`'s `validate` reports it. */

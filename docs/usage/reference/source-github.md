@@ -57,6 +57,8 @@ GitHub records a `labeled` event also for labels chosen when an issue is created
 
 **`send(message)`.** `message.to.target` must be `owner/repo#number`. Posts `text` plus `\n\n<!-- fyllo:message:<message.id> -->` as a comment, unless a comment by the agent with that marker exists (then returns its id). Results: `{ ok: true, messageId: '<comment id>' }`; `404`/`410` → `{ ok: false, retry: false, gone: true }`; `429`, a rate-limited `403`, `5xx` or a network error → `retry: true`; other errors (`401`, `422`, a `403` such as a locked issue) → `retry: false`.
 
+**`read(ref, page, { signal })` and `threadOf(ref)`.** Refs: `owner/repo#<n>` (the issue), `owner/repo#<n>/comments`, `owner/repo#<n>/comment/<id>`; `threadOf` gives `<id>:owner/repo#<n>` for a watched repository (in the configured spelling, case aside) and `undefined` for anything else. The issue: `GET /repos/<repo>/issues/<n>`. The comments: that request for the count, then `GET /repos/<repo>/issues/<n>/comments?per_page=100&page=<p>` for the one or two pages holding the window. One comment: `GET /repos/<repo>/issues/comments/<id>`, `null` unless its `issue_url` is issue `<n>`. `404`/`410` → `null`; other failures throw a `GitHubError`. Pages follow the core's `read` defaults; see [Connecting GitHub](../connecting-github.md#3-what-reaches-your-playbooks) for what they contain.
+
 **`webhook(request)`.** Checks `X-Hub-Signature-256` against the raw body (constant time). `ping` → `200`. `issues` and `issue_comment` deliveries for a watched repository and a non-PR issue → `202 accepted`, and the Source syncs that issue in the background. Other events and repositories → `202 ignored`. Bad or missing signature → `401`; no `webhookSecret` → `404`; payload without an issue → `400`; Source stopped → `503`.
 
 ### `verifySignature(secret, body, header): boolean`
@@ -97,12 +99,16 @@ interface FakeGitHub {
   unlabel(repo: string, number: number, label: string, actor?: string): void;
   close(repo: string, number: number, actor?: string): void;
   reopen(repo: string, number: number, actor?: string): void;
+  editIssue(repo: string, number: number, change: { title?: string; body?: string }): void;   // no event, like GitHub
+  assign(repo: string, number: number, login: string): void;
   editComment(repo: string, id: number, body: string): void;
   issue(repo: string, number: number): GhIssue | undefined;
   comments(repo: string, number: number): GhComment[];
   fail(failure: { method?: string; path?: RegExp | string; status: number; headers?: Record<string, string>; message?: string; times?: number }): void;
 }
 ```
+
+Besides the endpoints the poll uses, the fake serves `GET /repos/<repo>/issues/<n>` (with `comments`, the count, and `assignees`) and `GET /repos/<repo>/issues/comments/<id>`.
 
 Users are created on first use (`author` defaults to `qa1`). Like GitHub, `openIssue` with `labels` also records a `labeled` event per label, by the author. Comments posted through the API are authored by `tokenUser`, or by `<slug>[bot]` with App auth.
 

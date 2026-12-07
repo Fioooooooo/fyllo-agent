@@ -85,6 +85,8 @@ interface ToolContext {
   signal: AbortSignal;     // aborts when the turn is interrupted or the session closes
   log: Logger;             // the framework's logger
   secrets: SecretResolver; // get(name): the application's secrets; see Secrets
+  workspace?: WorkspaceHandle;   // the ticket's prepared workspace; see Workspaces
+  sources: { read(resource: string, page?: PageRequest): Promise<ReadPage> };   // see below
 }
 
 interface ToolResult {
@@ -99,6 +101,7 @@ Type the definition with the schema's **output** type (`ToolDefinition<z.output<
 - **`description`** is all the model knows about when and how to use the tool. Say what it does, what it returns, and any constraint the schema can't express (see below).
 - **`invoke`** gets the validated arguments. Return `{ text }`. For an expected failure the model can act on (not found, a conflict, a precondition), return `{ text, isError: true }`. Throw only for unexpected failures; the model then sees `The tool failed: <message>`.
 - **Pass `ctx.signal`** to `fetch`, child processes and anything else that can take long, so an interrupted turn stops the tool.
+- **`ctx.sources.read('source/<sourceId>/<ref>', { offset?, limit? })`** reads through a Source exactly as the worker's `read` tool does: only refs of the ticket's own threads, the page redacted and capped; anything else is `{ error: 'not_found' }`, and a failing Source `{ error: 'unavailable' }`. Use it to work on the ticket's own issue or conversation. A tool that needs anything wider (a search across a repository, say) calls its system with its own client.
 - **`data`** is kept in the tool call ledger when it is JSON values and Dates; anything else is left out, with a warning in the log.
 - **A tool doesn't produce evidence.** Evidence names belong to a playbook (`test_output`), and a tool can't know which of its results is which. The worker attaches evidence with `report`, usually quoting what a tool returned.
 

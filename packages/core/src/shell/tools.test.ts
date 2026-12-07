@@ -74,6 +74,9 @@ function bind(
     actions: () => actions,
     log: silentLogger,
     secrets,
+    sources: {
+      read: async (resource: string) => ({ resource, error: 'not_found' as const, message: '' }),
+    },
     redactor,
   });
 }

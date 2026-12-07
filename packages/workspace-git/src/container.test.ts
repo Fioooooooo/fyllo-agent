@@ -180,7 +180,16 @@ describe.skipIf(!LIVE)('containers (live: FYLLO_DOCKER=1)', () => {
     const v = await tool.input['~standard'].validate(args);
     if (v.issues) throw new Error(JSON.stringify(v.issues));
     const handle = await ws.prepare(t, new AbortController().signal);
-    const ctx: ToolContext = { ticket: t, workspace: handle, signal, log: silentLogger, secrets };
+    const ctx: ToolContext = {
+      ticket: t,
+      workspace: handle,
+      signal,
+      log: silentLogger,
+      secrets,
+      sources: {
+        read: async (resource: string) => ({ resource, error: 'not_found' as const, message: '' }),
+      },
+    };
     return tool.invoke(v.value, ctx);
   }
 
@@ -399,6 +408,9 @@ describe.skipIf(!LIVE)('docker compose (live: FYLLO_DOCKER=1)', () => {
       signal: new AbortController().signal,
       log: silentLogger,
       secrets: { get: async () => '' },
+      sources: {
+        read: async (resource: string) => ({ resource, error: 'not_found' as const, message: '' }),
+      },
     };
     return (await tool.invoke({ command, timeoutSeconds: 60 }, ctx)).text;
   }

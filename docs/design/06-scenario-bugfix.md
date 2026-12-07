@@ -51,6 +51,16 @@ Checked against GitHub's REST API documentation on 2026-12-03 (API version `2026
 - **Auth:** a token (fine-grained PAT, or a bot account's token), or a GitHub App: an RS256 JWT (`iss` = client id or app id, `iat` 60 s in the past, `exp` within 10 min) exchanged for an installation token (1 hour, refreshed 5 min before `expires_at`). No SDK: `fetch` and `node:crypto`.
 - **Webhooks:** `webhook({ headers, body })` checks `X-Hub-Signature-256` (HMAC-SHA256 of the raw body, compared in constant time) and nudges a sync for `issues` and `issue_comment` deliveries of configured repositories. Unsigned deliveries are refused when a secret is configured; with no secret configured, webhooks are refused.
 
+**Decision (v0.25): resources.** The Source implements `read` and `threadOf` ([02](02-spi.md#source)) for an issue of a configured repository; every ref belongs to the Thread `<src>:<owner>/<repo>#<n>`:
+
+| Ref | Page | From |
+|---|---|---|
+| `<owner>/<repo>#<n>` | text: a header (number, title, state, `stateReason`, labels, assignees, author, created, updated, comments, url, and the pointer to the comments), a blank line, the body | `GET /repos/<owner>/<repo>/issues/<n>` |
+| `<owner>/<repo>#<n>/comments` | items: every comment in time order, the latest 20 without `offset`; each a preview with its `read` pointer | the issue's `comments` count, then `GET …/issues/<n>/comments?per_page=100&page=…` (one or two pages) |
+| `<owner>/<repo>#<n>/comment/<id>` | text: a header (id, author, created, updated, url), a blank line, the body | `GET /repos/<owner>/<repo>/issues/comments/<id>`, `null` unless its `issue_url` is issue `<n>` |
+
+They show the issue as it is now: GitHub records no event for an edited body or comment, and comments made before the Source's baseline never became Triggers. A `404` or `410` is `null`; other failures throw like the poll's.
+
 **Labels set at creation (checked against github.com, 2026-12-03, v0.14):** GitHub records a `labeled` issue event for every label chosen when an issue is created, from the web form and from the API alike (about 2 s after `created_at`). So `issue.labeled` alone tells a playbook that an issue got a label, once per label, whether it was set at creation or later. `issue.opened`'s `data.labels` are the labels when the Source fetched the issue and may already include them; a playbook that starts on both would count every new labelled issue twice. The `bugfix` playbook therefore starts on `issue.labeled` only.
 
 ## Playbook

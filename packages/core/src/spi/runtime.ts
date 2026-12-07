@@ -1,5 +1,4 @@
 import type { Disposable } from '../domain/common.js';
-import type { EvidenceInput } from '../domain/ticket.js';
 import type { WorkspaceHandle } from './workspace.js';
 
 /**
@@ -151,5 +150,4 @@ export interface ToolResult {
   /** The model sees the result as a tool error, e.g. invalid arguments or "file not found". */
   isError?: boolean;
   data?: unknown;
-  evidence?: EvidenceInput[];
 }

@@ -99,7 +99,7 @@ What the engine does for you:
 
 Write `prompt.team` as Markdown that starts with its own heading, for example `# Team`. Keep it short and stable: changing it invalidates the prompt cache of every new session.
 
-Cards and Inputs cut text longer than 2,000 characters and add a `read` pointer to the whole text (`trigger/<id>`). The card always has pointers for the ticket (`ticket/<id>`), each thread (`thread/<ref>`) and each piece of evidence (`ticket/<id>/evidence/<name>`, previewed in 200 characters).
+Cards and Inputs cut text longer than 2,000 characters and add a `read` pointer to the whole text (`trigger/<id>`). The card always has pointers for the ticket (`ticket/<id>`), each thread (`thread/<ref>`) and each piece of evidence (`ticket/<id>/evidence/<name>`, previewed in 200 characters). A thread whose Source implements `read` also gets a `source` pointer (`source/<sourceId>/<key>`, where `<key>` is the thread ref without `<sourceId>:`): the thread's object as the Source holds it now.
 
 **Protocol tools.** Every worker session has these tools, built into the framework. You don't register them, and you can't replace them:
 
@@ -135,10 +135,11 @@ A worker can't hand back its ticket's origin (it reports `dropped` instead), an 
 | `ticket/<id>/tool/<n>` | A host tool call: its number, tool, risk, outcome, time, duration, raw arguments and issues as JSON, a blank line, then the whole result text (at most 1,000,000 characters are kept; a cut result says so) |
 | `trigger/<id>` | A Trigger's fields as JSON, a blank line, then its whole text. Only the origin, Triggers delivered to the ticket, and Triggers on the ticket's threads. |
 | `thread/<ref>` | The messages on one of the ticket's threads, in time order: `{ offset, total, items: [{ id, at, from, kind, text, read? }], next? }`. Texts over 300 characters are cut, with a `read` pointer. Without `offset`, the latest page. |
+| `source/<sourceId>/<ref>` | What the Source's `read` returns for `<ref>`, a text page or an items page as above. Only refs whose `threadOf` is one of the ticket's threads; the Source isn't asked about any other ref. A Source that throws gives `{ error: 'unavailable', message }`. See [`Source`](#source). |
 
 Text comes in pages of `limit` characters (default 8,000, at most 20,000) as `{ resource, offset, total, text, next? }`, and threads in pages of `limit` messages (default 20, at most 50). Pass `next` as the next `offset`. Anything outside the ticket's world returns `{ error: 'not_found' }`, the same as something that doesn't exist, so a worker can't probe for other tickets. An unknown resource or bad arguments return `{ error: 'invalid', message }`.
 
-> **Current limits (M2):** no router yet (Triggers that need one wait on their Thread, and the parked `router_relay` effect reports `health: error`). `read` can't read through a Source yet.
+> **Current limits (M3):** no router yet (Triggers that need one wait on their Thread, and the parked `router_relay` effect reports `health: error`).
 
 ## Domain types
 
@@ -257,6 +258,8 @@ interface ToolContext {
   signal: AbortSignal;
   log: Logger;
   secrets: SecretResolver;
+  // 'source/<id>/<ref>' with the worker's scope: the same page the worker's `read` gets
+  sources: { read(resource: string, page?: PageRequest): Promise<ReadPage> };
 }
 interface ToolResult {
   text: string;
@@ -328,6 +331,9 @@ interface Source {
   start(ctx: SourceContext): Promise<void>;
   stop(): Promise<void>;
   send(msg: OutboundMessage): Promise<SendResult>;   // must be idempotent on msg.id
+  // Optional, together: what workers read as 'source/<id>/<ref>'
+  read?(ref: ResourceRef, page: PageRequest, options: { signal: AbortSignal }): Promise<ResourcePage | null>;
+  threadOf?(ref: ResourceRef): ThreadRef | undefined;   // no I/O
 }
 
 interface SourceContext {
@@ -345,6 +351,16 @@ interface OutboundMessage { id: string; to: ChannelAddress; text: string; ticket
 type SendResult =
   | { ok: true; messageId: string }
   | { ok: false; retry: boolean; gone?: boolean; reason: string };
+
+type ResourceRef = string;                            // yours, e.g. 'room-1' or 'room-1/msg-9'
+interface PageRequest { offset?: number; limit?: number }   // as the worker asked
+type ResourcePage = TextPage | ItemsPage;
+interface TextPage { offset: number; total: number; text: string; next?: number }
+interface ItemsPage { offset: number; total: number; items: ResourceItem[]; next?: number }
+interface ResourceItem { id?: string; at?: Date; from?: string; kind?: string; text: string; read?: string }
+type ReadPage =                                       // what `read` answers, with the resource
+  | ({ resource: string } & ResourcePage)
+  | { resource: string; error: 'not_found' | 'invalid' | 'unavailable'; message: string };
 ```
 
 Rules:
@@ -357,6 +373,32 @@ Rules:
 6. Return `{ ok: false, retry: true }` for temporary send failures and `retry: false` for permanent ones. Set `gone: true` when the destination no longer exists (deleted, archived, locked); it is never retried.
 7. Keep what you need across restarts, such as a polling cursor, in `ctx.state`. It is stored in the Store under your Source's id, so two Source instances never see each other's keys, and a standby engine that takes over continues from the same cursor. Each call is its own transaction.
 8. Make `send` idempotent on `msg.id`. The framework may call `send` again with the same message after a crash between your `send` returning and the framework recording it. If your system has no idempotency key, look for the message before posting, e.g. a hidden marker containing `msg.id` in the comment body. Then a message is never posted twice, even across a crash.
+9. If workers should read your system's content, implement `read` and `threadOf` together (`createFramework` refuses one without the other). See below.
+
+**Reading through a Source.** A worker reads `source/<sourceId>/<ref>` with its `read` tool, and a host tool with `ctx.sources.read(resource, page?)`. Both are limited to the ticket's own world, like every other `read`:
+
+- `threadOf(ref)` says which Thread a ref belongs to, from the ref alone, with no request. The framework calls `read` only when that Thread is one of the ticket's threads (owned, or followed for context). Any other ref returns `not_found` and never reaches your Source.
+- The ref equal to a Thread's key (the thread ref without `<sourceId>:`) must name that Thread's own object: for thread `chat:room-1`, ref `room-1` is the room. The framework puts that pointer in the card and in `ticket/<id>`.
+- Return `null` when the ref names nothing, and also when the object exists but isn't part of that Thread (a message id from another room). The framework answers `not_found`.
+- Apply `read`'s defaults: `READ_TEXT_LIMIT` (8,000) characters from `offset` for text, with `textPage(text, page)` doing it for a whole text; the latest `READ_ITEMS_LIMIT` (20) items when there is no `offset`, at most `READ_ITEMS_MAX` (50). Cut an item's `text` with `itemPreview(text)` (`READ_ITEM_PREVIEW_CHARS`, 300, then `… (<length> chars)`) and give it a full `read` pointer (`source/<sourceId>/<ref>`) to the whole item.
+- Throw on failures (network, rate limit). The worker gets `{ error: 'unavailable', message }` and can try later; its turn goes on. Pass `options.signal` to your requests: it aborts when the turn is interrupted.
+- The framework checks the page's shape (a bad page is `unavailable`), redacts it, then caps it at 20,000 characters, 50 items and 300 characters per item (a text `itemPreview` cut is kept as it is). `offset`, `total` and `next` stay your numbers.
+
+```ts
+import { textPage, type ResourcePage, type Source, type ThreadRef } from '@fyllo-agent/core';
+
+// Inside your Source object: refs are '<room>' (the room's topic now) and '<room>/<message id>'.
+const reading: Pick<Source, 'read' | 'threadOf'> = {
+  threadOf: (ref) => (/^[\w-]+(\/[\w-]+)?$/.test(ref) ? (`chat:${ref.split('/')[0]}` as ThreadRef) : undefined),
+  async read(ref, page, { signal }): Promise<ResourcePage | null> {
+    const [room, message] = ref.split('/');
+    if (!message) return textPage(await api.topic(room, { signal }), page);
+    const found = await api.message(message, { signal });
+    if (!found || found.room !== room) return null;   // not part of this Thread
+    return textPage(`${found.author}: ${found.text}`, page);
+  },
+};
+```
 
 ### `AgentRuntime`
 

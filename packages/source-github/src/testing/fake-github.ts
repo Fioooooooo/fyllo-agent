@@ -56,6 +56,10 @@ export interface FakeGitHub {
   unlabel(repo: string, number: number, label: string, actor?: string): void;
   close(repo: string, number: number, actor?: string): void;
   reopen(repo: string, number: number, actor?: string): void;
+  /** Edits an issue's title or body (bumps `updated_at`; GitHub records no event for it). */
+  editIssue(repo: string, number: number, change: { title?: string; body?: string }): void;
+  /** Assigns the issue to `login`. */
+  assign(repo: string, number: number, login: string): void;
   /** Edits a comment's body (bumps `updated_at` of the comment and the issue). */
   editComment(repo: string, id: number, body: string): void;
   issue(repo: string, number: number): GhIssue | undefined;
@@ -149,6 +153,8 @@ export function fakeGitHub(options: FakeGitHubOptions = {}): FakeGitHub {
         labels: (i.labels ?? []).map((n) => ({ name: n })),
         state: 'open',
         state_reason: null,
+        comments: 0,
+        assignees: [],
         html_url: `https://github.test/${name}/${i.pullRequest ? 'pull' : 'issues'}/${number}`,
         created_at: iso(),
         updated_at: iso(),
@@ -177,8 +183,22 @@ export function fakeGitHub(options: FakeGitHubOptions = {}): FakeGitHub {
         created_at: iso(),
         updated_at: iso(),
       });
+      issue.comments = (issue.comments ?? 0) + 1;
       touch(issue);
       return id;
+    },
+
+    editIssue(name, number, change) {
+      const issue = mustIssue(name, number);
+      if (change.title !== undefined) issue.title = change.title;
+      if (change.body !== undefined) issue.body = change.body;
+      touch(issue);
+    },
+
+    assign(name, number, login) {
+      const issue = mustIssue(name, number);
+      issue.assignees = [...(issue.assignees ?? []), user(login)];
+      addEvent(name, number, 'assigned', login);
     },
 
     label(name, number, label, actor = 'qa1') {
@@ -302,6 +322,11 @@ export function fakeGitHub(options: FakeGitHubOptions = {}): FakeGitHub {
         list.sort((a, b) => cmp(a[key], b[key]) || a.number - b.number);
         if ((query.direction ?? 'desc') === 'desc') list.reverse();
         return page(u, list, headers);
+      }
+      m = /^\/repos\/([^/]+\/[^/]+)\/issues\/comments\/(\d+)$/.exec(path);
+      if (method === 'GET' && m) {
+        const c = repos.get(m[1] as string)?.comments.get(Number(m[2]));
+        return c ? json(200, strip(c)) : json(404, { message: 'Not Found' });
       }
       m = /^\/repos\/([^/]+\/[^/]+)\/issues\/(\d+)$/.exec(path);
       if (method === 'GET' && m) {

@@ -19,6 +19,9 @@ export interface GhIssue {
   html_url: string;
   created_at: string;
   updated_at: string;
+  /** How many comments the issue has. */
+  comments?: number;
+  assignees?: GhUser[] | null;
   /** Present on pull requests, which the issues API lists too. */
   pull_request?: unknown;
 }

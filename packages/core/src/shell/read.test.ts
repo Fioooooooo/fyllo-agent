@@ -1,10 +1,23 @@
 import { describe, expect, test } from 'vitest';
 import { emptyState, receiveCmd, run } from '../__tests__/fixtures.js';
 import type { State } from '../core/state.js';
-import type { TriggerId } from '../domain/common.js';
+import type { SourceId, ThreadRef, TriggerId } from '../domain/common.js';
 import type { Ticket } from '../domain/ticket.js';
 import type { ToolCall } from '../domain/tool-call.js';
-import { READ_ITEMS_LIMIT, type ReadPage, type ReadScope, readTool, resolveRead } from './read.js';
+import { silentLogger } from '../spi/logger.js';
+import type { PageRequest, ResourcePage, Source } from '../spi/source.js';
+import {
+  itemPreview,
+  READ_ITEMS_LIMIT,
+  type ReadPage,
+  type ReadScope,
+  readTool,
+  resolveRead,
+  resolveSourceRead,
+  type SourceReadScope,
+  textPage,
+} from './read.js';
+import { createRedactor } from './redact.js';
 
 /** alice starts a ticket on chat:general, then writes 25 more lines there; one line elsewhere. */
 function world() {
@@ -219,5 +232,201 @@ describe('read: tool calls', () => {
         { n: 2, tool: 'logs_tail', outcome: 'running', read: 'ticket/id-1/tool/2' },
       ],
     });
+  });
+});
+
+/** A Source whose refs are `<thread key>` or `<thread key>/<item>`; records every `read`. */
+function readableSource(
+  answer: (ref: string, page: PageRequest) => Promise<ResourcePage | null> | ResourcePage | null,
+) {
+  const reads: { ref: string; page: PageRequest }[] = [];
+  const source: Source = {
+    id: 'chat',
+    kind: 'chat',
+    async start() {},
+    async stop() {},
+    async send() {
+      return { ok: true, messageId: 'm' };
+    },
+    threadOf: (ref) => `chat:${ref.split('/')[0]}` as ThreadRef,
+    async read(ref, page) {
+      reads.push({ ref, page });
+      return answer(ref, page);
+    },
+  };
+  return { source, reads };
+}
+
+function sourceScope(source: Source, threads: ThreadRef[] = ['chat:general' as ThreadRef]) {
+  const redactor = createRedactor({ values: ['sk-secret-value-1234'] });
+  const scope: SourceReadScope = {
+    sources: new Map<SourceId, Source>([[source.id, source]]),
+    threads: async () => threads,
+    redact: (v) => redactor.deep(v),
+    log: silentLogger,
+  };
+  return scope;
+}
+
+const readSource = (scope: SourceReadScope, resource: string, more: PageRequest = {}) =>
+  resolveSourceRead(scope, { resource, ...more }, new AbortController().signal) as Promise<
+    Record<string, unknown> & ReadPage
+  >;
+
+describe('read through a Source', () => {
+  test("a ref of the ticket's Thread is read, with the page as asked", async () => {
+    const { source, reads } = readableSource((_, page) => textPage('the issue now', page));
+    const scope = sourceScope(source);
+    expect(await readSource(scope, 'source/chat/general', { offset: 4, limit: 5 })).toEqual({
+      resource: 'source/chat/general',
+      offset: 4,
+      total: 13,
+      text: 'issue',
+      next: 9,
+    });
+    expect(reads).toEqual([{ ref: 'general', page: { offset: 4, limit: 5 } }]);
+  });
+
+  test('another Thread, an unknown Source, a Source without read: not found, no request', async () => {
+    const { source, reads } = readableSource(() => textPage('x'));
+    const scope = sourceScope(source);
+    for (const resource of ['source/chat/random', 'source/chat/random/7', 'source/mail/general']) {
+      expect(await readSource(scope, resource)).toMatchObject({ resource, error: 'not_found' });
+    }
+    const { read: _read, ...noRead } = source;
+    expect(await readSource(sourceScope(noRead), 'source/chat/general')).toMatchObject({
+      error: 'not_found',
+    });
+    const throwing = {
+      ...source,
+      threadOf: () => {
+        throw new Error('bad ref');
+      },
+    };
+    expect(await readSource(sourceScope(throwing), 'source/chat/general')).toMatchObject({
+      error: 'not_found',
+    });
+    expect(reads).toEqual([]);
+  });
+
+  test('null from the Source is not found; a malformed resource is invalid', async () => {
+    const { source } = readableSource(() => null);
+    const scope = sourceScope(source);
+    expect(await readSource(scope, 'source/chat/general/9')).toMatchObject({ error: 'not_found' });
+    for (const resource of ['source/chat', 'source/chat/', 'source//general']) {
+      expect(await readSource(scope, resource)).toMatchObject({ error: 'invalid' });
+    }
+  });
+
+  test('a Source that throws or returns a bad page: unavailable, the message redacted', async () => {
+    const failing = readableSource(() => {
+      throw new Error('rate limited for sk-secret-value-1234');
+    }).source;
+    expect(await readSource(sourceScope(failing), 'source/chat/general')).toEqual({
+      resource: 'source/chat/general',
+      error: 'unavailable',
+      message: "The Source 'chat' could not be read: rate limited for [REDACTED]. Try again later.",
+    });
+    for (const bad of [
+      { text: 'x' },
+      { offset: 0, total: 1 },
+      { offset: 0, total: 1, items: [{}] },
+    ]) {
+      const { source } = readableSource(() => bad as unknown as ResourcePage);
+      expect(await readSource(sourceScope(source), 'source/chat/general')).toMatchObject({
+        error: 'unavailable',
+        message: "The Source 'chat' returned an invalid page.",
+      });
+    }
+  });
+
+  test('the page is redacted, then capped: text, item count and item previews', async () => {
+    const secret = 'sk-secret-value-1234';
+    const long = readableSource(() => ({
+      offset: 0,
+      total: 30_000,
+      text: `${secret}${'a'.repeat(29_980)}`,
+    }));
+    const page = await readSource(sourceScope(long.source), 'source/chat/general');
+    expect(String(page.text).startsWith('[REDACTED]aaa')).toBe(true);
+    expect(String(page.text)).toHaveLength(20_000);
+    expect(page.next).toBe(20_000);
+
+    const at = new Date('2026-01-01T00:00:00Z');
+    const items = Array.from({ length: 60 }, (_, i) => ({
+      id: `c${i}`,
+      at,
+      text: i === 0 ? `${secret} ${'b'.repeat(400)}` : `comment ${i}`,
+      read: `source/chat/general/c${i}`,
+      extra: 'dropped',
+    }));
+    const list = readableSource(() => ({ offset: 0, total: 60, items }));
+    const listed = await readSource(sourceScope(list.source), 'source/chat/general/comments');
+    const shown = listed.items as Record<string, unknown>[];
+    expect(shown).toHaveLength(50);
+    expect(listed.next).toBe(50);
+    expect(shown[1]).toEqual({ id: 'c1', at, text: 'comment 1', read: 'source/chat/general/c1' });
+    expect(String(shown[0]?.text)).toMatch(/^\[REDACTED\] b+… \(411 chars\)$/);
+  });
+
+  test("a preview the Source cut with itemPreview is kept as it is; a longer one isn't", async () => {
+    const already = itemPreview('c'.repeat(400));
+    const faked = `${'d'.repeat(350)}… (999 chars)`;
+    const { source } = readableSource(() => ({
+      offset: 0,
+      total: 2,
+      items: [{ text: already }, { text: faked }],
+    }));
+    const page = await readSource(sourceScope(source), 'source/chat/general');
+    const [first, second] = page.items as { text: string }[];
+    expect(first?.text).toBe(`${'c'.repeat(300)}… (400 chars)`);
+    expect(second?.text).toBe(itemPreview(faked));
+  });
+
+  test('the read tool routes source pointers, and without Sources they are not found', async () => {
+    const { source } = readableSource(() => textPage('now'));
+    const scope = sourceScope(source);
+    const withSource = readTool(
+      async () => ({ resource: '', error: 'invalid', message: 'not here' }),
+      (request, signal) => resolveSourceRead(scope, request, signal),
+    );
+    expect((await withSource.invoke({ resource: 'source/chat/general' })).data).toMatchObject({
+      text: 'now',
+    });
+    const without = readTool(async () => ({ resource: '', error: 'invalid', message: 'no' }));
+    expect((await without.invoke({ resource: 'source/chat/general' })).data).toMatchObject({
+      error: 'not_found',
+    });
+  });
+
+  test("the ticket shows each Thread's source pointer when its Source reads", async () => {
+    const { state } = world();
+    const scope: ReadScope = {
+      ...scopeOf(state),
+      sourcePointer: (t) => (t === 'chat:general' ? 'source/chat/general' : undefined),
+    };
+    expect(JSON.parse(String((await read(scope, 'ticket/id-1')).text)).threads).toEqual([
+      {
+        thread: 'chat:general',
+        kind: 'owner',
+        read: 'thread/chat:general',
+        source: 'source/chat/general',
+      },
+    ]);
+  });
+});
+
+describe('textPage', () => {
+  test("read's defaults and limits", () => {
+    const text = 'x'.repeat(25_000);
+    expect(textPage(text)).toMatchObject({ offset: 0, total: 25_000, next: 8000 });
+    expect(textPage(text).text).toHaveLength(8000);
+    expect(textPage(text, { limit: 99_999 }).text).toHaveLength(20_000);
+    expect(textPage(text, { offset: 24_000 })).toEqual({
+      offset: 24_000,
+      total: 25_000,
+      text: 'x'.repeat(1000),
+    });
+    expect(textPage('', {})).toEqual({ offset: 0, total: 0, text: '' });
   });
 });

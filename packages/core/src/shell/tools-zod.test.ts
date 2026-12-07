@@ -59,6 +59,9 @@ function bound(tool: ToolDefinition) {
       actions: () => actions,
       log: silentLogger,
       secrets: secretsFor({}, createRedactor()),
+      sources: {
+        read: async (resource: string) => ({ resource, error: 'not_found' as const, message: '' }),
+      },
       redactor: createRedactor(),
     }),
   };

@@ -106,7 +106,9 @@ interface Source {
   send(msg: OutboundMessage): Promise<SendResult>;
 
   /** Optional: lazy access to long content (full issue, thread history, attachments). */
-  read?(ref: ResourceRef, page: PageRequest): Promise<ResourcePage>;
+  read?(ref: ResourceRef, page: PageRequest, options: { signal: AbortSignal }): Promise<ResourcePage | null>;
+  /** Required with `read`: the Thread a ref belongs to, without I/O; undefined when none. */
+  threadOf?(ref: ResourceRef): ThreadRef | undefined;
 
   /** Optional: start or stop watching a thread that normal intake would not cover. */
   follow?(thread: ThreadRef): Promise<void>;
@@ -157,6 +159,28 @@ type SendResult =
 ```
 
 ```ts
+/** Source-defined, e.g. 'org/repo#123', 'org/repo#123/comment/456'. Read as `source/<sourceId>/<ref>`. */
+type ResourceRef = string;
+
+/** As the worker asked; the Source applies the defaults. */
+interface PageRequest {
+  offset?: number;                    // characters for text, items for lists
+  limit?: number;
+}
+
+type ResourcePage =
+  | { offset: number; total: number; text: string; next?: number }              // characters
+  | { offset: number; total: number; items: ResourceItem[]; next?: number };   // in time order
+
+interface ResourceItem {
+  id?: string;
+  at?: Date;
+  from?: string;                      // 'name (human)'
+  kind?: string;
+  text: string;                       // a preview; cut at 300 characters with `read` set
+  read?: string;                      // a full read pointer, e.g. 'source/github-main/org/repo#123/comment/456'
+}
+
 /** Values are documents: JSON values plus Dates. */
 interface KeyValue {
   get<T = unknown>(key: string): Promise<T | undefined>;
@@ -169,6 +193,13 @@ interface KeyValue {
 
 **Decision (v0.13):** until the framework runs an HTTP server (`http`, M6 in [08](08-roadmap.md)), a Source that takes webhooks exposes a framework-independent handler, such as `githubSource(…).webhook({ headers, body })` returning `{ status }`, and the application mounts it on its own server. A Source must not depend on webhooks for completeness anyway (rule 5).
 
+**Decision (v0.25): reading through a Source.** A worker reads Source content as `source/<sourceId>/<ref>`, with the same `read` tool as everything else ([04](04-engine.md#workers)). What it may read stays its own ticket's world:
+- **Scope by Thread.** A Source with `read` also implements `threadOf(ref)`: the Thread a ref belongs to, worked out from the ref alone (no request). The framework calls `read` only when that Thread is one of the ticket's Threads (an `owner` or `context` Subscription); for any other ref, an unknown Source, or a Source without `read`, the answer is `not_found` and no request is made. `createFramework` refuses a Source that has one of `read` and `threadOf` without the other.
+- **The Source checks what it returns.** `read` returns `null` when the ref names nothing, and also when the object exists but doesn't belong to the Thread `threadOf` gave (a comment id from another issue). The framework then answers `not_found`. Pointers in a page are full read pointers and pass the same check when the worker follows them.
+- **A Thread's own object.** The ref equal to a Thread's key (its `ThreadRef` without `<sourceId>:`) names the Thread's object on its Source as it is now: for `github-main:org/repo#123`, `source/github-main/org/repo#123` is the issue. So the framework adds a `source` pointer next to `thread/<ref>` in the assignment card and in `ticket/<id>` for every Source with `read`. `thread/<ref>` is what the Source recorded as Triggers; `source/…` is what the system holds now (edits, history from before the Source started).
+- **Pages.** The Source applies the defaults of `read`: 8,000 characters for text, the latest 20 items for lists when no `offset` is given. Core exports `textPage(text, page)` for a Source that has the whole text, and `itemPreview(text)` for an item's text (300 characters, then `… (<length> chars)`). The framework checks the page's shape, redacts it like every tool result ([05](05-safety.md#credentials)), then caps it (20,000 characters, 50 items, each item's text at 300 characters unless `itemPreview` already cut it). `offset`, `total` and `next` stay the Source's numbers, counted before redaction. Redaction sees one page at a time: a secret that the Source's own page boundary cuts is redacted only where a pattern still matches the piece, the same as for any paged tool output.
+- **Failures.** A Source that throws (network, rate limit, a `TransientError`) makes `read` answer `unavailable` with a short reason, so the model can try again later; `read` itself never fails the turn. `read` is a query: no effect, no record, and the turn's signal reaches the Source.
+
 **Rules for Source implementers**
 
 1. Give every event a stable id that survives refetching (webhook redelivery and polling must produce the same id).
@@ -178,6 +209,7 @@ interface KeyValue {
 5. Webhooks give freshness; a reconcile poll gives completeness. Use both when the system allows.
 6. Raise `TransientError` for retryable failures and `PermanentError` for invalid input. Return `gone: true` when a destination is deleted or locked.
 7. Make `send` idempotent on `msg.id`. After a crash between a successful `send` and the framework recording it, the framework calls `send` again with the same message. If the target system has no idempotency key, check for the message before posting (for example a hidden marker with the id in the comment body).
+8. With `read`, implement `threadOf` without I/O, and return `null` for anything that doesn't belong to that Thread.
 
 ## Gate
 
@@ -424,7 +456,7 @@ function toolInput<A>(spec: {
 interface ToolContext {
   ticket: TicketInfo;
   workspace?: WorkspaceHandle;
-  sources: { read(ref: ResourceRef, page?: PageRequest): Promise<ResourcePage> };
+  sources: { read(resource: string, page?: PageRequest): Promise<ReadPage> };   // 'source/<id>/<ref>', the worker's scope
   secrets: SecretResolver;                   // host-side only; never returned to the model
   signal: AbortSignal;
   log: Logger;

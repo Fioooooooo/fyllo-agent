@@ -20,6 +20,9 @@ describe('fakeWorkspace', () => {
     signal: new AbortController().signal,
     log: { debug() {}, info() {}, warn() {}, error() {} },
     secrets: { get: async () => '' },
+    sources: {
+      read: async (resource: string) => ({ resource, error: 'not_found' as const, message: '' }),
+    },
     ...(workspace ? { workspace } : {}),
   });
 

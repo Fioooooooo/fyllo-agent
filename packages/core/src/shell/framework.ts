@@ -2,7 +2,7 @@ import type { Command } from '../core/commands.js';
 import { decide } from '../core/decide.js';
 import { type EffectKind, ticketOfEffect } from '../core/effects.js';
 import type { CoreConfig, Transition } from '../core/state.js';
-import type { Disposable, SourceId, TicketId, TriggerId } from '../domain/common.js';
+import type { Disposable, SourceId, ThreadRef, TicketId, TriggerId } from '../domain/common.js';
 import type { DispositionRecord, DomainEvent } from '../domain/events.js';
 import type { Gate } from '../domain/gate.js';
 import type { Playbook } from '../domain/playbook.js';
@@ -32,7 +32,7 @@ import { ulid } from './ids.js';
 import { loadState } from './load.js';
 import { assignmentCard, inputMessage, workerContext, workerSystem } from './prompt.js';
 import { ackTool, handbackTool, reportTool } from './protocol.js';
-import { readTool } from './read.js';
+import { type ReadRequest, readTool, resolveSourceRead, type SourceReadScope } from './read.js';
 import {
   createRedactor,
   type RedactionOptions,
@@ -159,6 +159,7 @@ export function createFramework(options: FrameworkOptions): Framework {
     ...hostTools.problems,
     ...builtinToolProblems(options.playbooks, options.runtime.capabilities.builtinTools),
     ...duplicateSourceIds(options.sources),
+    ...sourceReadProblems(options.sources),
     ...secretsProblems(options.secrets),
     ...redactionProblems(options.redact),
   ];
@@ -173,6 +174,25 @@ export function createFramework(options: FrameworkOptions): Framework {
   };
   const sources = new Map<SourceId, Source>(options.sources.map((s) => [s.id, s]));
   const workspaces = new Map((options.workspaces ?? []).map((w) => [w.kind, w]));
+  /** `source/<id>/<key>` for a Thread whose Source has `read` (design 02, v0.25). */
+  const sourcePointer = (thread: ThreadRef): string | undefined => {
+    const colon = thread.indexOf(':');
+    const source = sources.get(thread.slice(0, colon));
+    return source?.read ? `source/${source.id}/${thread.slice(colon + 1)}` : undefined;
+  };
+  /** Reads through a Source within one ticket's Threads, redacted (outside any transaction). */
+  const readSource = (ticketId: TicketId, request: ReadRequest, signal: AbortSignal) => {
+    const scope: SourceReadScope = {
+      sources,
+      async threads() {
+        const current = await store.transaction((tx) => tx.tickets.get(ticketId));
+        return current?.threads.map((t) => t.thread) ?? [];
+      },
+      redact: (value) => redactor.deep(value),
+      log,
+    };
+    return resolveSourceRead(scope, request, signal);
+  };
   /** Worker sessions in a turn in this process, from runtime events. */
   const inTurn = new Set<string>();
   /** Aborts workspace preparation when the engine stops. */
@@ -320,18 +340,21 @@ export function createFramework(options: FrameworkOptions): Framework {
           const t = await submit({ type: 'HandedBack', ticket: ticket.id, trigger, reason });
           return t.reply;
         }),
-        readTool((run) =>
-          store.transaction(async (tx) => {
-            const current = await tx.tickets.get(ticket.id);
-            if (!current) return { resource: '', error: 'not_found', message: 'no ticket' };
-            // Redacted before `read` pages or cuts anything, so no part of a secret shows.
-            return run({
-              ticket: redactor.deep(current),
-              trigger: async (id) => redactor.deep(await tx.triggers.get(id)),
-              thread: async (ref) => redactor.deep(await tx.threads.get(ref)),
-              toolCall: async (id) => redactor.deep(await tx.toolCalls.get(id)),
-            });
-          }),
+        readTool(
+          (run) =>
+            store.transaction(async (tx) => {
+              const current = await tx.tickets.get(ticket.id);
+              if (!current) return { resource: '', error: 'not_found', message: 'no ticket' };
+              // Redacted before `read` pages or cuts anything, so no part of a secret shows.
+              return run({
+                ticket: redactor.deep(current),
+                trigger: async (id) => redactor.deep(await tx.triggers.get(id)),
+                thread: async (ref) => redactor.deep(await tx.threads.get(ref)),
+                toolCall: async (id) => redactor.deep(await tx.toolCalls.get(id)),
+                sourcePointer,
+              });
+            }),
+          (request, signal) => readSource(ticket.id, request, signal),
         ),
         ...[
           ...(playbook.tools ?? []).map((name) => {
@@ -352,6 +375,10 @@ export function createFramework(options: FrameworkOptions): Framework {
             actions: () => actionsOf(config.playbooks.get(playbook.id) ?? playbook),
             log,
             secrets,
+            sources: {
+              read: (resource, page, signal) =>
+                readSource(ticket.id, { ...page, resource }, signal),
+            },
             redactor,
             ...(workspace ? { workspace } : {}),
           }),
@@ -394,7 +421,9 @@ export function createFramework(options: FrameworkOptions): Framework {
         {
           id: `card:${assignment.id}`,
           // The documents before the card cuts their text, then the card as a backstop.
-          text: redactor.text(assignmentCard(redactor.deep(ticket), redactor.deep(origin))),
+          text: redactor.text(
+            assignmentCard(redactor.deep(ticket), redactor.deep(origin), sourcePointer),
+          ),
         },
         'queue',
       );
@@ -755,6 +784,17 @@ function redactedBinding(binding: ToolBinding, redactor: Redactor): ToolBinding 
 
 function redactSections(sections: PromptSection[], redactor: Redactor): PromptSection[] {
   return sections.map((s) => ({ ...s, text: redactor.text(s.text) }));
+}
+
+/** A Source reads with both `read` and `threadOf`, or with neither. */
+function sourceReadProblems(sources: Source[]): string[] {
+  return sources
+    .filter((s) => (typeof s.read === 'function') !== (typeof s.threadOf === 'function'))
+    .map((s) =>
+      s.read
+        ? `source '${s.id}': has read but no threadOf (a worker may read only refs of its Threads)`
+        : `source '${s.id}': has threadOf but no read`,
+    );
 }
 
 function duplicateSourceIds(sources: Source[]): string[] {

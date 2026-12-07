@@ -91,6 +91,16 @@ Every Trigger also has:
 
 There is no `issue.edited`: GitHub records no event when an issue's body is edited. Pull requests are skipped.
 
+**What workers can read.** The Source implements `read`, so the worker's card shows, for each issue thread, a `source` pointer such as `source/github/owner/repo#12`. Through it a worker reads the issue as GitHub holds it now, which can differ from its Triggers: an edited body, comments from before the Source's first start, edited comments.
+
+| `resource` | Returns |
+|---|---|
+| `source/<id>/owner/repo#12` | A JSON header (number, title, state, `stateReason`, `pullRequest`, labels, assignees, author, created, updated, comments, url, and the pointer to the comments), a blank line, the body |
+| `source/<id>/owner/repo#12/comments` | Every comment in time order, 20 per page, the latest page first: `{ offset, total, items: [{ id, at, from, kind, text, read }], next? }`. `kind` is `comment` or `comment (edited)`; `text` is cut at 300 characters; `read` points to the comment |
+| `source/<id>/owner/repo#12/comment/<comment id>` | A JSON header (id, author, created, updated, url, the pointer to the issue), a blank line, the body |
+
+Only issues the ticket's threads cover can be read; any other issue or comment is `not_found`, and the Source sends no request for it. The agent's own comments appear without their hidden marker. These reads use the same client as the poll: one request at a time, counted against the same rate limit.
+
 Each message the framework sends becomes one comment with a hidden marker (`<!-- fyllo:message:<id> -->`). Before posting, the Source looks for its own comment with that marker, so a message is never posted twice, even after a crash. A deleted issue makes the message `gone`; a locked one fails without retry; rate limits and GitHub outages are retried.
 
 ## 4. Webhooks (optional)

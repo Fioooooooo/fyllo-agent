@@ -65,7 +65,16 @@ async function call(
       issues: v.issues.map((i) => `${(i.path ?? []).join('.')}: ${i.message}`),
     };
   }
-  const ctx: ToolContext = { ticket: t, workspace: handle, signal, log: silentLogger, secrets };
+  const ctx: ToolContext = {
+    ticket: t,
+    workspace: handle,
+    signal,
+    log: silentLogger,
+    secrets,
+    sources: {
+      read: async (resource: string) => ({ resource, error: 'not_found' as const, message: '' }),
+    },
+  };
   return tool.invoke(v.value, ctx);
 }
 

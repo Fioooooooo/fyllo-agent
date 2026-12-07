@@ -1,6 +1,8 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import type {
   OutboundMessage,
+  PageRequest,
+  ResourcePage,
   SendResult,
   Source,
   SourceContext,
@@ -8,6 +10,16 @@ import type {
 } from '@fyllo-agent/core';
 import { createClient, type GitHubAuth, type GitHubClient, GitHubError } from './client.js';
 import { commentTrigger, eventTrigger, type MapContext, openedTrigger } from './map.js';
+import {
+  COMMENTS_PER_PAGE,
+  commentOnIssue,
+  commentPage,
+  commentsPage,
+  commentsWindow,
+  issuePage,
+  parseRef,
+  threadOfRef,
+} from './resources.js';
 import type { GhComment, GhIssue, GhIssueEvent, GhUser } from './types.js';
 
 export interface GitHubSourceOptions {
@@ -75,7 +87,8 @@ const OVERLAP_MS = 2 * 60_000;
 /**
  * A Source for GitHub issues (design 06, "The GitHub Source"). Polls the REST API (the source
  * of truth) and takes webhooks as nudges to sync one issue at once. Posts messages as issue
- * comments with a hidden marker, so a retried send never posts twice. Pull requests are
+ * comments with a hidden marker, so a retried send never posts twice. Workers read an issue,
+ * its comments and one comment as they are now (`read`, `threadOf`). Pull requests are
  * skipped for now.
  */
 export function githubSource(options: GitHubSourceOptions): GitHubSource {
@@ -131,8 +144,8 @@ export function githubSource(options: GitHubSourceOptions): GitHubSource {
     return user;
   }
 
-  async function get<T>(path: string): Promise<T> {
-    const res = await client.request<T>('GET', path);
+  async function get<T>(path: string, signal?: AbortSignal): Promise<T> {
+    const res = await client.request<T>('GET', path, signal ? { signal } : {});
     if (res.data === undefined) throw new GitHubError(`GET ${path} returned nothing`, 0, true);
     return res.data;
   }
@@ -259,6 +272,46 @@ export function githubSource(options: GitHubSourceOptions): GitHubSource {
     await receiveAll(await issueTriggers(repo, issue, since, state.baseline));
   }
 
+  /** `Source.read`: the issue, its comments, or one comment now; `null` when gone or foreign. */
+  async function readRef(
+    ref: string,
+    page: PageRequest,
+    signal: AbortSignal,
+  ): Promise<ResourcePage | null> {
+    const parsed = parseRef(ref);
+    const repo = parsed && repos.find((r) => r.toLowerCase() === parsed.repo.toLowerCase());
+    if (!parsed || !repo) return null;
+    const { number } = parsed;
+    const issuePath = `/repos/${repo}/issues/${number}`;
+    try {
+      if (parsed.part === 'comment') {
+        const comment = await get<GhComment>(
+          `/repos/${repo}/issues/comments/${parsed.comment}`,
+          signal,
+        );
+        // Comment ids are global: one from another issue is not part of this Thread.
+        if (!commentOnIssue(comment, repo, number)) return null;
+        return commentPage(id, repo, number, comment, page);
+      }
+      const issue = await get<GhIssue>(issuePath, signal);
+      if (parsed.part === 'issue') return issuePage(id, repo, issue, page);
+      const total = issue.comments ?? 0;
+      const window = commentsWindow(total, page);
+      const fetched: GhComment[] = [];
+      for (const p of window.pages) {
+        const res = await client.request<GhComment[]>('GET', `${issuePath}/comments`, {
+          query: { per_page: COMMENTS_PER_PAGE, page: p },
+          signal,
+        });
+        fetched.push(...(res.data ?? []));
+      }
+      return commentsPage(id, repo, number, total, window, fetched);
+    } catch (error) {
+      if (error instanceof GitHubError && error.gone) return null;
+      throw error;
+    }
+  }
+
   async function findSent(repo: string, number: number, marker: string, me: GhUser) {
     const comments = await client.paginate<GhComment>(`/repos/${repo}/issues/${number}/comments`);
     return comments.find((c) => c.user?.id === me.id && c.body?.includes(marker));
@@ -333,6 +386,10 @@ export function githubSource(options: GitHubSourceOptions): GitHubSource {
           : { ok: false, retry: error.retry, reason: error.message };
       }
     },
+
+    threadOf: (ref) => threadOfRef(id, repos, ref),
+
+    read: (ref, page, { signal }) => readRef(ref, page, signal),
 
     async webhook(request) {
       try {

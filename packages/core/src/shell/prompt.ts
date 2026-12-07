@@ -1,3 +1,4 @@
+import type { ThreadRef } from '../domain/common.js';
 import type { Playbook } from '../domain/playbook.js';
 import type { Input, Ticket } from '../domain/ticket.js';
 import type { Trigger } from '../domain/trigger.js';
@@ -20,7 +21,7 @@ You are a worker in Fyllo. You do the work of one Ticket, following its playbook
 
 - \`report\`: the only way to change the Ticket. Report your state, request a stage transition, attach evidence, post a message for people, or ask one question. A refused report says why; fix it and report again.
 - \`ack\`: confirm a person's request once, naming what you will do and the result to expect.
-- \`read\`: fetch what cards, Inputs and tool results only preview: a whole Trigger, a Thread's messages, a piece of evidence, a whole tool result, your Ticket. Pass a \`read\` pointer from a card, an Input or a cut tool result.
+- \`read\`: fetch what cards, Inputs and tool results only preview: a whole Trigger, a Thread's messages, a piece of evidence, a whole tool result, your Ticket, or a Thread's object as its Source holds it now (its \`source\` pointer: edits and earlier history show there). Pass a \`read\` pointer from a card, an Input, a page or a cut tool result.
 - \`handback\`: an Input that is not part of this Ticket's work (an unrelated request, a message meant for someone else). Hand it back with its Trigger id and a reason, and don't act on it.
 
 ## Talking to people
@@ -143,7 +144,11 @@ function policySection(ticket: Ticket): string {
 }
 
 /** The first message of an Assignment. */
-export function assignmentCard(ticket: Ticket, origin: Trigger | undefined): string {
+export function assignmentCard(
+  ticket: Ticket,
+  origin: Trigger | undefined,
+  sourcePointer?: (thread: ThreadRef) => string | undefined,
+): string {
   const card = {
     ticket: {
       id: ticket.id,
@@ -159,7 +164,10 @@ export function assignmentCard(ticket: Ticket, origin: Trigger | undefined): str
       ...preview(origin.text, PREVIEW_CHARS, `trigger/${origin.id}`),
       data: origin.data,
     },
-    threads: ticket.threads.map((t) => ({ thread: t.thread, read: `thread/${t.thread}` })),
+    threads: ticket.threads.map((t) => {
+      const source = sourcePointer?.(t.thread);
+      return { thread: t.thread, read: `thread/${t.thread}`, ...(source ? { source } : {}) };
+    }),
     evidence: ticket.evidence.map((e) => ({
       name: e.name,
       preview: cut(e.value, EVIDENCE_PREVIEW_CHARS),

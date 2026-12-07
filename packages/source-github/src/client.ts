@@ -64,7 +64,7 @@ export interface GitHubClient {
   request<T>(
     method: string,
     path: string,
-    options?: { query?: Query; body?: unknown; etag?: string; jwt?: boolean },
+    options?: { query?: Query; body?: unknown; etag?: string; jwt?: boolean; signal?: AbortSignal },
   ): Promise<GitHubResponse<T>>;
   /** Every page of a list, following `link: rel="next"`. */
   paginate<T>(path: string, query?: Query): Promise<T[]>;
@@ -126,8 +126,9 @@ export function createClient(options: GitHubClientOptions): GitHubClient {
   async function send<T>(
     method: string,
     target: string,
-    opts: { body?: unknown; etag?: string; jwt?: boolean } = {},
+    opts: { body?: unknown; etag?: string; jwt?: boolean; signal?: AbortSignal } = {},
   ): Promise<GitHubResponse<T>> {
+    opts.signal?.throwIfAborted();
     if (method !== 'GET') {
       const wait = lastWriteAt + options.writeIntervalMs - Date.now();
       if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
@@ -147,8 +148,10 @@ export function createClient(options: GitHubClientOptions): GitHubClient {
         method,
         headers,
         ...(opts.body !== undefined ? { body: JSON.stringify(opts.body) } : {}),
+        ...(opts.signal ? { signal: opts.signal } : {}),
       });
     } catch (error) {
+      if (opts.signal?.aborted) throw error;
       throw new GitHubError(`network error: ${String(error)}`, 0, true);
     }
     if (res.status === 401 && installation && !opts.jwt) installation = undefined; // refresh next time
