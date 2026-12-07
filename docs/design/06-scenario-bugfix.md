@@ -8,7 +8,7 @@ A tester opens a GitHub issue labelled `bug`. The system checks whether it is a 
 |---|---|
 | Source | `@fyllo-agent/source-github`: a reconcile poll of the REST API, with webhooks as a nudge to poll one issue at once; see [The GitHub Source](#the-github-source). Issues in M2; pull requests, reviews and checks in M5 ([08](08-roadmap.md)) |
 | Gate | Allowlist: QA and dev accounts are `explicit` when they mention the agent, `inferred` otherwise; `dependabot[bot]` is `inferred`; everyone else `none` |
-| Workspace | `git` from `@fyllo-agent/workspace-git`: a worktree on branch `fyllo/<short-name>` in a container per ticket, plus a docker compose project (unique project name and ports) to run the app and tests. No secrets. |
+| Workspace | `git` from `@fyllo-agent/workspace-git`: a checkout (a clone of a host-side mirror) on branch `fyllo/<short-name>` in a container per ticket, plus a docker compose project (one per ticket, on the container's network) to run the app and tests. No secrets. |
 | Host tools | `github_comment`, `github_push_branch`, `github_open_pr`, `github_update_pr`, `github_search_issues` |
 | Workspace tools | `workspace_list_files`, `workspace_read_file`, `workspace_search`, `workspace_write_file`, `workspace_edit_file`, `workspace_exec` (in the ticket's container; `git push`, `ssh`, `kubectl`, cloud CLIs blocked) |
 

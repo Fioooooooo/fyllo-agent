@@ -249,6 +249,16 @@ importers:
         specifier: '>=5'
         version: 5.1.2(@types/node@24.19.4)(vite@8.4.0(@types/node@24.19.4))
 
+  packages/workspace-git:
+    dependencies:
+      '@fyllo-agent/core':
+        specifier: workspace:*
+        version: link:../core
+    devDependencies:
+      '@fyllo-agent/testing':
+        specifier: workspace:*
+        version: link:../testing
+
 packages:
 
   '@ai-sdk/gateway@4.0.154':

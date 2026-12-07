@@ -12,7 +12,7 @@ This document covers who may cause work, what workers may do, and how the framew
 | Credential leakage | A token ends up in the model's context and then in a PR or chat message | Credentials only in host-side tools; never in workspaces, env vars or tool results |
 | Runaway cost or loops | The agent retries a failing build 200 times | Limits (turns, cost, duration); loop detection; budgets per ticket |
 | Noise | The agent spams a channel or opens 50 PRs | Communication policy in code; `observe` mode; per-playbook concurrency |
-| Compromised or buggy workspace | A dependency's install script runs in the worktree | Workspace isolation; no secrets in the workspace; network limits |
+| Compromised or buggy workspace | A dependency's install script runs in the checkout | Workspace isolation; no secrets in the workspace; network limits |
 
 ## Authority layers
 
@@ -65,7 +65,7 @@ Rules:
 
 | Workspace kind | v1 isolation |
 |---|---|
-| `git` (bug fix) | A container per ticket (worktree mounted), started through the `docker` CLI; no host network access to production subnets, CPU/memory limits, no secrets. `isolation: 'none'` (commands on the host, in the worktree) is acceptable only for tests and a single-user trial ([02](02-spi.md#workspace)). |
+| `git` (bug fix) | A container per ticket (the ticket's checkout mounted, the host user's uid), started through the `docker` CLI; no host network access to production subnets, CPU/memory limits, no secrets. `isolation: 'none'` (commands on the host, in the checkout, with a clean environment) is acceptable only for tests and a single-user trial ([02](02-spi.md#workspace)). |
 | `observability` (incident) | No shell. Only host-side read tools against read-only accounts. |
 
 The framework process itself holds secrets. Run it separately from workspaces.
