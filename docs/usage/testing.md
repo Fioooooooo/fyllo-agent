@@ -85,6 +85,107 @@ Tool results look like `Report accepted. Stage: echoed. Ticket: open.` or `Repor
 - **Messages:** check `h.cli.sent`: which messages people get, on which channel, cut to `maxWords`.
 - **Follow-ups:** use `#topic` lines to run tickets on separate threads and check that a reply reaches only its own ticket.
 
+## A playbook with a git workspace and GitHub
+
+`createHarness` covers matching, stages and messages. To test a playbook that changes code and opens pull requests, run the real pieces around a scripted model: the GitHub Source on `fakeGitHub()`, a `gitWorkspace` with `isolation: 'none'` on a local bare repository, and the GitHub tools. `loopRuntime` with `scriptedModel` drives the worker through the real tools, so every step runs as in production except the model and GitHub's servers.
+
+```ts
+// bugfix.test.ts
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { allowlistGate, createFramework, loopRuntime } from '@fyllo-agent/core';
+import { githubSource } from '@fyllo-agent/source-github';
+import { fakeGitHub } from '@fyllo-agent/source-github/testing';
+import { memoryStore, type ModelStep, scriptedModel } from '@fyllo-agent/testing';
+import { gitWorkspace } from '@fyllo-agent/workspace-git';
+import { expect, test } from 'vitest';
+import bugfix from './playbooks/bugfix.js';
+
+const git = (cwd: string, ...args: string[]) =>
+  execFileSync('git', args, {
+    cwd,
+    encoding: 'utf8',
+    env: { ...process.env, GIT_AUTHOR_NAME: 'T', GIT_AUTHOR_EMAIL: 't@example.com', GIT_COMMITTER_NAME: 'T', GIT_COMMITTER_EMAIL: 't@example.com' },
+  }).trim();
+const call = (name: string, args: Record<string, unknown>): ModelStep => ({ toolCalls: [{ name, args }] });
+
+test('a labelled issue becomes a pull request', async () => {
+  // The repository GitHub would hold: a bare repository with the bug.
+  const dir = mkdtempSync(join(tmpdir(), 'bugfix-'));
+  const seed = join(dir, 'seed');
+  git(dir, 'init', '-q', '-b', 'main', seed);
+  writeFileSync(join(seed, 'greet.js'), 'export const greet = (n) => `Helo, ${n}!`;\n');
+  git(seed, 'add', '-A');
+  git(seed, 'commit', '-qm', 'initial');
+  const remote = join(dir, 'remote.git');
+  git(dir, 'clone', '--bare', '-q', seed, remote);
+
+  let ms = Date.parse('2026-12-07T09:00:00Z');
+  const clock = () => new Date(ms);
+  const gh = fakeGitHub({
+    clock,
+    // Refuse a pull request as GitHub would: the head must exist and have new commits.
+    checkPull: (_repo, head, base) => {
+      try {
+        return git(remote, 'rev-list', '--count', `${base}..${head}`) === '0' ? `No commits between ${base} and ${head}` : undefined;
+      } catch {
+        return `head ${head} does not exist`;
+      }
+    },
+  });
+  const github = githubSource({
+    repos: ['acme/app'],
+    auth: { token: 'test-token' },
+    fetch: gh.fetch,
+    baseUrl: gh.baseUrl,
+    clock,
+    pollIntervalMs: 3_600_000,   // the test polls with sync()
+    writeIntervalMs: 0,
+  });
+  const ws = gitWorkspace({ root: join(dir, 'root'), repository: remote, isolation: 'none' });
+
+  const model = scriptedModel([
+    call('workspace_edit_file', { path: 'greet.js', oldText: 'Helo,', newText: 'Hello,' }),
+    call('workspace_exec', { command: 'git commit -qam "Fix the greeting"' }),
+    call('github_push_branch', {}),
+    call('github_open_pr', { title: 'Fix the greeting', body: 'Fixes #1.' }),
+    { text: 'Opened the pull request.' },
+  ]);
+  const runtime = loopRuntime(model, { model: { provider: 'test', id: 'm' } });
+  const fyllo = createFramework({
+    store: memoryStore(),
+    runtime,
+    sources: [github],
+    gate: allowlistGate({ github: { humans: ['qa1'] } }),
+    playbooks: [{ ...bugfix, mode: 'auto' }],
+    workspaces: [ws],
+    // The checkout's URL is a local path: name the watched repository it stands for.
+    tools: github.tools({ workspace: ws, repoOf: (url) => (url === remote ? 'acme/app' : undefined) }),
+    clock,
+  });
+  await fyllo.start();
+  ms += 60_000;   // issues created after the Source's first start become Triggers
+  gh.openIssue('acme/app', { title: 'Greeting is misspelled', labels: ['bug'], author: 'qa1' });
+  await github.sync();
+  for (let i = 0; i < 100; i++) {
+    await fyllo.settle();
+    if (!runtime.busy()) break;
+    await runtime.idle();
+  }
+  await fyllo.stop();
+
+  expect(gh.pull('acme/app', 2)).toMatchObject({ title: 'Fix the greeting', base: { ref: 'main' } });
+  expect(git(remote, 'show', `${gh.pull('acme/app', 2)?.head.ref}:greet.js`)).toContain('Hello,');
+});
+```
+
+- **Comments while the worker works:** in a step function, change GitHub and call `await github.sync()`; the next request the model gets carries the comment as an Input.
+- **What the model saw:** `model.requests[i].messages` holds the card, the Inputs and every tool result; `model.requests[i].system` the system prompt with the `# Workspace` section.
+- **Messages to people:** `gh.comments(repo, number)` shows them, each ending in the Source's hidden marker (`<!-- fyllo:message:<id> -->`).
+- **No Docker needed:** with `isolation: 'none'` the worker's commands run on the test machine, in the checkout, with a clean environment. Keep that for tests and trials.
+
 ## Trying it by hand
 
 From the Fyllo repository, `pnpm demo` starts the echo playbook on your terminal with a scripted worker: type `!echo hello`, see the reply, type anything to finish the ticket.

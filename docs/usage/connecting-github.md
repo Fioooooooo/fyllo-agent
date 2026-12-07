@@ -18,7 +18,7 @@ The agent's comments appear as `<app-slug>[bot]` or as the bot account.
 ## 2. Install and configure
 
 ```bash
-pnpm add @fyllo-agent/core @fyllo-agent/source-github
+pnpm add @fyllo-agent/core @fyllo-agent/source-github @fyllo-agent/workspace-git
 ```
 
 ```ts
@@ -27,6 +27,7 @@ import { readFileSync } from 'node:fs';
 import { allowlistGate, createFramework } from '@fyllo-agent/core';
 import { githubSource } from '@fyllo-agent/source-github';
 import { sqliteStore } from '@fyllo-agent/store-sqlite';
+import { gitWorkspace } from '@fyllo-agent/workspace-git';
 import bugfix from './playbooks/bugfix.js';
 
 const github = githubSource({
@@ -43,12 +44,22 @@ const github = githubSource({
   webhookSecret: process.env.GITHUB_WEBHOOK_SECRET,   // optional: see "Webhooks"
 });
 
+// The example playbook works in a git checkout and opens pull requests: see "The GitHub tools".
+const git = gitWorkspace({
+  root: '/var/lib/my-app/workspaces',
+  repository: 'https://github.com/acme/app.git',
+  isolation: { container: { image: 'my-app-dev:latest' } },
+  credentials: (url) => github.gitCredentials(url),
+});
+
 const fyllo = createFramework({
   store: sqliteStore({ path: 'data/fyllo.db' }),
   runtime,                                   // see "Choosing a model"
   sources: [github],
   gate: allowlistGate({ github: { humans: ['alice', 'bob'] } }),   // GitHub logins
   playbooks: [bugfix],
+  workspaces: [git],
+  tools: github.tools({ workspace: git }),
 });
 await fyllo.start();
 ```
@@ -252,12 +263,17 @@ export default definePlaybook({
 
   instructions: [
     'Read the issue and its comments. Restate the expected and the actual behaviour.',
-    'Look for duplicates among open issues. If one exists, report `duplicate` with `duplicate_of`.',
+    'Look for duplicates with github_search_issues. If one exists, report `duplicate` with `duplicate_of`.',
     'Reproduce the bug with the smallest failing test, or a script if a test is impractical.',
     'If the expected behaviour is unclear, report `blocked` at `needs_decision` with one question.',
     'Fix the root cause, keep the change focused, and run the failing test and the related suite.',
+    'Commit, push with github_push_branch, and open a pull request with github_open_pr that says',
+    '"Fixes #<issue>" and states the cause, the fix and the evidence. Report `ready` at `pr_open`.',
     'Never merge, and never touch unrelated code.',
   ].join('\n'),
+
+  workspace: 'git', // brings the workspace_* tools
+  tools: ['github_push_branch', 'github_open_pr', 'github_update_pr', 'github_search_issues'],
 
   initialStage: 'triage',
   stages: {
@@ -305,7 +321,7 @@ Notes:
 - A labelled issue is `start`: with `mode: 'observe'` and a listed human who didn't address the agent (`inferred`), it becomes a `would_accept` decision. A listed human who mentions the agent is `explicit` and always runs.
 - A comment that mentions the agent is a `candidate`: the router decides. The router isn't available yet, so such comments wait (their disposition shows `routing`).
 - `pr_open → done` is reported by the worker for now. A later version ends the ticket when the pull request is merged (`endOn`).
-- To let the worker change code and open the pull request, add `workspace: 'git'` and the [GitHub tools](#the-github-tools) to `tools`, and register a `gitWorkspace` and `github.tools({ workspace })` in `createFramework`.
+- `workspace: 'git'` and the four [GitHub tools](#the-github-tools) let the worker change the code and open the pull request. `createFramework` refuses the playbook unless a `gitWorkspace` is in `workspaces` and `github.tools({ workspace })` in `tools`, as in step 2.
 
 ## Testing without GitHub
 

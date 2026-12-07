@@ -2,7 +2,7 @@
 // word for word, and it must behave as the guide says.
 import { readFileSync } from 'node:fs';
 import { allowlistGate, createFramework } from '@fyllo-agent/core';
-import { fakeRuntime, memoryStore } from '@fyllo-agent/testing';
+import { fakeRuntime, fakeWorkspace, memoryStore } from '@fyllo-agent/testing';
 import { expect, test } from 'vitest';
 import bugfix from './__tests__/bugfix-playbook.js';
 import { githubSource } from './github-source.js';
@@ -38,6 +38,16 @@ test('the example playbook on GitHub Triggers: labelled issues in observe mode, 
     sources: [github],
     gate: allowlistGate({ github: { humans: ['alice', 'bob'] } }),
     playbooks: [bugfix],
+    // Observe mode accepts nothing, so no workspace is prepared and no tool runs.
+    workspaces: [fakeWorkspace({ kind: 'git' })],
+    tools: github.tools({
+      workspace: {
+        checkout: async () => undefined,
+        push: async () => {
+          throw new Error('not in observe mode');
+        },
+      },
+    }),
     clock,
   });
   await fyllo.start();
