@@ -13,6 +13,14 @@ Framework for super-agent systems. The design lives in `docs/design/` (read `REA
 - All `@fyllo-agent/*` packages share one version number.
 - **Usage docs live in `docs/usage/`**, with `docs/usage/README.md` as the entry point. They cover everything needed to build an application on Fyllo: guides (setup, concepts, how to write Sources, playbooks and tools, testing, running in production) and the API reference. They are for developers and their coding agents: `@fyllo-agent/core` ships them (copied in at pack time), so users can tell their agent to read `node_modules/@fyllo-agent/core/docs/README.md`. Write them so an agent can act on them: exact package names, complete code examples, concrete steps. Every change to the public API or to how applications use Fyllo updates `docs/usage/` in the same change. Keep them self-contained: link only to other files in `docs/usage/`, because `docs/design/` is not shipped.
 
+## Working with me
+
+- **Do only what I asked.** Don't add extra features, options or hardening. List ideas in one line each, and I'll choose.
+- **Size alarm.** Before a change bigger than about 300 lines, stop and tell me why it's needed.
+- **Short reports.** After a task, give 3–5 bullets: what changed, where, what's not done.
+- **Say when unsure.** Clearly mark guesses, failures and skipped steps.
+- **Design before code.** Show any design change by itself, and wait for my OK before coding.
+
 ## Commands
 
 - `pnpm check`: typecheck, lint, tests. Run before committing.
