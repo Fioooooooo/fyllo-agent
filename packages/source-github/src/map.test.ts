@@ -35,13 +35,14 @@ const common = {
 };
 
 describe('mapping', () => {
-  test('issue.opened: id from the issue, title and body as text, thread and reply address', () => {
+  test('issue.opened: id from the issue, the title, title and body as text, thread and reply address', () => {
     expect(openedTrigger(ctx, issue)).toEqual({
       id: 'gh:acme/app#12',
       kind: 'issue.opened',
       threads: ['gh:acme/app#12'],
       actor: { id: 'qa1', kind: 'human', name: 'qa1' },
       addressed: null,
+      title: 'Login fails',
       text: 'Login fails\n\nSteps: …',
       at: new Date('2026-12-01T09:00:00Z'),
       replyTo: [{ source: 'gh', target: 'acme/app#12' }],
@@ -50,7 +51,7 @@ describe('mapping', () => {
     expect(openedTrigger(ctx, { ...issue, body: null }).text).toBe('Login fails');
   });
 
-  test('issue.comment: id from the comment; a mention addresses the agent', () => {
+  test("issue.comment: id from the comment, the issue's title; a mention addresses the agent", () => {
     const t = commentTrigger(ctx, issue, {
       id: 555,
       body: '@fyllo can you look?',
@@ -64,6 +65,7 @@ describe('mapping', () => {
       id: 'gh:comment/555',
       kind: 'issue.comment',
       addressed: 'mention',
+      title: 'Login fails',
       text: '@fyllo can you look?',
       at: new Date('2026-12-01T10:00:00Z'),
       data: {
@@ -74,7 +76,7 @@ describe('mapping', () => {
     });
   });
 
-  test('issue events: labeled, unlabeled, closed, reopened; others are skipped', () => {
+  test("issue events: labeled, unlabeled, closed, reopened, with the issue's title; others are skipped", () => {
     const ev = (event: string, extra = {}) => ({
       id: 31,
       event,
@@ -85,6 +87,7 @@ describe('mapping', () => {
     expect(eventTrigger(ctx, issue, ev('labeled', { label: { name: 'bug' } }))).toMatchObject({
       id: 'gh:event/31',
       kind: 'issue.labeled',
+      title: 'Login fails',
       text: 'labeled bug',
       addressed: null,
       data: { ...common, label: 'bug' },

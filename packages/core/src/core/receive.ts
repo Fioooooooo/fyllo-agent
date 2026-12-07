@@ -108,6 +108,7 @@ function invalidTrigger(source: string, t: Receive['trigger']): string | undefin
   if (t.threads.length === 0) return 'a trigger needs at least one thread';
   const foreign = t.threads.find((ref) => !ref.startsWith(prefix));
   if (foreign) return `thread '${foreign}' must start with '${prefix}'`;
+  if (t.title !== undefined && typeof t.title !== 'string') return 'trigger.title must be a string';
   const problem = documentProblem(t);
   if (problem) return `a trigger must be JSON plus Dates: ${problem.replace(/^\$/, 'trigger')}`;
   return undefined;
@@ -168,7 +169,7 @@ function startTicket(
   }
 
   const id = b.env.newId();
-  const title = titleFrom(trigger.text);
+  const title = titleFrom(trigger.title?.trim() ? trigger.title : trigger.text);
   const primary = trigger.threads[0] as Trigger['threads'][number];
   const ticket: Ticket = {
     id,

@@ -11,6 +11,12 @@ export interface TriggerInput {
   actor: Actor;
   /** Did the event address the agent? */
   addressed: 'mention' | 'direct' | null;
+  /**
+   * One line: what the Trigger is about, such as the issue's or the alert's title, when that isn't
+   * the first line of `text`. A Ticket created from the Trigger takes it as its title (and short
+   * name); without it, the first line of `text`.
+   */
+  title?: string;
   /** Human-readable body. */
   text: string;
   at: Date;

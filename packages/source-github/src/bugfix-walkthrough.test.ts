@@ -247,6 +247,9 @@ describe('the 06 walkthrough, accept to pr_open', () => {
       thread: `github:${REPO}#1`,
       source: `source/github/${REPO}#1`,
     });
+    // Named after the issue, not after the label event that started it.
+    expect(r.ticket.title).toBe('Greeting is misspelled');
+    expect(r.branch).toMatch(/^fyllo\/bugfix-greeting-is-misspelled-[0-9a-z]{6}$/);
     expect(system).toContain(`on the branch \`${r.branch}\``);
     expect(system).toContain('Run the tests with `sh test.sh`.');
 

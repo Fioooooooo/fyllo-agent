@@ -39,6 +39,7 @@ Checked against GitHub's REST API documentation on 2026-12-03 (API version `2026
 | `issue.labeled`, `issue.unlabeled` | `<src>:event/<event id>` | issue events | `labeled bug` | `label` |
 | `issue.closed`, `issue.reopened` | `<src>:event/<event id>` | issue events | `closed` | `stateReason` when GitHub gives one |
 
+- **`title`** (v0.28): the issue's title, on every kind, so a ticket started by `issue.labeled` is named after the issue, not `labeled bug`.
 - **Common `data`:** `repo` (`owner/repo`), `number`, `title`, `url`, `state`, `labels` (the issue's labels when the Source fetched it), `author` (login).
 - **Thread** `<src>:<owner>/<repo>#<n>`; **replyTo** `{ source: <src>, target: '<owner>/<repo>#<n>' }`.
 - **Actor:** `{ id: login, kind: 'bot' | 'human', name: login }`, `bot` when GitHub's `user.type` is `Bot`. Gate allowlists list logins.

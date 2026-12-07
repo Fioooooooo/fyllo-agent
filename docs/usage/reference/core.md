@@ -179,12 +179,15 @@ interface TriggerInput {
   threads: ThreadRef[];          // first one is primary
   actor: Actor;
   addressed: 'mention' | 'direct' | null;
+  title?: string;                // one line: what it is about, e.g. the issue's title
   text: string;
   at: Date;
   replyTo: ChannelAddress[];     // where replies about this Trigger go
   data?: Record<string, unknown>;// facts for playbook match: labels, severity, service
 }
 ```
+
+**`title`** names a ticket the Trigger starts: the ticket's `title`, and from it `shortName` (and so the git branch and directory names), is `title` when it is set and not blank, otherwise the first line of `text`, cut at 80 characters. Set it when the event belongs to a named object whose name isn't the text's first line: an issue's title on a label event or a comment, an alert's name. Leave it out for a chat message. A `title` that isn't a string is rejected.
 
 A Trigger must be JSON values plus `Date`s (no `Map`, `Set`, class instances, functions, `NaN`, or `undefined` inside arrays), because every store saves it as a JSON document. `receive` rejects anything else with a `PermanentError` that names the field, e.g. `trigger.data.labels is a Set`.
 

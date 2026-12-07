@@ -136,6 +136,7 @@ interface TriggerInput {
   threads: ThreadRef[];               // first one is primary
   actor: Actor;
   addressed: 'mention' | 'direct' | null;   // did it address the agent?
+  title?: string;                     // one line: what it is about (the issue's or alert's title), v0.28
   text: string;                       // human-readable body (may be long; the framework caps it in cards)
   at: Date;
   replyTo: ChannelAddress[];
@@ -157,6 +158,8 @@ type SendResult =
   | { ok: true; messageId: string }
   | { ok: false; retry: boolean; gone?: boolean; reason: string };   // gone: the destination can never receive it
 ```
+
+**Decision (v0.28): a Ticket's title.** A Ticket created from a Trigger is titled `trigger.title` when it is set and not blank, otherwise the first line of `text`; at most 80 characters. The title gives the short name ([01](01-domain-model.md)), and so the branch and directory names, and the Mandate's scope. A Trigger's text says what happened, which is not always what it is about: a label event's text is `labeled bug`, a comment's is the comment. A Source whose events belong to an object with a name (an issue, an alert) sets `title` to that name on every kind; a chat message has no such name and leaves it out. `receive` rejects a `title` that isn't a string.
 
 ```ts
 /** Source-defined, e.g. 'org/repo#123', 'org/repo#123/comment/456'. Read as `source/<sourceId>/<ref>`. */

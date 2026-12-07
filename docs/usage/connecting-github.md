@@ -115,6 +115,7 @@ On its first start the Source records the time (or `backfillSince`) per reposito
 Every Trigger also has:
 
 - `data`: `{ repo: 'owner/repo', number, title, url, state: 'open' | 'closed', labels: string[], author }`. `labels` are the issue's labels when the Source fetched it, so an `issue.opened` may already list labels whose `issue.labeled` Triggers follow it. To react to a label, match `issue.labeled` and `data.label`.
+- `title`: the issue's title, on every kind. A ticket takes it as its title, so a ticket started by `issue.labeled` is called "Login fails" (branch `fyllo/bugfix-login-fails-<id>`), not "labeled bug".
 - `threads: ['<id>:owner/repo#12']`, so everything on one issue is one Thread, and `replyTo: [{ source: '<id>', target: 'owner/repo#12' }]`.
 - `actor: { id: login, kind: 'human' | 'bot', name: login }`. List logins in `allowlistGate`.
 - `addressed: 'mention'` when the text mentions one of `agent.mentions`, otherwise `null`.

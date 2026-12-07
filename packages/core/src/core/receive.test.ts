@@ -33,6 +33,11 @@ describe('Receive: identity', () => {
     ['no threads', trigger({ threads: [] }), 'at least one thread'],
     ['thread from another source', trigger({ threads: ['gh:1'] }), "thread 'gh:1'"],
     [
+      'a title that is not a string',
+      trigger({ title: 7 as never }),
+      'trigger.title must be a string',
+    ],
+    [
       'data that is not JSON',
       trigger({ data: { labels: new Set(['bug']) } }),
       'a trigger must be JSON plus Dates: trigger.data.labels is a Set',
@@ -246,6 +251,20 @@ describe('Receive: accept', () => {
       },
     ]);
     expect(result.events.map((e) => e.type)).toEqual(['ticket.created', 'trigger.disposed']);
+  });
+
+  test("a Trigger's title names the ticket; a blank one falls back to the text's first line", () => {
+    const titled = receive(
+      emptyState(),
+      trigger({ text: '!echo labeled bug', title: 'Login fails on Safari\nmore' }),
+    );
+    expect(titled.changes.tickets[0]).toMatchObject({
+      title: 'Login fails on Safari',
+      shortName: 'echo-login-fails-on-safari-id1',
+      mandate: { scope: 'Login fails on Safari' },
+    });
+    const blank = receive(emptyState(), trigger({ text: '!echo hi', title: '  ' }));
+    expect(blank.changes.tickets[0]).toMatchObject({ title: '!echo hi' });
   });
 
   test("posts the template acknowledgement, cut to maxWords, on the trigger's reply channels", () => {

@@ -73,6 +73,7 @@ function base(
     threads: [threadOf(ctx.source, ctx.repo, issue.number)],
     actor: actorOf(actor),
     addressed: mentions(text, ctx.mentions) ? 'mention' : null,
+    title: issue.title,
     text,
     at: new Date(at),
     replyTo: [{ source: ctx.source, target: `${ctx.repo}#${issue.number}` }],
