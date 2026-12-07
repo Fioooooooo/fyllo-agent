@@ -65,7 +65,7 @@ Rules:
 
 | Workspace kind | v1 isolation |
 |---|---|
-| `git` (bug fix) | A container per ticket (the ticket's checkout mounted, the host user's uid), started through the `docker` CLI; no host network access to production subnets, CPU/memory limits, no secrets. `isolation: 'none'` (commands on the host, in the checkout, with a clean environment) is acceptable only for tests and a single-user trial ([02](02-spi.md#workspace)). |
+| `git` (bug fix) | A container per ticket (the ticket's checkout mounted, the host user's uid, every capability dropped, `no-new-privileges`, network `none` unless the application chooses one), started through the `docker` CLI; no host network access to production subnets, CPU/memory limits, no secrets. `isolation: 'none'` (commands on the host, in the checkout, with a clean environment) is acceptable only for tests and a single-user trial ([02](02-spi.md#workspace)). |
 | `observability` (incident) | No shell. Only host-side read tools against read-only accounts. |
 
 The framework process itself holds secrets. Run it separately from workspaces.

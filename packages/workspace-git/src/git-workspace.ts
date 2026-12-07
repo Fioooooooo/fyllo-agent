@@ -12,6 +12,16 @@ import {
   type WorkspaceProvider,
 } from '@fyllo-agent/core';
 import { DEFAULT_BLOCKED_COMMANDS } from './blocked.js';
+import {
+  CONTAINER_WORKDIR,
+  type ContainerOptions,
+  type ContainerSpec,
+  containerName,
+  ensureContainer,
+  removeContainer,
+  stopContainer,
+} from './container.js';
+import { DockerExecError, execInContainer, execOnHost } from './exec.js';
 import { type GitCredentials, git, writeAskpass } from './git.js';
 import { type Checkout, workspaceTools } from './tools.js';
 
@@ -32,10 +42,12 @@ export interface GitWorkspaceOptions {
     | GitRepository
     | ((ticket: TicketInfo) => GitRepository | Promise<GitRepository>);
   /**
-   * Where commands run. `'none'`: on the host, in the checkout, without a container. Only for
-   * tests and a single-user trial: a command can read anything the engine's user can.
+   * Where commands run. `{ container: { image } }`: in a container per ticket, started through
+   * the `docker` CLI, with the checkout mounted. `'none'`: on the host, in the checkout, without
+   * a container; only for tests and a single-user trial, since a command can read anything the
+   * engine's user can.
    */
-  isolation: 'none';
+  isolation: 'none' | { container: ContainerOptions };
   /**
    * Credentials for fetching `url` into the mirror, on the host; `undefined` for none. Called
    * for every fetch, so a short-lived token is fresh. They never reach a workspace.
@@ -85,9 +97,15 @@ interface Made {
  * Layout under `root`: `mirrors/<repository>.git`, `tickets/<short name>/{repo,home}`.
  */
 export function gitWorkspace(options: GitWorkspaceOptions): GitWorkspace {
-  if (options.isolation !== 'none') {
-    throw new Error(`gitWorkspace: isolation must be 'none' (containers are not implemented yet)`);
+  const container = options.isolation === 'none' ? undefined : options.isolation?.container;
+  if (
+    options.isolation !== 'none' &&
+    (typeof container?.image !== 'string' || container.image === '')
+  ) {
+    throw new Error(`gitWorkspace: isolation is 'none' or { container: { image } }`);
   }
+  const user = container ? hostUser() : '';
+  const dockerCli = container?.docker ?? 'docker';
   const kind = options.kind ?? 'git';
   const prefix = options.branchPrefix ?? 'fyllo/';
   const committer = options.committer ?? { name: 'Fyllo', email: 'fyllo@localhost' };
@@ -163,6 +181,24 @@ export function gitWorkspace(options: GitWorkspaceOptions): GitWorkspace {
       return { mirror, base: resolvedBase, baseCommit };
     });
 
+  const specOf = (shortName: string): ContainerSpec => {
+    const dir = join(tickets, shortName);
+    return {
+      name: containerName(shortName),
+      workspace: `${kind}-${shortName}`,
+      root,
+      repo: join(dir, 'repo'),
+      home: join(dir, 'home'),
+      env: { ...options.env },
+      user,
+      options: container as ContainerOptions,
+    };
+  };
+
+  const commands = container
+    ? `in the ticket's container (image ${container.image}), in ${CONTAINER_WORKDIR}, which is the checkout. Processes it starts in the background keep running until the ticket ends; send their output to a file (\`npm start > app.log 2>&1 &\`).${(container.network ?? 'none') === 'none' ? ' The container has no network.' : ''}`
+    : 'in the checkout (on the host, without a container). Anything it starts in the background stops when the command ends, so start a server and use it in the same command.';
+
   const handleOf = (ticket: TicketInfo, made: Made): WorkspaceHandle => {
     const notes = typeof options.notes === 'function' ? options.notes(ticket) : options.notes;
     const start =
@@ -173,7 +209,7 @@ export function gitWorkspace(options: GitWorkspaceOptions): GitWorkspace {
       `A git checkout of ${made.url} on the branch \`${made.branch}\`. ${start} Paths in the workspace tools are relative to the checkout.`,
       '',
       '- Read with workspace_list_files, workspace_read_file and workspace_search; change files with workspace_write_file and workspace_edit_file.',
-      '- workspace_exec runs a shell command in the checkout (on the host, without a container), with a time limit. Anything it starts in the background stops when the command ends, so start a server and use it in the same command.',
+      `- workspace_exec runs a shell command, with a time limit, ${commands}`,
       "- Commit with git as usual. The workspace has no credentials: it can't push, and pushing from a command is refused.",
       ...(notes ? ['', notes] : []),
     ].join('\n');
@@ -193,20 +229,45 @@ export function gitWorkspace(options: GitWorkspaceOptions): GitWorkspace {
       if (!repo || dirname(dirname(repo)) !== tickets || basename(repo) !== 'repo') {
         throw new Error('no git workspace is prepared for this ticket');
       }
-      return { repo, home: join(dirname(repo), 'home') };
+      return { repo, home: join(dirname(repo), 'home'), shortName: basename(dirname(repo)) };
     },
-    commandEnv(checkout) {
-      return {
-        PATH: process.env.PATH ?? '/usr/local/bin:/usr/bin:/bin',
-        LANG: 'C.UTF-8',
-        TERM: 'dumb',
-        ...options.env,
-        HOME: checkout.home,
-        GIT_TERMINAL_PROMPT: '0',
-        GIT_CONFIG_NOSYSTEM: '1',
-      };
+    where: container ? ` (in the ticket's container, in ${CONTAINER_WORKDIR})` : '',
+    async run(checkout, command, run) {
+      if (!container) {
+        return execOnHost(command, { cwd: checkout.repo, env: hostEnv(checkout) }, run);
+      }
+      const name = containerName(checkout.shortName);
+      try {
+        return await execInContainer(dockerCli, name, command, run);
+      } catch (e) {
+        if (!(e instanceof DockerExecError)) throw e;
+        // The container stopped or is gone (a reboot, a person): bring it back, once.
+        log.warn('git workspace container not running; starting it', {
+          container: name,
+          error: e.message,
+        });
+        await ensureContainer(specOf(checkout.shortName), run.signal);
+        return execInContainer(dockerCli, name, command, run);
+      }
     },
   });
+
+  /** A command's environment on the host: never this process's (it holds the secrets). */
+  const hostEnv = (checkout: Checkout): Record<string, string> => ({
+    PATH: process.env.PATH ?? '/usr/local/bin:/usr/bin:/bin',
+    LANG: 'C.UTF-8',
+    TERM: 'dumb',
+    ...options.env,
+    HOME: checkout.home,
+    GIT_TERMINAL_PROMPT: '0',
+    GIT_CONFIG_NOSYSTEM: '1',
+  });
+
+  /** After the checkout exists: its container runs (with containers). */
+  const ready = async (ticket: TicketInfo, made: Made, signal: AbortSignal) => {
+    if (container) await ensureContainer(specOf(ticket.shortName), signal);
+    return handleOf(ticket, made);
+  };
 
   return {
     kind,
@@ -220,7 +281,7 @@ export function gitWorkspace(options: GitWorkspaceOptions): GitWorkspace {
         const dir = ticketDir(ticket);
         const record = join(dir, 'workspace.json');
         if (await exists(record)) {
-          return handleOf(ticket, JSON.parse(await readFile(record, 'utf8')) as Made);
+          return ready(ticket, JSON.parse(await readFile(record, 'utf8')) as Made, signal);
         }
         await removeLeftovers(ticket.shortName);
         // A directory without its record isn't ours to keep: it was never completed.
@@ -265,13 +326,18 @@ export function gitWorkspace(options: GitWorkspaceOptions): GitWorkspace {
           base,
           from: made.startedFrom,
         });
-        return handleOf(ticket, made);
+        return ready(ticket, made, signal);
       });
     },
 
     release(ticket, mode) {
       return lock(`ticket:${ticket.shortName}`, async () => {
         // With isolation 'none' nothing runs between commands, so 'keep' has nothing to stop.
+        if (container) {
+          const name = containerName(ticket.shortName);
+          if (mode === 'keep') await stopContainer(dockerCli, name);
+          else await removeContainer(dockerCli, name);
+        }
         if (mode === 'destroy') {
           await removeTree(ticketDir(ticket));
           await removeLeftovers(ticket.shortName);
@@ -291,6 +357,14 @@ export function gitWorkspace(options: GitWorkspaceOptions): GitWorkspace {
       if (n.startsWith(`.tmp-${shortName}-`)) await removeTree(join(tickets, n));
     }
   }
+}
+
+/** `uid:gid` of the engine's user: containers write files the host can push and delete. */
+function hostUser(): string {
+  if (typeof process.getuid !== 'function' || typeof process.getgid !== 'function') {
+    throw new Error('gitWorkspace: containers need a POSIX host (Linux)');
+  }
+  return `${process.getuid()}:${process.getgid()}`;
 }
 
 /** The commit `rev` names in the mirror, or `undefined`. */

@@ -1,4 +1,5 @@
-import { lstat, realpath } from 'node:fs/promises';
+import { constants } from 'node:fs';
+import { type FileHandle, lstat, open, readlink, realpath, unlink } from 'node:fs/promises';
 import { dirname, join, relative, sep } from 'node:path';
 
 /** A path the tools may use: where it really is, and how to name it to the model. */
@@ -7,6 +8,8 @@ export interface Located {
   abs: string;
   /** Relative to the checkout's real root; `.` for the root itself. */
   rel: string;
+  /** The checkout's real root. */
+  root: string;
 }
 
 export class PathRefused extends Error {}
@@ -17,8 +20,8 @@ export class PathRefused extends Error {}
  * whose real location is outside the checkout is refused. `forWrite` allows a file that doesn't
  * exist yet (its nearest existing parent is checked) and refuses anything inside `.git`.
  *
- * A command running at the same moment could still swap a directory for a symlink between this
- * check and the access; containers (where commands run apart from the host) close that gap.
+ * A command running at the same moment could swap a directory for a symlink between this check
+ * and the access: open files with `openInside`, which checks the opened file itself.
  */
 export async function locate(root: string, rel: string, forWrite = false): Promise<Located> {
   const realRoot = await realpath(root);
@@ -53,7 +56,7 @@ export async function locate(root: string, rel: string, forWrite = false): Promi
   if (forWrite && (real === '.git' || real.startsWith(`.git${sep}`))) {
     throw new PathRefused(`'${rel}' is inside .git; change the repository with git commands`);
   }
-  return { abs, rel: real.split(sep).join('/') };
+  return { abs, rel: real.split(sep).join('/'), root: realRoot };
 }
 
 function notFound(rel: string, e: unknown): Error {
@@ -68,4 +71,44 @@ async function isDanglingLink(path: string): Promise<boolean> {
   } catch {
     return false;
   }
+}
+
+/**
+ * Opens a located file and checks that the file opened is inside the checkout: the last part
+ * of the path is opened without following a symlink, and on Linux the open descriptor's real
+ * path (`/proc/self/fd/<n>`) is checked, so a directory swapped for a symlink after `locate`
+ * is caught. `write` creates the file when missing; a file it created outside is removed again.
+ * (Directories `mkdir` creates for a new file are not checked this way: at worst an empty
+ * directory appears elsewhere.)
+ */
+export async function openInside(
+  at: Located,
+  mode: 'read' | 'write' | 'edit',
+): Promise<FileHandle> {
+  const base = mode === 'read' ? constants.O_RDONLY : constants.O_RDWR;
+  let file: FileHandle;
+  let created = false;
+  try {
+    file = await open(at.abs, base | constants.O_NOFOLLOW);
+  } catch (e) {
+    const code = (e as NodeJS.ErrnoException).code;
+    if (code === 'ELOOP') throw new PathRefused(`'${at.rel}' is a symlink`);
+    if (code !== 'ENOENT' || mode !== 'write') throw e;
+    file = await open(
+      at.abs,
+      base | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW,
+      0o644,
+    );
+    created = true;
+  }
+  let real: string;
+  try {
+    real = await readlink(`/proc/self/fd/${file.fd}`);
+  } catch {
+    return file; // No /proc (macOS): the checks before opening are what there is.
+  }
+  if (real === at.root || real.startsWith(at.root + sep)) return file;
+  await file.close();
+  if (created) await unlink(real).catch(() => {});
+  throw new PathRefused(`'${at.rel}' is outside the workspace`);
 }

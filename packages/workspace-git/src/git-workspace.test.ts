@@ -153,10 +153,12 @@ describe('prepare', () => {
     expect(handle.describe.endsWith(`\n\nRun \`npm test\` for ${t.shortName}.`)).toBe(true);
   });
 
-  test('isolation other than none is refused for now', () => {
-    expect(() =>
-      gitWorkspace({ root: '/x', repository: '/y', isolation: 'container' as 'none' }),
-    ).toThrow(/isolation must be 'none'/);
+  test('isolation is none or a container with an image', () => {
+    for (const isolation of ['container', {}, { container: {} }, { container: { image: '' } }]) {
+      expect(() =>
+        gitWorkspace({ root: '/x', repository: '/y', isolation: isolation as 'none' }),
+      ).toThrow(/isolation is 'none' or \{ container: \{ image \} \}/);
+    }
   });
 });
 

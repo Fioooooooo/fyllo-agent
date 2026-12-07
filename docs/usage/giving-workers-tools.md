@@ -268,7 +268,7 @@ Not redacted: a tool's raw arguments in the ledger (the model wrote them), the T
 
 A workspace is where a ticket's worker works: a checkout of a repository, a scratch directory, a container. A playbook names one by `kind`; the framework prepares one per ticket before the worker starts, gives the worker the tools that come with it, and releases it when the ticket ends.
 
-**For a git repository, use `@fyllo-agent/workspace-git`:** a checkout per ticket on its own branch, cloned from a mirror on the host, with the tools `workspace_list_files`, `workspace_read_file`, `workspace_search` (`read`), `workspace_write_file`, `workspace_edit_file` and `workspace_exec` (`draft`):
+**For a git repository, use `@fyllo-agent/workspace-git`:** a checkout per ticket on its own branch, cloned from a mirror on the host, a container per ticket for its commands, and the tools `workspace_list_files`, `workspace_read_file`, `workspace_search` (`read`), `workspace_write_file`, `workspace_edit_file` and `workspace_exec` (`draft`):
 
 ```ts
 import { gitWorkspace } from '@fyllo-agent/workspace-git';
@@ -276,14 +276,14 @@ import { gitWorkspace } from '@fyllo-agent/workspace-git';
 const git = gitWorkspace({
   root: '/var/lib/my-app/workspaces',
   repository: 'https://github.com/acme/shop.git',
-  isolation: 'none',                     // commands on the host: tests and single-user trials only, for now
+  isolation: { container: { image: 'my-app-dev:latest', network: 'fyllo-registries' } },   // 'none' for tests
   credentials: async () => ({ username: 'x-access-token', password: await token() }),   // host-side only
   notes: 'Run the tests with `npm test`.',
 });
 // createFramework({ …, workspaces: [git] }); definePlaybook({ …, workspace: 'git' })
 ```
 
-Its options, what `prepare` and `release` do, each tool, and what `isolation: 'none'` does and doesn't protect: [the `@fyllo-agent/workspace-git` reference](reference/workspace-git.md). Containers per ticket come next.
+Its options, what `prepare` and `release` do, each tool, the container and its image and network, and why `isolation: 'none'` is for tests only: [the `@fyllo-agent/workspace-git` reference](reference/workspace-git.md).
 
 For anything else, write a `WorkspaceProvider`:
 
