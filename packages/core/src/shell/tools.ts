@@ -313,6 +313,7 @@ export function bindTool(tool: PreparedTool, options: BindOptions): ToolBinding 
           log,
           secrets: options.secrets,
           sources: { read: (resource, page) => options.sources.read(resource, page, signal) },
+          redact: (text) => options.redactor.text(text),
           ...(options.workspace ? { workspace: options.workspace } : {}),
         });
       } catch (error) {

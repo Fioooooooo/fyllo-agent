@@ -464,6 +464,7 @@ interface ToolContext {
   workspace?: WorkspaceHandle;
   sources: { read(resource: string, page?: PageRequest): Promise<ReadPage> };   // 'source/<id>/<ref>', the worker's scope
   secrets: SecretResolver;                   // host-side only; never returned to the model
+  redact(text: string): string;              // v0.27: the framework's redaction, for text the tool publishes
   signal: AbortSignal;
   log: Logger;
 }
@@ -492,6 +493,8 @@ interface ToolResult {
 4. **What is stored is the raw JSON arguments**, not the validated value (which may hold Dates or class instances): the guard's view, the ticket ledger, and an Approval's stored call ([03](03-playbooks.md#actions-and-approvals)), which is validated again just before the framework executes it.
 
 Some things a schema checks can't be expressed in JSON Schema. Libraries differ: Zod and ArkType leave a custom check out of the converted schema, Valibot throws unless `jsonSchemaOptions: { errorMode: 'ignore' }`, and ArkType turns a `Date` into an empty schema. Validation still enforces all of it; the tool's `description` should tell the model about constraints the schema can't show. `toolInput()` serves applications without a schema library and Fyllo's own tool packages, which stay free of dependencies. Protocol tools keep their hand-written schemas inside core.
+
+**Decision (v0.27): tools don't message people; what they publish is redacted.** A message to people goes through the outbox ([05](05-safety.md#communication-safety)): `maxWords`, the destination, frequency, the prefix, the cross-Source privacy rule, redaction, the duplicate rule, the message ledger and the crash-safe send. A host tool that posts a comment would skip all of it, so tools create artifacts (a branch, a pull request, a query result) and the worker talks to people with `report` and `ack`. A reply on a particular thread of the ticket (under a review comment) is a `report` feature that comes with pull request threads ([08](08-roadmap.md), M5). Text an artifact carries (a pull request's title and body) still leaves the host, and the model wrote it; tool arguments are not redacted (they are what an Approval binds), so a tool passes such text through `ctx.redact` before it sends it.
 
 **Decision (v0.19): a tool result carries no evidence.** Evidence names belong to a playbook (`test_output`), and a generic tool (`workspace_exec`) can't know which of its results is which. Evidence comes from the worker's `report`. A report citing a tool call as evidence (`ticket/<id>/tool/<n>`, checked by the framework) is a possible later addition.
 

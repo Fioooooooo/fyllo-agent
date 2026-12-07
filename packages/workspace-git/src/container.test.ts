@@ -15,10 +15,10 @@ import {
   type SecretResolver,
   shortNameFor as shortName,
   silentLogger,
-  type ToolContext,
   type ToolDefinition,
   type ToolResult,
 } from '@fyllo-agent/core';
+import { toolContext } from '@fyllo-agent/testing';
 import { workspaceContract } from '@fyllo-agent/testing/contract';
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
 import { makeRemote, sh, tempDir, ticket } from './__tests__/repos.js';
@@ -185,16 +185,13 @@ describe.skipIf(!LIVE)('containers (live: FYLLO_DOCKER=1)', () => {
     const v = await tool.input['~standard'].validate(args);
     if (v.issues) throw new Error(JSON.stringify(v.issues));
     const handle = await ws.prepare(t, new AbortController().signal);
-    const ctx: ToolContext = {
+    const ctx = toolContext({
       ticket: t,
       workspace: handle,
       signal,
       log: silentLogger,
       secrets,
-      sources: {
-        read: async (resource: string) => ({ resource, error: 'not_found' as const, message: '' }),
-      },
-    };
+    });
     return tool.invoke(v.value, ctx);
   }
 
@@ -407,16 +404,13 @@ describe.skipIf(!LIVE)('docker compose (live: FYLLO_DOCKER=1)', () => {
   async function exec(command: string): Promise<string> {
     const handle = await ws.prepare(t, new AbortController().signal);
     const tool = ws.tools.find((x) => x.name === 'workspace_exec') as ToolDefinition;
-    const ctx: ToolContext = {
+    const ctx = toolContext({
       ticket: t,
       workspace: handle,
       signal: new AbortController().signal,
       log: silentLogger,
       secrets: { get: async () => '' },
-      sources: {
-        read: async (resource: string) => ({ resource, error: 'not_found' as const, message: '' }),
-      },
-    };
+    });
     return (await tool.invoke({ command, timeoutSeconds: 60 }, ctx)).text;
   }
 

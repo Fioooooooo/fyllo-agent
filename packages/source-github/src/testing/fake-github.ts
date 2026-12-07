@@ -1,7 +1,7 @@
 // An in-memory GitHub REST API for tests: the endpoints `githubSource` uses, served through a
 // `fetch` function. Pagination (`link`), ETags, auth and injected failures behave like GitHub's.
 import { createVerify, type KeyObject } from 'node:crypto';
-import type { GhComment, GhIssue, GhIssueEvent, GhUser } from '../types.js';
+import type { GhComment, GhIssue, GhIssueEvent, GhPull, GhUser } from '../types.js';
 
 export interface FakeGitHubOptions {
   /** Tokens the fake accepts. Default `['test-token']`. */
@@ -14,6 +14,12 @@ export interface FakeGitHubOptions {
   clock?: () => Date;
   /** Page size cap, like GitHub's 100. Tests use small values to exercise pagination. */
   maxPerPage?: number;
+  /**
+   * Checks a new pull request's branches, as GitHub does against the repository: return
+   * GitHub's message (`No commits between main and fyllo/x`, `head ... does not exist`) to refuse
+   * it with a `422`. Default: every head is accepted.
+   */
+  checkPull?(repo: string, head: string, base: string): string | undefined;
 }
 
 export interface FakeRequest {
@@ -63,6 +69,13 @@ export interface FakeGitHub {
   /** Edits a comment's body (bumps `updated_at` of the comment and the issue). */
   editComment(repo: string, id: number, body: string): void;
   issue(repo: string, number: number): GhIssue | undefined;
+  /** A pull request, as the API shows it. */
+  pull(repo: string, number: number): GhPull | undefined;
+  /** Opens a pull request as `author` (a person, not through the API): its number. */
+  openPull(
+    repo: string,
+    pull: { title: string; head: string; base: string; author?: string; body?: string },
+  ): number;
   comments(repo: string, number: number): GhComment[];
   /** Make matching requests fail. */
   fail(failure: FakeFailure): void;
@@ -70,6 +83,7 @@ export interface FakeGitHub {
 
 interface RepoData {
   issues: Map<number, GhIssue>;
+  pulls: Map<number, { head: string; base: string; draft: boolean }>;
   comments: Map<number, GhComment & { repo: string; number: number }>;
   events: (GhIssueEvent & { number: number })[];
   next: number;
@@ -107,7 +121,7 @@ export function fakeGitHub(options: FakeGitHubOptions = {}): FakeGitHub {
   function repo(name: string): RepoData {
     let r = repos.get(name);
     if (!r) {
-      r = { issues: new Map(), comments: new Map(), events: [], next: 1 };
+      r = { issues: new Map(), pulls: new Map(), comments: new Map(), events: [], next: 1 };
       repos.set(name, r);
     }
     return r;
@@ -238,6 +252,17 @@ export function fakeGitHub(options: FakeGitHubOptions = {}): FakeGitHub {
     },
 
     issue: (name, number) => repo(name).issues.get(number),
+    pull: (name, number) => pullOf(name, number),
+    openPull(name, p) {
+      const number = fake.openIssue(name, {
+        title: p.title,
+        ...(p.body !== undefined ? { body: p.body } : {}),
+        author: p.author ?? 'dev1',
+        pullRequest: true,
+      });
+      repo(name).pulls.set(number, { head: p.head, base: p.base, draft: false });
+      return number;
+    },
     comments: (name, number) =>
       [...repo(name).comments.values()].filter((c) => c.number === number).map(strip),
 
@@ -364,9 +389,130 @@ export function fakeGitHub(options: FakeGitHubOptions = {}): FakeGitHub {
           .map(({ number: _, ...e }) => e);
         return page(u, list, headers);
       }
+      if (method === 'GET' && path === '/search/issues') {
+        const items = search(query.q ?? '');
+        const perPage = Math.min(100, Number(query.per_page ?? 30));
+        return json(200, {
+          total_count: items.length,
+          incomplete_results: false,
+          items: items.slice(0, perPage),
+        });
+      }
+      m = /^\/repos\/([^/]+\/[^/]+)\/pulls$/.exec(path);
+      if (m) {
+        const name = m[1] as string;
+        const r = repo(name);
+        if (method === 'GET') {
+          const state = query.state ?? 'open';
+          let list = [...r.pulls.keys()].map((n) => pullOf(name, n) as GhPull);
+          if (state !== 'all') list = list.filter((p) => p.state === state);
+          if (query.head) list = list.filter((p) => p.head.label === query.head);
+          if (query.base) list = list.filter((p) => p.base.ref === query.base);
+          return page(u, list, headers);
+        }
+        if (method === 'POST') {
+          const b = (body ?? {}) as Record<string, unknown>;
+          const invalid = (message: string) =>
+            json(422, {
+              message: 'Validation Failed',
+              errors: [{ resource: 'PullRequest', code: 'custom', message }],
+            });
+          if (typeof b.title !== 'string' || b.title === '') return invalid('title is missing');
+          if (typeof b.head !== 'string' || typeof b.base !== 'string') {
+            return invalid('head and base are required');
+          }
+          const head = b.head.includes(':') ? (b.head.split(':')[1] as string) : b.head;
+          const owner = name.split('/')[0];
+          for (const n of r.pulls.keys()) {
+            const p = pullOf(name, n) as GhPull;
+            if (p.state === 'open' && p.head.ref === head && p.base.ref === b.base) {
+              return invalid(`A pull request already exists for ${owner}:${head}.`);
+            }
+          }
+          const refused = options.checkPull?.(name, head, b.base);
+          if (refused) return invalid(refused);
+          const login =
+            installationExpiry !== undefined && options.app
+              ? `${options.app.slug}[bot]`
+              : tokenUser.login;
+          const number = fake.openIssue(name, {
+            title: b.title,
+            ...(typeof b.body === 'string' ? { body: b.body } : {}),
+            author: login,
+            pullRequest: true,
+          });
+          r.pulls.set(number, { head, base: b.base, draft: b.draft === true });
+          return json(201, pullOf(name, number));
+        }
+      }
+      m = /^\/repos\/([^/]+\/[^/]+)\/pulls\/(\d+)$/.exec(path);
+      if (m) {
+        const name = m[1] as string;
+        const number = Number(m[2]);
+        const found = pullOf(name, number);
+        if (!found) return json(404, { message: 'Not Found' });
+        if (method === 'GET') return json(200, found);
+        if (method === 'PATCH') {
+          const b = (body ?? {}) as Record<string, unknown>;
+          const issue = mustIssue(name, number);
+          if (typeof b.title === 'string') issue.title = b.title;
+          if (typeof b.body === 'string') issue.body = b.body;
+          if (b.state === 'closed' || b.state === 'open') issue.state = b.state;
+          if (typeof b.base === 'string') {
+            (repo(name).pulls.get(number) as { base: string }).base = b.base;
+          }
+          touch(issue);
+          return json(200, pullOf(name, number));
+        }
+      }
       return json(404, { message: `fake: no route for ${method} ${path}` });
     },
   };
+
+  function pullOf(name: string, number: number): GhPull | undefined {
+    const issue = repos.get(name)?.issues.get(number);
+    const p = repos.get(name)?.pulls.get(number);
+    if (!issue || !p) return undefined;
+    const owner = name.split('/')[0];
+    return {
+      number,
+      title: issue.title,
+      body: issue.body ?? null,
+      state: issue.state,
+      draft: p.draft,
+      merged: false,
+      html_url: issue.html_url,
+      user: issue.user,
+      head: { ref: p.head, label: `${owner}:${p.head}`, repo: { full_name: name } },
+      base: { ref: p.base, repo: { full_name: name } },
+      created_at: issue.created_at,
+      updated_at: issue.updated_at,
+    };
+  }
+
+  /** `GET /search/issues`: `repo:`, `is:`, `state:` qualifiers; other words must all appear. */
+  function search(q: string): (GhIssue & { repository_url: string })[] {
+    const words = q.split(/\s+/).filter(Boolean);
+    const wanted = words.filter((w) => w.startsWith('repo:')).map((w) => w.slice(5).toLowerCase());
+    const is = new Set(words.filter((w) => w.startsWith('is:')).map((w) => w.slice(3)));
+    const state = words.find((w) => w.startsWith('state:'))?.slice(6);
+    const text = words.filter((w) => !/^[a-z]+:/.test(w)).map((w) => w.toLowerCase());
+    const out: (GhIssue & { repository_url: string })[] = [];
+    for (const [name, r] of repos) {
+      if (wanted.length > 0 && !wanted.includes(name.toLowerCase())) continue;
+      for (const issue of r.issues.values()) {
+        const pr = issue.pull_request !== undefined;
+        if (is.has('issue') && pr) continue;
+        if ((is.has('pr') || is.has('pull-request')) && !pr) continue;
+        const s = state ?? (is.has('open') ? 'open' : is.has('closed') ? 'closed' : undefined);
+        if (s && issue.state !== s) continue;
+        const hay = `${issue.title}\n${issue.body ?? ''}`.toLowerCase();
+        if (!text.every((w) => hay.includes(w))) continue;
+        out.push({ ...issue, repository_url: `${baseUrl}/repos/${name}` });
+      }
+    }
+    return out.sort((a, b) => b.number - a.number);
+  }
 
   function page<T>(u: URL, list: T[], headers: Headers): Response {
     const perPage = Math.min(maxPerPage, Number(u.searchParams.get('per_page') ?? 30));

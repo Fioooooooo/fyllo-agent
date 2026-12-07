@@ -2,7 +2,7 @@
 
 A tool is a function a worker can call: read an issue, query metrics, open a pull request. Fyllo runs every tool **host-side**, in the framework's own process, not in the model's sandbox. A tool that needs a token reads it on the host and returns only its result, so credentials never reach the model.
 
-> **Status (M3, in progress):** this page covers defining a tool, its input schema, risk levels and the playbook's `actions`, capped results, the tool call ledger, secrets and redaction, and workspaces. Still to come in M3: `@fyllo-agent/workspace-git` with its file and command tools, and the GitHub tools in `@fyllo-agent/source-github`. Approvals (`approve` in `actions`) come later.
+> **Status (M3, in progress):** this page covers defining a tool, its input schema, risk levels and the playbook's `actions`, capped results, the tool call ledger, secrets and redaction, workspaces with `@fyllo-agent/workspace-git`, and the GitHub tools (see [Connecting GitHub](connecting-github.md#the-github-tools)). Approvals (`approve` in `actions`) come later.
 
 ## A complete example
 
@@ -87,6 +87,7 @@ interface ToolContext {
   secrets: SecretResolver; // get(name): the application's secrets; see Secrets
   workspace?: WorkspaceHandle;   // the ticket's prepared workspace; see Workspaces
   sources: { read(resource: string, page?: PageRequest): Promise<ReadPage> };   // see below
+  redact(text: string): string;  // the framework's redaction, for text the tool publishes
 }
 
 interface ToolResult {
@@ -102,6 +103,8 @@ Type the definition with the schema's **output** type (`ToolDefinition<z.output<
 - **`invoke`** gets the validated arguments. Return `{ text }`. For an expected failure the model can act on (not found, a conflict, a precondition), return `{ text, isError: true }`. Throw only for unexpected failures; the model then sees `The tool failed: <message>`.
 - **Pass `ctx.signal`** to `fetch`, child processes and anything else that can take long, so an interrupted turn stops the tool.
 - **`ctx.sources.read('source/<sourceId>/<ref>', { offset?, limit? })`** reads through a Source exactly as the worker's `read` tool does: only refs of the ticket's own threads, the page redacted and capped; anything else is `{ error: 'not_found' }`, and a failing Source `{ error: 'unavailable' }`. Use it to work on the ticket's own issue or conversation. A tool that needs anything wider (a search across a repository, say) calls its system with its own client.
+- **`ctx.redact(text)`** applies the framework's redaction (see [Secrets](#secrets)) to text the tool sends out: a pull request's body, a ticket in another system. The model wrote the tool's arguments, and the framework doesn't redact them; pass everything you publish from them through `ctx.redact`.
+- **A tool doesn't message people.** Messages go through `report`, the playbook's `communication` and the outbox, where the framework checks, redacts and records them. Don't write a tool that comments on an issue or posts to a channel; that would bypass all of it.
 - **`data`** is kept in the tool call ledger when it is JSON values and Dates; anything else is left out, with a warning in the log.
 - **A tool doesn't produce evidence.** Evidence names belong to a playbook (`test_output`), and a tool can't know which of its results is which. The worker attaches evidence with `report`, usually quoting what a tool returned.
 
@@ -257,7 +260,8 @@ const fyllo = createFramework({
 
 - everything it hands the model: the system prompt and stage sections, the assignment card, Inputs, and every tool result and tool error (`read` included). A token a person pasted into an issue is redacted too;
 - the tool call ledger, before it is stored (`text`, validation issues, `data`);
-- every message sent to people, right before the Source sends it (a warning in the log counts the matches).
+- every message sent to people, right before the Source sends it (a warning in the log counts the matches);
+- what a tool passes through `ctx.redact(text)` before publishing it.
 
 It recognizes:
 
@@ -471,4 +475,25 @@ test('invalid arguments and denied calls never reach the tracker', async () => {
 
 `model.requests` records every request: the tools offered (`tools`, with their JSON Schemas) and the conversation, including each tool result the model saw.
 
-To test what `invoke` does, build the tool from a client you can replace, for example `export function trackerIssueRead(tracker: Tracker): ToolDefinition<…>`, and pass a fake tracker in tests. Call `tool.invoke(args, { ticket, signal: new AbortController().signal, log, secrets: { get: async () => 'test-token-1' } })` directly, or run it through the scripted model as above. See [Testing your application](testing.md) for the harness and the scripted model.
+To test what `invoke` does, build the tool from a client you can replace, for example `export function trackerIssueRead(tracker: Tracker): ToolDefinition<…>`, pass a fake tracker in tests, and call `invoke` directly with a context from `toolContext()`:
+
+```ts
+// tools/tracker.test.ts
+import { TEST_TICKET, toolContext } from '@fyllo-agent/testing';
+import { expect, test } from 'vitest';
+import { fakeTracker } from './fake-tracker.js';
+import { trackerIssueRead } from './tracker.js';
+
+test('reads the issue', async () => {
+  const tracker = fakeTracker({ 7: { title: 'Login fails' } });
+  const tool = trackerIssueRead(tracker);
+  const result = await tool.invoke(
+    { issue: 7 },
+    toolContext({ secrets: { get: async () => 'test-token-1' } }),
+  );
+  expect(result.text).toContain('Login fails');
+  expect(tracker.reads).toEqual([{ issue: 7, ticket: TEST_TICKET.id }]);
+});
+```
+
+`toolContext(overrides?)` gives the test ticket (`TEST_TICKET`), a fresh signal, a silent logger, no secrets (`get` throws), Source reads that find nothing, no workspace, and a `redact` that changes nothing; override any field. Calling `invoke` directly skips validation, so pass arguments in their validated shape. See [Testing your application](testing.md) for the harness and the scripted model.

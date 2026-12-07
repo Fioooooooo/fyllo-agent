@@ -9,4 +9,10 @@ export {
   type WebhookRequest,
   type WebhookResponse,
 } from './github-source.js';
-export type { GhComment, GhIssue, GhIssueEvent, GhUser } from './types.js';
+export {
+  type GitHubToolsOptions,
+  type GitHubToolsWorkspace,
+  SEARCH_LIMIT_DEFAULT,
+  SEARCH_LIMIT_MAX,
+} from './tools.js';
+export type { GhComment, GhIssue, GhIssueEvent, GhPull, GhSearchItem, GhUser } from './types.js';

@@ -25,6 +25,7 @@
     "@fyllo-agent/core": "workspace:*"
   },
   "devDependencies": {
-    "@fyllo-agent/testing": "workspace:*"
+    "@fyllo-agent/testing": "workspace:*",
+    "@fyllo-agent/workspace-git": "workspace:*"
   }
 }

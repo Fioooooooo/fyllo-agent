@@ -214,8 +214,21 @@ export function nextLink(link: string | null): string | undefined {
 export function errorOf(res: Response, text: string, now: Date): GitHubError {
   let message = text.slice(0, 300);
   try {
-    const parsed = JSON.parse(text) as { message?: unknown };
+    const parsed = JSON.parse(text) as { message?: unknown; errors?: unknown };
     if (typeof parsed.message === 'string') message = parsed.message;
+    // Validation errors (422) say what is wrong in `errors`: "No commits between main and x".
+    if (Array.isArray(parsed.errors)) {
+      const details = parsed.errors
+        .map((e) =>
+          typeof e === 'string'
+            ? e
+            : typeof e?.message === 'string'
+              ? e.message
+              : [e?.resource, e?.field, e?.code].filter((x) => typeof x === 'string').join(' '),
+        )
+        .filter((d) => d !== '');
+      if (details.length > 0) message = `${message}: ${details.join('; ')}`;
+    }
   } catch {
     // not JSON; keep the text
   }

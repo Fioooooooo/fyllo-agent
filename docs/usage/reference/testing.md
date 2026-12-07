@@ -189,6 +189,22 @@ ws.state(ticketId);  // 'prepared' | 'kept' | undefined
 
 Its tools, with the names and risk levels of `@fyllo-agent/workspace-git`'s file tools: `workspace_list_files` (`{ dir? }`, `read`), `workspace_read_file` (`{ path }`, `read`; a missing file is a tool error) and `workspace_write_file` (`{ path, content }`, `draft`). Paths are relative; an absolute path or one with `..` is invalid. The handle is `{ id: '<kind>-<shortName>', cwd: '/workspaces/<shortName>', env: {}, describe }`. `release(…, 'destroy')` removes the files; `'keep'` keeps them, and a later `prepare` returns them.
 
+## `toolContext(overrides?): ToolContext` and `TEST_TICKET`
+
+A `ToolContext` for calling a tool's `invoke` directly, without the framework.
+
+```ts
+import { TEST_TICKET, toolContext } from '@fyllo-agent/testing';
+
+const ctx = toolContext({
+  secrets: { get: async () => 'test-token-1' },          // default: get throws "secret '<name>' is not configured"
+  redact: (text) => text.replaceAll('sk-test', '[REDACTED]'),   // default: returns text unchanged
+});
+const result = await tool.invoke({ issue: 7 }, ctx);
+```
+
+Defaults: `ticket: TEST_TICKET` (id `01TESTTICKET000000000000`, shortName `test-test-ticket-000000`, playbook `test`, stage `start`, status `open`, `data: {}`), a fresh `signal` that never aborts, `log: silentLogger`, no `workspace`, and `sources.read` that answers `{ error: 'not_found' }` for every resource. Any field you pass replaces the default. `invoke` called this way skips validation and the action policy: pass arguments in their validated shape, or call `tool.input['~standard'].validate(args)` first.
+
 ## Contract suites: `@fyllo-agent/testing/contract`
 
 ### `storeContract(name, create)`

@@ -37,6 +37,29 @@ export interface GhComment {
   updated_at: string;
 }
 
+/** A pull request, as `GET /repos/<repo>/pulls/<n>` gives it (the parts the tools read). */
+export interface GhPull {
+  number: number;
+  title: string;
+  body?: string | null;
+  state: 'open' | 'closed';
+  draft?: boolean;
+  merged?: boolean;
+  html_url: string;
+  user: GhUser | null;
+  head: { ref: string; label?: string; repo: { full_name: string } | null };
+  base: { ref: string; repo?: { full_name: string } | null };
+  created_at: string;
+  updated_at: string;
+}
+
+/** An item of `GET /search/issues`. */
+export interface GhSearchItem extends GhIssue {
+  /** `…/repos/<owner>/<repo>` */
+  repository_url: string;
+  body?: string | null;
+}
+
 export interface GhIssueEvent {
   id: number;
   /** `labeled`, `closed`, `renamed`, … */

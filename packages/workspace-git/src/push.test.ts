@@ -103,7 +103,7 @@ describe('push', () => {
     git(repo, 'tag', 'v9');
     await ws.push(t, { signal: signal() });
     expect(git(remote, 'for-each-ref', '--format=%(refname)')).toBe(
-      ['refs/heads/fyllo/' + t.shortName, 'refs/heads/trunk'].join('\n'),
+      [`refs/heads/fyllo/${t.shortName}`, 'refs/heads/trunk'].join('\n'),
     );
   });
 

@@ -56,6 +56,11 @@ export interface ToolContext {
    * system itself.
    */
   sources: { read(resource: string, page?: PageRequest): Promise<ReadPage> };
+  /**
+   * The framework's redaction (known secret values, token patterns) for text the tool publishes,
+   * such as a pull request's body: the model wrote the arguments, and they are not redacted.
+   */
+  redact(text: string): string;
 }
 
 /** One problem with a tool's arguments, as `toolInput`'s `validate` reports it. */

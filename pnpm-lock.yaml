@@ -210,6 +210,9 @@ importers:
       '@fyllo-agent/testing':
         specifier: workspace:*
         version: link:../testing
+      '@fyllo-agent/workspace-git':
+        specifier: workspace:*
+        version: link:../workspace-git
 
   packages/store-postgres:
     dependencies:

@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'vitest';
 import { workspaceContract } from './contract/workspace.js';
 import { fakeWorkspace } from './fake-workspace.js';
+import { toolContext } from './tool-context.js';
 
 workspaceContract('fakeWorkspace', async () => ({ provider: fakeWorkspace() }));
 
@@ -15,16 +16,8 @@ describe('fakeWorkspace', () => {
     status: 'open' as const,
     data: {},
   };
-  const ctx = (workspace?: { id: string; env: Record<string, string>; describe: string }) => ({
-    ticket: info,
-    signal: new AbortController().signal,
-    log: { debug() {}, info() {}, warn() {}, error() {} },
-    secrets: { get: async () => '' },
-    sources: {
-      read: async (resource: string) => ({ resource, error: 'not_found' as const, message: '' }),
-    },
-    ...(workspace ? { workspace } : {}),
-  });
+  const ctx = (workspace?: { id: string; env: Record<string, string>; describe: string }) =>
+    toolContext({ ticket: info, ...(workspace ? { workspace } : {}) });
 
   test('files per ticket; the tools work on the handle; destroy removes them, keep keeps them', async () => {
     const ws = fakeWorkspace({ files: { 'README.md': 'hello' } });

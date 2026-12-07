@@ -4,9 +4,9 @@
 pnpm add @fyllo-agent/source-github
 ```
 
-A Source for GitHub issues. No SDK: it uses `fetch` and `node:crypto`, and the GitHub REST API version `2026-03-10`. For setup and examples, read [Connecting GitHub](../connecting-github.md).
+A Source for GitHub issues, and host tools for a worker's branch and pull request. No SDK: it uses `fetch` and `node:crypto`, and the GitHub REST API version `2026-03-10`. For setup and examples, read [Connecting GitHub](../connecting-github.md).
 
-> **Status (M2):** issues only; pull requests are skipped.
+> **Status (M3, in progress):** the Source reads issues only; pull requests are skipped as Triggers. The tools open and update pull requests.
 
 ## `githubSource(options): GitHubSource`
 
@@ -33,6 +33,16 @@ interface GitHubSource extends Source {
   webhook(request: WebhookRequest): Promise<WebhookResponse>;   // never throws
   sync(): Promise<void>;               // poll every repository now; rejects if the poll fails
   gitCredentials(url: string): Promise<{ username: string; password: string } | undefined>;
+  tools(options: GitHubToolsOptions): ToolDefinition[];
+}
+interface GitHubToolsOptions {
+  workspace: GitHubToolsWorkspace;     // gitWorkspace(…) fits
+  repoOf?(url: string): string | undefined;   // default: the watched repository an HTTPS URL on this host names
+}
+interface GitHubToolsWorkspace {
+  checkout(ticket: Pick<TicketInfo, 'shortName'>): Promise<{ url: string; base: string; branch: string } | undefined>;
+  push(ticket: Pick<TicketInfo, 'id' | 'shortName'>, options: { signal: AbortSignal }):
+    Promise<{ url: string; branch: string; commit: string; created: boolean; upToDate: boolean }>;
 }
 interface WebhookRequest { headers: Record<string, string | string[] | undefined>; body: string | Uint8Array }
 interface WebhookResponse { status: number; body: string }
@@ -62,6 +72,17 @@ GitHub records a `labeled` event also for labels chosen when an issue is created
 
 **`gitCredentials(url)`.** Pass it as `gitWorkspace({ credentials: github.gitCredentials })`. For an HTTPS clone URL of a watched repository on this Source's GitHub host (`https://github.com/owner/repo`, with or without `.git`, case aside; for GitHub Enterprise Server the host of `baseUrl`), it returns `{ username: 'x-access-token', password }` with the token, or an installation token for a GitHub App (shared with the API requests and renewed 5 minutes before it expires). Any other URL gets `undefined`: another repository or host, `http:`, SSH, a URL with a user name or a query. Pushing needs `contents: write` on the repository.
 
+**`tools({ workspace, repoOf? })`.** Four tools on the Source's client (its request queue, `writeIntervalMs` between writes, the agent's identity). Each call first resolves the ticket's target: `workspace.checkout(ctx.ticket)` (no checkout → tool error) and `repoOf(checkout.url)` (`undefined` → tool error, before any request). Arguments are checked, and unknown ones are invalid.
+
+| Tool | Risk | Arguments | Requests and results |
+|---|---|---|---|
+| `github_push_branch` | `draft` | `{}` | `workspace.push(ctx.ticket, { signal })`. Text: `Pushed <branch> at <short commit> to <repo> (new branch).` or `<branch> is already at <short commit> on GitHub; nothing new to push.`, then `Compare: https://<host>/<repo>/compare/<base>...<branch>`. `data`: `{ repo, url, branch, commit, created, upToDate }`. An error named `GitPushError` → tool error `Not pushed: <message>`; anything else throws. |
+| `github_open_pr` | `draft` | `title` (1–256), `body` (≤ 60 000), `base?`, `draft?` | `GET /repos/<repo>/pulls?head=<owner>:<branch>&state=open`; if one is open, returns it (`data.existing: true`). Otherwise `POST /repos/<repo>/pulls` with `ctx.redact(title)`, `ctx.redact(body)`, `head: <branch>`, `base` (default the checkout's `base`), `draft` (default `false`). `data`: `{ number, url, existing }`. A `422` → tool error `No pull request opened. GitHub 422: Validation Failed: <GitHub's messages>`. |
+| `github_update_pr` | `draft` | `number`, at least one of `title`, `body`, `state` (`open`, `closed`) | `GET /repos/<repo>/pulls/<number>`; refused (tool error, no write) unless its head is `<branch>` in `<repo>`. Then `PATCH` with the changed fields, title and body through `ctx.redact`. `data`: `{ number, url, state }`. |
+| `github_search_issues` | `read` | `query` (1–200), `state?` (`open`, `closed`, `all`), `limit?` (1–30, default 10) | `GET /search/issues?q=<query> [is:issue] [is:<state>] repo:<each watched repo>&per_page=<limit>`. `is:issue` is added unless the query has `is:` or `type:`. A query containing `repo:`, `org:`, `user:` or `owner:` (also negated or in parentheses) is invalid. Results from other repositories are dropped. Text: JSON `{ total, shown, items: [{ number, repo, title, state, pullRequest?, labels, url, preview }] }`; `preview` is the body's first 300 characters. |
+
+Other GitHub failures throw a `GitHubError`, and the model sees `The tool failed: <message>`. Exported constants: `SEARCH_LIMIT_DEFAULT` (10), `SEARCH_LIMIT_MAX` (30).
+
 **`webhook(request)`.** Checks `X-Hub-Signature-256` against the raw body (constant time). `ping` → `200`. `issues` and `issue_comment` deliveries for a watched repository and a non-PR issue → `202 accepted`, and the Source syncs that issue in the background. Other events and repositories → `202 ignored`. Bad or missing signature → `401`; no `webhookSecret` → `404`; payload without an issue → `400`; Source stopped → `503`.
 
 ### `verifySignature(secret, body, header): boolean`
@@ -89,6 +110,9 @@ interface FakeGitHubOptions {
   app?: { slug: string; iss: string; publicKey: string | KeyObject; installationId: number };   // JWTs are verified
   clock?: () => Date;           // timestamps and token expiry
   maxPerPage?: number;          // default 100; small values exercise pagination
+  // refuses a new pull request with this message (a 422), as GitHub does when the head is
+  // missing or has no commits beyond the base; default: every pull request is accepted
+  checkPull?(repo: string, head: string, base: string): string | undefined;
 }
 
 interface FakeGitHub {
@@ -107,11 +131,16 @@ interface FakeGitHub {
   editComment(repo: string, id: number, body: string): void;
   issue(repo: string, number: number): GhIssue | undefined;
   comments(repo: string, number: number): GhComment[];
+  pull(repo: string, number: number): GhPull | undefined;   // as GET /repos/<repo>/pulls/<n> shows it
+  openPull(repo: string, pull: { title: string; head: string; base: string; author?: string; body?: string }): number;   // as a person
   fail(failure: { method?: string; path?: RegExp | string; status: number; headers?: Record<string, string>; message?: string; times?: number }): void;
 }
 ```
 
-Besides the endpoints the poll uses, the fake serves `GET /repos/<repo>/issues/<n>` (with `comments`, the count, and `assignees`) and `GET /repos/<repo>/issues/comments/<id>`.
+Besides the endpoints the poll uses, the fake serves `GET /repos/<repo>/issues/<n>` (with `comments`, the count, and `assignees`), `GET /repos/<repo>/issues/comments/<id>`, and for the tools:
+
+- `GET /repos/<repo>/pulls` (`state`, `head=<owner>:<branch>`, `base` filters), `POST /repos/<repo>/pulls` (`422` for a missing title, an open pull request with the same head and base, or a `checkPull` refusal), `GET` and `PATCH /repos/<repo>/pulls/<n>` (`title`, `body`, `state`, `base`). A pull request is also an issue with `pull_request` set, sharing its number; it is opened by `tokenUser`, or `<slug>[bot]` with App auth. Its `html_url` ends in `/pull/<n>`.
+- `GET /search/issues`: `repo:`, `is:issue`, `is:pr`, `is:open`, `is:closed` and `state:` qualifiers; every other word must appear in the title or body (case aside). Newest number first; `total_count` counts every match.
 
 Users are created on first use (`author` defaults to `qa1`). Like GitHub, `openIssue` with `labels` also records a `labeled` event per label, by the author. Comments posted through the API are authored by `tokenUser`, or by `<slug>[bot]` with App auth.
 

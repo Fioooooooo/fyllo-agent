@@ -6,6 +6,7 @@ import type {
   SendResult,
   Source,
   SourceContext,
+  ToolDefinition,
   TriggerInput,
 } from '@fyllo-agent/core';
 import { createClient, type GitHubAuth, type GitHubClient, GitHubError } from './client.js';
@@ -20,6 +21,7 @@ import {
   parseRef,
   threadOfRef,
 } from './resources.js';
+import { type GitHubToolsOptions, githubTools } from './tools.js';
 import type { GhComment, GhIssue, GhIssueEvent, GhUser } from './types.js';
 
 export interface GitHubSourceOptions {
@@ -78,6 +80,13 @@ export interface GitHubSource extends Source {
    * `{ username: 'x-access-token', password }`; `undefined` for any other URL.
    */
   gitCredentials(url: string): Promise<{ username: string; password: string } | undefined>;
+  /**
+   * The GitHub host tools for workers, on this Source's client: `github_push_branch`,
+   * `github_open_pr`, `github_update_pr`, `github_search_issues`. They act on the ticket's
+   * branch in `workspace` and the pull request from it, in the watched repository its checkout
+   * was cloned from.
+   */
+  tools(options: GitHubToolsOptions): ToolDefinition[];
 }
 
 interface RepoState {
@@ -414,6 +423,12 @@ export function githubSource(options: GitHubSourceOptions): GitHubSource {
       if (!watchedRepoOf(url)) return undefined;
       return { username: 'x-access-token', password: await client.token() };
     },
+
+    tools: (toolOptions) =>
+      githubTools(
+        { client, repos, webBase: `https://${gitHost}`, repoOf: watchedRepoOf },
+        toolOptions,
+      ),
 
     threadOf: (ref) => threadOfRef(id, repos, ref),
 

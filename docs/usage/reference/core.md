@@ -260,6 +260,9 @@ interface ToolContext {
   secrets: SecretResolver;
   // 'source/<id>/<ref>' with the worker's scope: the same page the worker's `read` gets
   sources: { read(resource: string, page?: PageRequest): Promise<ReadPage> };
+  // the framework's redaction (known secrets, token patterns, redact options), for text the tool
+  // publishes; tool arguments are the model's and are not redacted
+  redact(text: string): string;
 }
 interface ToolResult {
   text: string;
@@ -294,7 +297,7 @@ const REDACTED: '[REDACTED]';
 const TOKEN_PATTERNS: readonly { name: string; pattern: RegExp }[];
 ```
 
-`createFramework({ secrets })` takes a `SecretResolver` or a `Record<string, string>`. `ToolContext.secrets` wraps it: `get` of a name that isn't configured (or whose value is empty) throws `secret '<name>' is not configured`, and every value it returns joins the redaction set for the life of the process; a record's values join at startup. Known values are matched as they are, URL-encoded and JSON-escaped. Redaction applies to everything handed to a session (prompt sections, cards, Inputs, every tool result and thrown tool error), before any text is cut for a preview, a `read` page or the result cap, to the stored tool call record (`text`, `issues`, `data`), and to outgoing messages before `Source.send`. It does not apply to raw tool arguments, stored Triggers and Threads, or logs. Redacting text twice gives the same text.
+`createFramework({ secrets })` takes a `SecretResolver` or a `Record<string, string>`. `ToolContext.secrets` wraps it: `get` of a name that isn't configured (or whose value is empty) throws `secret '<name>' is not configured`, and every value it returns joins the redaction set for the life of the process; a record's values join at startup. Known values are matched as they are, URL-encoded and JSON-escaped. Redaction applies to everything handed to a session (prompt sections, cards, Inputs, every tool result and thrown tool error), before any text is cut for a preview, a `read` page or the result cap, to the stored tool call record (`text`, `issues`, `data`), to outgoing messages before `Source.send`, and to what a tool passes to `ToolContext.redact`. It does not apply to raw tool arguments, stored Triggers and Threads, or logs. Redacting text twice gives the same text.
 
 ### Workspaces
 

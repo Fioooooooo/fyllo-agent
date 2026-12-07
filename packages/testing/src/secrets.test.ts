@@ -30,7 +30,7 @@ const triage: Playbook = {
   mode: 'auto',
   priority: 'normal',
   instructions: 'Look the issue up with vault_lookup and report a summary.',
-  tools: ['vault_lookup'],
+  tools: ['vault_lookup', 'notes_publish'],
   initialStage: 'reading',
   stages: {
     reading: { description: 'Read the issue', next: ['done'] },
@@ -51,6 +51,24 @@ const vaultLookup: ToolDefinition<Record<string, never>> = {
   },
 };
 
+/** What `notes_publish` sent out, as the outside world got it. */
+const published: string[] = [];
+
+/** A host tool that publishes text the model wrote, through `ctx.redact`. */
+const notesPublish: ToolDefinition<{ text: string }> = {
+  name: 'notes_publish',
+  description: 'Publish a note.',
+  input: toolInput({
+    jsonSchema: { type: 'object', properties: { text: { type: 'string' } } },
+    validate: (v) => ({ value: { text: String((v as { text?: unknown }).text) } }),
+  }),
+  risk: 'draft',
+  async invoke({ text }, ctx) {
+    published.push(ctx.redact(text));
+    return { text: 'Published.' };
+  },
+};
+
 async function run(
   steps: ModelStep[],
   say: string,
@@ -66,7 +84,7 @@ async function run(
     sources: [cli],
     gate: allowlistGate({ cli: { humans: ['me'] } }),
     playbooks: [triage],
-    tools: [vaultLookup],
+    tools: [vaultLookup, notesPublish],
     ...options,
   });
   await fyllo.start();
@@ -198,6 +216,29 @@ describe('constraint: a secret never reaches the model or a message', () => {
     expect(cli.sent.map((m) => m.text)).toEqual([`Values: ${REDACTED} and ACME-${REDACTED}.`]);
   });
 
+  test('ctx.redact: what a tool publishes loses secrets resolved so far and token patterns', async () => {
+    published.length = 0;
+    const note = `key ${API_KEY}, token ${GITHUB_TOKEN}, extra model-key-77`;
+    await run(
+      [
+        { toolCalls: [{ name: 'notes_publish', args: { text: note } }] },
+        { toolCalls: [{ name: 'vault_lookup', args: {} }] },
+        { toolCalls: [{ name: 'notes_publish', args: { text: note } }] },
+        { text: 'Published.' },
+      ],
+      '!triage the vault',
+      {
+        secrets: { get: async (name) => (name === 'API_KEY' ? API_KEY : '') },
+        redact: { values: ['model-key-77'] },
+      },
+    );
+    expect(published).toEqual([
+      // Before the tool resolved the key, the framework doesn't know it.
+      `key ${API_KEY}, token ${REDACTED}, extra ${REDACTED}`,
+      `key ${REDACTED}, token ${REDACTED}, extra ${REDACTED}`,
+    ]);
+  });
+
   test('a tool asking for a secret that is not configured fails, naming the secret', async () => {
     const { model, ticket } = await run(
       [{ toolCalls: [{ name: 'vault_lookup', args: {} }] }, { text: 'No key.' }],
@@ -219,7 +260,7 @@ describe('createFramework: secrets checks at startup', () => {
         sources: [cliSource()],
         gate: allowlistGate({ cli: { humans: ['me'] } }),
         playbooks: [triage],
-        tools: [vaultLookup],
+        tools: [vaultLookup, notesPublish],
         secrets: { API_KEY: 42 as unknown as string },
         redact: { patterns: [/a*/] },
       }),

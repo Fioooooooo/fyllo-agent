@@ -2,7 +2,7 @@
 
 `@fyllo-agent/source-github` turns activity on GitHub issues into Triggers and posts the agent's messages as issue comments. This guide sets it up, explains what reaches your playbooks, and ends with an example bug-fix playbook to copy.
 
-> **Status (M2):** issues only. Pull requests, reviews and CI checks, and the GitHub tools a worker uses to push and open pull requests, come in later milestones.
+> **Status (M3, in progress):** issues, and the GitHub tools a worker uses to push its branch, open and update its pull request, and search issues. The Source doesn't read pull requests, reviews or CI checks yet; that comes in a later milestone.
 
 ## 1. Give the agent its own GitHub identity
 
@@ -10,8 +10,8 @@ The Source drops everything its own identity does on GitHub, so it never reacts 
 
 | Identity | Setup | `auth` option |
 |---|---|---|
-| A GitHub App (recommended) | Create an App with repository permissions **Issues: read and write** and **Metadata: read**. Under "Subscribe to events", tick **Issues** and **Issue comment** if you use webhooks. Install it on the repositories. Note the **Client ID**, generate a **private key** (`.pem`), and note the **installation id** (the number at the end of the installation's settings URL). | `{ app: { clientId, privateKey, installationId } }` |
-| A bot account | Create a separate GitHub user, give it access to the repositories, and create a fine-grained personal access token with **Issues: read and write** for them. | `{ token }` |
+| A GitHub App (recommended) | Create an App with repository permissions **Issues: read and write** and **Metadata: read**; for [the GitHub tools](#the-github-tools) also **Contents: read and write** and **Pull requests: read and write**. Under "Subscribe to events", tick **Issues** and **Issue comment** if you use webhooks. Install it on the repositories. Note the **Client ID**, generate a **private key** (`.pem`), and note the **installation id** (the number at the end of the installation's settings URL). | `{ app: { clientId, privateKey, installationId } }` |
+| A bot account | Create a separate GitHub user, give it access to the repositories, and create a fine-grained personal access token with **Issues: read and write** for them (for the tools also **Contents** and **Pull requests: read and write**). | `{ token }` |
 
 The agent's comments appear as `<app-slug>[bot]` or as the bot account.
 
@@ -169,6 +169,54 @@ await store.close();
 
 Inside the running application, `fyllo.decisions(query)` and `fyllo.trigger(id)` return the same.
 
+## The GitHub tools
+
+`github.tools({ workspace })` returns four host tools that act on the ticket's git workspace and its pull request, with the Source's client and identity:
+
+| Tool | Risk | Arguments | Does |
+|---|---|---|---|
+| `github_push_branch` | `draft` | none | Pushes the ticket's branch (`fyllo/<shortName>`), fast-forward only. Returns the commit and a compare link. A refused push (nothing committed, the branch changed on GitHub) is a tool error with the reason. |
+| `github_open_pr` | `draft` | `title`, `body`, `base?`, `draft?` | Opens a pull request from the ticket's branch into `base` (default: the branch the checkout started from). If one from that branch is already open, returns it, so a repeated call opens nothing twice. GitHub's validation errors (`No commits between …`) come back as tool errors. |
+| `github_update_pr` | `draft` | `number`, `title?`, `body?`, `state?` | Changes the ticket's own pull request (its head is the ticket's branch); any other is refused. `state: 'closed'` closes it, `'open'` reopens it. |
+| `github_search_issues` | `read` | `query`, `state?` (`open`, `closed`, `all`), `limit?` (default 10, at most 30) | GitHub's issue search, limited to the watched repositories. A query with `repo:`, `org:`, `user:` or `owner:` is invalid. Without `is:` or `type:` it finds issues only; add `is:pr` for pull requests. Each result has number, repo, title, state, labels, url and the first 300 characters of the body. |
+
+The repository is the one the ticket's checkout was cloned from, and it must be one the Source watches: an HTTPS URL on the Source's GitHub host, such as `https://github.com/acme/shop.git`. For any other checkout the tools refuse. Titles and bodies pass through the framework's redaction before they reach GitHub.
+
+```ts
+// main.ts
+import { allowlistGate, createFramework, definePlaybook } from '@fyllo-agent/core';
+import { githubSource } from '@fyllo-agent/source-github';
+import { gitWorkspace } from '@fyllo-agent/workspace-git';
+
+const github = githubSource({ repos: ['acme/shop'], auth: { token: process.env.FYLLO_GITHUB_TOKEN ?? '' } });
+const git = gitWorkspace({
+  root: '/var/lib/my-app/workspaces',
+  repository: 'https://github.com/acme/shop.git',
+  isolation: { container: { image: 'my-app-dev:latest' } },
+  credentials: (url) => github.gitCredentials(url),
+});
+
+const fixer = definePlaybook({
+  // … id, match, stages as in the example below …
+  workspace: 'git',
+  tools: ['github_push_branch', 'github_open_pr', 'github_update_pr', 'github_search_issues'],
+});
+
+const fyllo = createFramework({
+  store,
+  runtime,
+  sources: [github],
+  gate: allowlistGate({ github: { humans: ['alice'] } }),
+  playbooks: [fixer],
+  workspaces: [git],
+  tools: github.tools({ workspace: git }),
+});
+```
+
+`workspace` needs `checkout(ticket)` and `push(ticket, { signal })`, which `gitWorkspace` has; `@fyllo-agent/source-github` doesn't depend on `@fyllo-agent/workspace-git`. In tests, where the repository is a local path, pass `repoOf: (url) => (url === localRepo ? 'acme/shop' : undefined)` to name the watched repository it stands for.
+
+There is no tool to comment on an issue: the worker's messages go through `report` and the playbook's `communication`, where the framework checks, redacts and records them. The pull request the agent opens doesn't become a thread of the ticket yet; the worker reports its number.
+
 ## Example: a bug-fix playbook
 
 Copy it into `playbooks/bugfix.ts` and change it to fit your team. Fyllo doesn't ship it as a package: the labels, stages and instructions are your policy.
@@ -256,7 +304,8 @@ Notes:
 - Start on the label event, not on `issue.opened`. GitHub records an `issue.labeled` event also for labels chosen when the issue is created (from the web form and from the API), so `issue.labeled` alone covers new and relabelled issues, each exactly once. Matching `issue.opened` with `data.labels` as well would count every new labelled issue twice.
 - A labelled issue is `start`: with `mode: 'observe'` and a listed human who didn't address the agent (`inferred`), it becomes a `would_accept` decision. A listed human who mentions the agent is `explicit` and always runs.
 - A comment that mentions the agent is a `candidate`: the router decides. The router isn't available yet, so such comments wait (their disposition shows `routing`).
-- `pr_open → done` is reported by the worker for now. A later version ends the ticket when the pull request is merged (`endOn`), and adds the workspace and the GitHub tools the worker needs to push and open the pull request.
+- `pr_open → done` is reported by the worker for now. A later version ends the ticket when the pull request is merged (`endOn`).
+- To let the worker change code and open the pull request, add `workspace: 'git'` and the [GitHub tools](#the-github-tools) to `tools`, and register a `gitWorkspace` and `github.tools({ workspace })` in `createFramework`.
 
 ## Testing without GitHub
 
@@ -283,4 +332,4 @@ await fyllo.settle();
 expect(await fyllo.decisions({ kinds: ['would_accept'] })).toHaveLength(1);
 ```
 
-See the [reference](reference/source-github.md) for the fake's full API.
+The fake also serves pull requests and issue search for the tools: `gh.pull(repo, number)` shows one, `gh.openPull(…)` opens one as a person, and `fakeGitHub({ checkPull })` refuses a new pull request with GitHub's message (for example after checking a local repository for the branch). See the [reference](reference/source-github.md) for the fake's full API.

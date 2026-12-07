@@ -29,7 +29,7 @@ Messages on a subscribed thread reach the worker as **context, never authority**
 | Risk | Meaning | Examples | v1 default policy |
 |---|---|---|---|
 | `read` | No side effects outside the framework | query metrics or logs, read files, list deploys, `git log` | `auto` |
-| `draft` | Creates something a person reviews before it has effect | push a branch, open a PR or draft doc, comment on an issue | `auto` (bug fix), `approve` for unfamiliar playbooks |
+| `draft` | Creates something a person reviews before it has effect | push a branch, open a PR or draft doc | `auto` (bug fix), `approve` for unfamiliar playbooks |
 | `reversible` | Changes live state; can be undone | restart a service, scale, roll back a deploy, toggle a feature flag | `approve`, with a narrow `autoAllow` list after observation |
 | `irreversible` | Cannot be undone, or has external consequences | merge to main, delete data, run arbitrary commands on servers, notify customers | `deny` in v1; `approve` later only with two approvers |
 
@@ -55,7 +55,7 @@ Rules:
   - **Known values:** every value of a secrets record (from startup), every value `secrets.get` has returned since the process started, and `redact.values`; each also in its URL-encoded and JSON-escaped form. A value shorter than 8 characters is not matched, because it would cut ordinary words out of text; a warning names its secret.
   - **Token patterns:** GitHub tokens (`ghp_`, `gho_`, `ghu_`, `ghs_`, `ghr_`, `github_pat_`), `sk-` API keys (OpenAI, Anthropic), AWS access key ids, Slack tokens (`xox?-`), Google API keys (`AIza`), Stripe live keys, JWTs, PEM private key blocks, the credential in an `Authorization: Bearer|Basic|token` header, and the password in a URL (`https://x-access-token:…@github.com`, how git remotes carry tokens). Applications add their own (`redact.patterns`); a pattern that matches the empty string is refused at startup.
   - A match becomes `[REDACTED]`; for a header or a URL, only the credential part. Redacting twice changes nothing.
-  - **Where:** (1) everything the framework hands a session: the system and context sections, cards, Inputs, every tool result (protocol tools such as `read`, and host tools) and a tool's error, so a token a person pasted into an issue doesn't reach the model either. Text is redacted before it is cut (the card's preview, a `read` page, the 4,000-character cap), so no part of a secret shows at a cut; (2) the tool call record (`text`, `issues`, `data`) before it is stored; (3) every outgoing message, in the outbox right before `Source.send`, with a warning that counts the matches.
+  - **Where:** (1) everything the framework hands a session: the system and context sections, cards, Inputs, every tool result (protocol tools such as `read`, and host tools) and a tool's error, so a token a person pasted into an issue doesn't reach the model either. Text is redacted before it is cut (the card's preview, a `read` page, the 4,000-character cap), so no part of a secret shows at a cut; (2) the tool call record (`text`, `issues`, `data`) before it is stored; (3) every outgoing message, in the outbox right before `Source.send`, with a warning that counts the matches; (4) **(v0.27)** text a host tool publishes, which the tool passes through `ctx.redact`.
   - **Not redacted:** a tool's raw arguments (what an Approval binds and runs; the model wrote them), the Triggers and Threads that Sources record, and the application's logs. A secret the framework doesn't know and no pattern matches still gets through, so tools must not return secrets in the first place.
 - Workspaces get **no secrets**. Fetching into the host's mirror, git push (from a bundle the workspace makes, never by reading the checkout as a repository, v0.26), PR creation and comments run host-side with the agent's own account; the git workspace gets its credentials from a host-side function ([02](02-spi.md#workspace)).
 - The agent uses **its own accounts** (e.g. a GitHub App or bot user, a read-only monitoring account), never a person's.
@@ -78,6 +78,7 @@ Per playbook ([03](03-playbooks.md)): `maxTurns`, `maxCostUsd`, `maxDurationMs`,
 
 - Every message goes through the outbox. The framework enforces length (`maxWords`), the destination (the originating conversation unless the playbook says otherwise), and frequency (`progress: 'none'` by default).
 - An optional configurable prefix on messages (e.g. "Automated agent:").
+- **(v0.27)** Host tools don't send messages to people; they make artifacts, and text an artifact carries (a pull request's body) goes through `ctx.redact` ([02](02-spi.md#tools)).
 - No private content crosses Sources unless the playbook allows it. For example, chat content is not posted to a public GitHub repository.
 
 ## Prompt-injection posture

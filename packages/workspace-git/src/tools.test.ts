@@ -3,11 +3,11 @@ import { dirname, join } from 'node:path';
 import {
   type SecretResolver,
   silentLogger,
-  type ToolContext,
   type ToolDefinition,
   type ToolResult,
   type WorkspaceHandle,
 } from '@fyllo-agent/core';
+import { toolContext } from '@fyllo-agent/testing';
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
 import { makeRemote, tempDir, ticket } from './__tests__/repos.js';
 import { type GitWorkspace, gitWorkspace } from './git-workspace.js';
@@ -65,16 +65,13 @@ async function call(
       issues: v.issues.map((i) => `${(i.path ?? []).join('.')}: ${i.message}`),
     };
   }
-  const ctx: ToolContext = {
+  const ctx = toolContext({
     ticket: t,
     workspace: handle,
     signal,
     log: silentLogger,
     secrets,
-    sources: {
-      read: async (resource: string) => ({ resource, error: 'not_found' as const, message: '' }),
-    },
-  };
+  });
   return tool.invoke(v.value, ctx);
 }
 

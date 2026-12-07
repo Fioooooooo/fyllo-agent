@@ -22,3 +22,4 @@ export { memoryStore } from './memory-store.js';
 export { echoPlaybook } from './playbooks/echo.js';
 export type { ModelStep, RecordedRequest, ScriptedModel } from './scripted-model.js';
 export { scriptedModel } from './scripted-model.js';
+export { TEST_TICKET, toolContext } from './tool-context.js';
