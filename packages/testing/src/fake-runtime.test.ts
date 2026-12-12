@@ -7,7 +7,6 @@ const spec = (key: string, calls: string[] = []): SessionSpec => ({
   role: 'worker',
   system: [],
   context: async () => [{ name: 'stage', text: 'now' }],
-  builtinTools: [],
   tools: [
     {
       name: 'echo',

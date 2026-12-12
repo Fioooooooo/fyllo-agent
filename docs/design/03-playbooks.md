@@ -42,7 +42,6 @@ interface Playbook {
   instructions: string;                // natural language; becomes part of the worker's system prompt
   workspace?: string;                  // WorkspaceProvider kind; its tools come with it
   tools?: string[];                    // host-side tool names (application and package tools)
-  builtinTools?: string[];             // runtime tools allowed (e.g. ['read','edit','shell']); needs `workspace`
   model?: { provider: string; id: string; effort?: string };   // override the worker default
 
   // ── Milestones ─────────────────────────────────────────────────
@@ -219,7 +218,7 @@ spawn_ticket({ playbook: 'bugfix', title: string, brief: string, threads?: Threa
 | Role | Sees |
 |---|---|
 | Router | The catalog: `id`, `description`, `priority` for candidate playbooks (all playbooks when nothing matched) |
-| Worker | Framework base prompt → team sections → playbook `instructions` and stages → current stage with its description and allowed next stages and required evidence → workspace `describe` → environment. Tools: protocol tools + the playbook's `tools` + its workspace's `tools` + allowed `builtinTools`. |
+| Worker | Framework base prompt → team sections → playbook `instructions` and stages → current stage with its description and allowed next stages and required evidence → workspace `describe` → environment. Tools: protocol tools + the playbook's `tools` + its workspace's `tools`. |
 
 Stage information is re-rendered on every model request, so it is always current (see [04](04-engine.md), prompt assembly).
 
@@ -228,7 +227,7 @@ Stage information is re-rendered on every model request, so it is always current
 `createFramework` refuses to start when:
 - a stage's `next` names an unknown stage, or no terminal stage is reachable;
 - a non-terminal stage has an empty `next` (a waiting stage) but the playbook has no `endOn`;
-- a playbook names an unknown tool or workspace, or a built-in tool the runtime doesn't support; lists a workspace's tool in its own `tools`; or lists built-in tools without a `workspace` ([02](02-spi.md#workspace));
+- a playbook names an unknown tool or workspace, or lists a workspace's tool in its own `tools` ([02](02-spi.md#workspace));
 - a tool's input can't be converted to JSON Schema, a tool name breaks the naming rule, or two tools share a name ([02](02-spi.md#tools));
 - `spawns` names an unknown playbook;
 - an `irreversible` tool is reachable while `actions.irreversible` is `auto`. That combination doesn't exist: the type only allows `approve` or `deny`.

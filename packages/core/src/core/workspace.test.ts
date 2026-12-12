@@ -167,18 +167,10 @@ describe('release at the end', () => {
 });
 
 describe('playbook checks', () => {
-  test('builtinTools needs a workspace, names once each', () => {
-    expect(validatePlaybooks([echoPlaybook({ builtinTools: ['shell'] })])).toEqual([
-      "playbook 'echo': builtinTools needs a workspace: built-in tools run in the workspace, which makes them safe",
-    ]);
-    expect(
-      validatePlaybooks([echoPlaybook({ workspace: 'git', builtinTools: ['shell', 'shell'] })]),
-    ).toEqual(["playbook 'echo': builtinTools: 'shell' is listed twice"]);
+  test('workspace names a provider kind', () => {
     expect(validatePlaybooks([echoPlaybook({ workspace: ' ' })])).toEqual([
       "playbook 'echo': workspace must be the kind of a workspace provider",
     ]);
-    expect(
-      validatePlaybooks([echoPlaybook({ workspace: 'git', builtinTools: ['shell'] })]),
-    ).toEqual([]);
+    expect(validatePlaybooks([echoPlaybook({ workspace: 'git' })])).toEqual([]);
   });
 });

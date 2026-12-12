@@ -33,7 +33,7 @@ export type WorkspaceReleaseMode = 'keep' | 'destroy';
 export interface WorkspaceHandle {
   /** Stable per ticket, e.g. the worktree's path or the container's name. */
   id: string;
-  /** The working directory its tools (and a harness's built-in tools) use. */
+  /** The working directory its tools use. */
   cwd?: string;
   /** Non-secret variables only. */
   env: Record<string, string>;

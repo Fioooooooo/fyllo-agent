@@ -32,8 +32,6 @@ export interface RuntimeCapabilities {
   steer: boolean;
   /** Sessions survive process restarts. */
   resume: boolean;
-  /** Tools the harness itself provides, e.g. `['shell', 'read', 'edit']`. */
-  builtinTools: string[];
   subagents: boolean;
   /** Reports tokens and cost. */
   usage: boolean;
@@ -68,9 +66,7 @@ export interface SessionSpec {
   context(): Promise<PromptSection[]>;
   /** Host-side tools; `invoke` runs in the framework process. */
   tools: ToolBinding[];
-  /** Subset of `capabilities.builtinTools` enabled for this session. */
-  builtinTools: string[];
-  /** The ticket's workspace: where built-in tools work (`cwd`) and their environment (`env`). */
+  /** The ticket's workspace. */
   workspace?: WorkspaceHandle;
   /** Must be called before every tool call, built-in or host-side. */
   guard: ToolGuard;

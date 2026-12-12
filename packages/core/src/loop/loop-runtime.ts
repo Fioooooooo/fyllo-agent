@@ -54,7 +54,6 @@ export function loopRuntime(client: ModelClient, options: LoopOptions = {}): Loo
   const capabilities: RuntimeCapabilities = {
     steer: true,
     resume: false,
-    builtinTools: [],
     subagents: false,
     usage: true,
     inputConsumed: true,

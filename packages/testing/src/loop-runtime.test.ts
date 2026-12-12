@@ -28,7 +28,6 @@ function spec(key = 'worker:t1') {
       contexts += 1;
       return [{ name: 'stage', text: `# Stage (request ${contexts})` }];
     },
-    builtinTools: [],
     tools: [
       {
         name: 'lookup',

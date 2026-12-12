@@ -28,7 +28,6 @@ export function stubRuntime(inputConsumed = false, onOpen?: (spec: SessionSpec) 
     capabilities: {
       steer: true,
       resume: false,
-      builtinTools: [],
       subagents: false,
       usage: false,
       inputConsumed,

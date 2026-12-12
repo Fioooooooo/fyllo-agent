@@ -63,11 +63,6 @@ export interface Playbook {
    * gets that workspace's tools besides `tools`, and its `describe` in the system prompt.
    */
   workspace?: string;
-  /**
-   * Tools of the runtime itself (a harness's shell or editor) the worker may use, from the
-   * runtime's `capabilities.builtinTools`. Needs a `workspace`, which makes them safe to run.
-   */
-  builtinTools?: string[];
 
   stages: Record<string, StageSpec>;
   initialStage: string;

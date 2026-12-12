@@ -58,7 +58,6 @@ export const incident: Playbook = {
   tools: ['metrics_query', 'logs_query', 'deploys_list', 'hosts_describe', 'k8s_get',
           'ops_restart_service', 'ops_rollback_deploy', 'ops_scale',
           'incidents_write_log', 'github_open_issue'],
-  builtinTools: [],
   spawns: ['bugfix'],
 
   initialStage: 'investigating',

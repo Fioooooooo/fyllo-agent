@@ -143,7 +143,6 @@ definePlaybook({
   // …
   workspace: 'git',                  // brings the workspace's tools, e.g. workspace_read_file
   tools: ['tracker_issue_read'],     // don't list the workspace's tools here
-  builtinTools: [],                  // a harness runtime's own tools (shell, edit); needs `workspace`
 });
 ```
 

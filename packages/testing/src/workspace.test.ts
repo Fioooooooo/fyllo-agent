@@ -213,20 +213,6 @@ describe('createFramework: workspace checks at startup', () => {
       "Invalid Fyllo configuration:\n- workspace 'fake' tool 'workspace_read_file': two tools have this name",
     );
   });
-
-  test('builtinTools must be offered by the runtime', () => {
-    const create = (offered: string[]) =>
-      createFramework({
-        ...base(),
-        runtime: fakeRuntime({ capabilities: { builtinTools: offered } }),
-        playbooks: [{ ...fixer, builtinTools: ['shell', 'edit'] }],
-        workspaces: [fakeWorkspace()],
-      });
-    expect(() => create(['shell'])).toThrow(
-      "playbook 'fixer': builtinTools names 'edit', which the runtime doesn't offer (it offers: shell)",
-    );
-    expect(() => create(['shell', 'edit'])).not.toThrow();
-  });
 });
 
 test('after a restart, the workspace is prepared again before the worker relaunches', async () => {

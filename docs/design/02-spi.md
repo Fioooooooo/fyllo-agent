@@ -269,7 +269,6 @@ interface AgentRuntime {
 interface RuntimeCapabilities {
   steer: boolean;              // inject into a running turn
   resume: boolean;             // sessions survive process restarts
-  builtinTools: string[];      // e.g. ['shell', 'read', 'edit', 'grep'] provided by the harness itself
   subagents: boolean;
   usage: boolean;              // reports tokens/cost
   inputConsumed: boolean;      // can report when a delivered message entered the model's context
@@ -282,9 +281,8 @@ interface SessionSpec {
   system: PromptSection[];             // stable sections, assembled by the framework (see 04)
   context(): Promise<PromptSection[]>; // volatile sections (stage, policy): call before every model request
   tools: ToolBinding[];                // host-side tools; invoke(args, { signal }) runs in the framework process
-  builtinTools: string[];              // subset of capabilities.builtinTools enabled for this session
-  workspace?: WorkspaceHandle;         // cwd, env for builtin tools
-  guard: ToolGuard;                    // MUST be called before every tool call, builtin or host-side
+  workspace?: WorkspaceHandle;         // the ticket's workspace
+  guard: ToolGuard;                    // MUST be called before every tool call
 }
 
 interface PromptSection { name: string; text: string }   // Markdown with its own heading
@@ -305,7 +303,7 @@ type ToolGuard = (call: { session: string; tool: string; args: unknown }) =>
 
 **Adapter requirements**
 
-- The guard is **mandatory**. A runtime that cannot intercept its built-in tools may expose none (`builtinTools: []`). Its workers then get only host-side tools.
+- The guard is **mandatory**. Workers get only host-side tools: a runtime's own built-in tools are not used in v0.1.0.
 - `send` must be idempotent: deduplicate by `msg.id` against the session's history.
 - Without `inputConsumed`, the framework treats every Input delivered before `turn.ended` as consumed at turn end.
 - Without `resume`, the framework recreates the session on restart and sends a recovery note built from the stored Ticket ([04](04-engine.md)).
@@ -321,7 +319,6 @@ type ToolGuard = (call: { session: string; tool: string; args: unknown }) =>
 |---|---|---|
 | steer | loop helper injects between steps | streaming input |
 | resume | loop helper keeps the transcript in the Store | session resume by id |
-| builtinTools | none (host-side tools only) | Read/Edit/Bash/Grep/… |
 | guard | loop helper, before every tool call | `canUseTool` / hooks |
 | usage | yes, per step | yes |
 
@@ -387,7 +384,7 @@ interface WorkspaceProvider {
 
 interface WorkspaceHandle {
   id: string;
-  cwd?: string;                        // the working directory its tools (and a harness's built-in tools) use
+  cwd?: string;                        // the working directory its tools use
   env: Record<string, string>;         // non-secret variables only
   describe: string;                    // shown to the worker: what is here, how to run the app and tests
 }
@@ -401,9 +398,8 @@ A workspace defines what the worker can touch without asking. It never contains 
 - **Release.** When the Ticket ends, `release_workspace` is queued on the session's order key with the mode for its outcome: `done`, `dropped` and `closed` **destroy** (the work is finished or not wanted); `failed` and `stopped` **keep** (a person may want to look). It never runs under a turn: while the worker's last turn still runs in this process, the effect waits (`Later`), and the turn's end queues it again, due at once. After a crash nothing runs, so it goes ahead. The Ticket records `WorkspaceReleased` with the mode, and a released workspace is not released again.
 - **The provider's side:** `prepare` returns the same workspace for the same ticket, also after `keep` (the kept work); after `destroy` it makes a new one. `release` is idempotent in both modes and succeeds for a ticket that was never prepared. The contract suite in `@fyllo-agent/testing/contract` checks this for every provider.
 - **Tools and startup checks:** a worker gets its playbook's `tools` plus its workspace's `tools`, all through the same binding (validation, risk, policy, ledger, redaction). `createFramework` refuses duplicate `kind`s, a playbook naming an unknown kind, a workspace tool whose name is already taken, and a playbook that lists a workspace's tool in its own `tools` (it comes with the workspace).
-- **Built-in runtime tools** (`builtinTools`, a harness's shell or editor) need a `workspace` and must be among the runtime's `capabilities.builtinTools`; otherwise `createFramework` refuses to start. The session gets them and the guard allows them. A shell inside a workspace counts as `draft` ([05](05-safety.md#risk-levels)) only because the workspace makes that true, so without one there are none. Ledger entries and a risk level for built-in calls come with the first harness adapter (after v1); v1's runtime has none.
 
-**Decision (v0.17): a workspace brings its tools.** With a runtime that has no built-in tools (the AI SDK runtime), reading, editing and running code are host tools. A `WorkspaceProvider` declares them in `tools`; every worker on a playbook with that `workspace` gets them, next to the playbook's own `tools`. Their `invoke` acts on `ctx.workspace` and never sees credentials. A harness with its own built-in tools can use `cwd` instead.
+**Decision (v0.17): a workspace brings its tools.** With a runtime that has no built-in tools (the AI SDK runtime), reading, editing and running code are host tools. A `WorkspaceProvider` declares them in `tools`; every worker on a playbook with that `workspace` gets them, next to the playbook's own `tools`. Their `invoke` acts on `ctx.workspace` and never sees credentials.
 
 **Decision (v0.17, revised in v0.22): `@fyllo-agent/workspace-git`** (kind `git`):
 
@@ -434,7 +430,6 @@ Tools run **host-side** in the framework process, not in the model's sandbox. Cr
 | Protocol tools | Core; always present, never replaced ([04](04-engine.md#workers)) | `report`, `ack`, `handback`, `read` |
 | Host tools | The application, through `ToolDefinition` | anything specific to a deployment |
 | Host tools in Fyllo's packages | An adapter package, through the same `ToolDefinition`; the application registers them, or a workspace brings them | the GitHub tools in `@fyllo-agent/source-github`, the file and command tools of `@fyllo-agent/workspace-git` |
-| Built-in runtime tools | The runtime (a harness's shell or editor); allowed per playbook (`builtinTools`) and guarded | none with the AI SDK runtime |
 
 ```ts
 type Risk = 'read' | 'draft' | 'reversible' | 'irreversible';

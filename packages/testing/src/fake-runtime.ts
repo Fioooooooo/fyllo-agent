@@ -113,7 +113,6 @@ export function fakeRuntime(options: FakeRuntimeOptions = {}): FakeRuntime {
   const capabilities: RuntimeCapabilities = {
     steer: true,
     resume: false,
-    builtinTools: [],
     subagents: false,
     usage: false,
     inputConsumed: true,

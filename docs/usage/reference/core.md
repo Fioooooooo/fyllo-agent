@@ -44,7 +44,7 @@ await fyllo.stop();    // stops Sources, waits for queued work, releases the lea
 fyllo.lost.then(() => process.exit(1));   // another engine took over: exit and restart
 ```
 
-`createFramework` throws when `validatePlaybooks` reports problems, two Sources share an id, a tool fails its checks (name, duplicates, input conversion; see [Tools](#tools)), a playbook names a tool that isn't in `tools`, a workspace check fails (see [Workspaces](#workspaces)), a playbook's `builtinTools` names a tool the runtime doesn't offer, a `secrets` record holds a value that isn't a string, or a `redact` entry is malformed (a value that isn't a string, a pattern that isn't a `RegExp` or matches the empty string).
+`createFramework` throws when `validatePlaybooks` reports problems, two Sources share an id, a tool fails its checks (name, duplicates, input conversion; see [Tools](#tools)), a playbook names a tool that isn't in `tools`, a workspace check fails (see [Workspaces](#workspaces)), a `secrets` record holds a value that isn't a string, or a `redact` entry is malformed (a value that isn't a string, a pattern that isn't a `RegExp` or matches the empty string).
 
 **One active engine.** Several processes may run the same application against one store, for example an active engine and a standby. `start()` takes the store's engine lease and waits while another engine holds it, so a standby waits inside `start()`; while it waits, the process stays alive. The active engine renews the lease every `ttlMs / 3`. If it dies, a standby takes over within `ttlMs` (default 15 s).
 
@@ -308,13 +308,13 @@ type WorkspaceReleaseMode = 'keep' | 'destroy';
 
 interface WorkspaceHandle {
   id: string;                    // stable per ticket
-  cwd?: string;                  // the working directory of its tools and of built-in tools
+  cwd?: string;                  // the working directory of its tools
   env: Record<string, string>;   // non-secret variables only
   describe: string;              // Markdown, shown to the worker as its system prompt's `# Workspace` section
 }
 ```
 
-`prepare` runs as the effect `prepare_workspace` when a ticket is accepted, and again in every `launch`. `release` runs as `release_workspace` when the ticket ends, after its last turn: `destroy` for `done`, `dropped` and `closed`, `keep` for `failed` and `stopped`. `createFramework` refuses duplicate kinds, an unknown `workspace` in a playbook, a workspace tool whose name is taken, a playbook listing a workspace tool in its `tools`, and `builtinTools` without a `workspace` or not offered by the runtime (`capabilities.builtinTools`). `SessionSpec.workspace` carries the handle to the runtime.
+`prepare` runs as the effect `prepare_workspace` when a ticket is accepted, and again in every `launch`. `release` runs as `release_workspace` when the ticket ends, after its last turn: `destroy` for `done`, `dropped` and `closed`, `keep` for `failed` and `stopped`. `createFramework` refuses duplicate kinds, an unknown `workspace` in a playbook, a workspace tool whose name is taken, and a playbook listing a workspace tool in its `tools`. `SessionSpec.workspace` carries the handle to the runtime.
 
 ## Interfaces you implement
 
@@ -402,7 +402,7 @@ Runs agent sessions. Applications normally use a packaged runtime; `@fyllo-agent
 
 ```ts
 interface AgentRuntime {
-  readonly capabilities: RuntimeCapabilities;   // { steer, resume, builtinTools, subagents, usage, inputConsumed }
+  readonly capabilities: RuntimeCapabilities;   // { steer, resume, subagents, usage, inputConsumed }
   openSession(spec: SessionSpec): Promise<SessionHandle>;       // idempotent on spec.key
   send(session: SessionHandle, msg: AgentMessage, mode: 'steer' | 'queue'): Promise<void>;  // idempotent on msg.id
   interrupt(session: SessionHandle): Promise<void>;
@@ -417,7 +417,6 @@ interface SessionSpec {
   system: PromptSection[];     // stable sections, in order: { name, text }
   context(): Promise<PromptSection[]>;   // volatile sections: call before every model request
   tools: ToolBinding[];        // { name, description, inputSchema, invoke(args, { signal }) → ToolResult }
-  builtinTools: string[];
   guard: ToolGuard;            // call before EVERY tool call; run the tool only on { allow: true }
 }
 

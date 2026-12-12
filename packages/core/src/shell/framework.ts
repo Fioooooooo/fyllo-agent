@@ -151,7 +151,6 @@ export function createFramework(options: FrameworkOptions): Framework {
   const problems = [
     ...validatePlaybooks(options.playbooks),
     ...hostTools.problems,
-    ...builtinToolProblems(options.playbooks, options.runtime.capabilities.builtinTools),
     ...duplicateSourceIds(options.sources),
     ...sourceReadProblems(options.sources),
     ...secretsProblems(options.secrets),
@@ -378,7 +377,6 @@ export function createFramework(options: FrameworkOptions): Framework {
           }),
         ),
       ].map((binding) => redactedBinding(binding, redactor));
-      const builtinTools = playbook.builtinTools ?? [];
       const spec: SessionSpec = {
         key: assignment.session,
         role: 'worker',
@@ -398,12 +396,7 @@ export function createFramework(options: FrameworkOptions): Framework {
             redactor,
           ),
         tools,
-        builtinTools,
-        guard: recordRefusals(
-          allowOnly([...tools.map((t) => t.name), ...builtinTools]),
-          ledger,
-          log,
-        ),
+        guard: recordRefusals(allowOnly(tools.map((t) => t.name)), ledger, log),
       };
       if (workspace) spec.workspace = workspace;
       if (workerModel) spec.model = workerModel;
@@ -744,18 +737,6 @@ function handleProblem(handle: WorkspaceHandle | undefined): string | undefined 
   if (typeof handle.describe !== 'string') return 'describe must be a string';
   if (typeof handle.env !== 'object' || handle.env === null) return 'env must be an object';
   return undefined;
-}
-
-/** Built-in runtime tools a playbook lists must be ones the runtime offers. */
-function builtinToolProblems(playbooks: Playbook[], offered: string[]): string[] {
-  return playbooks.flatMap((playbook) =>
-    (Array.isArray(playbook.builtinTools) ? playbook.builtinTools : [])
-      .filter((name) => !offered.includes(name))
-      .map(
-        (name) =>
-          `playbook '${playbook.id}': builtinTools names '${name}', which the runtime doesn't offer (it offers: ${offered.length > 0 ? offered.join(', ') : 'none'})`,
-      ),
-  );
 }
 
 /** What the model sees from a tool, results and errors alike, with secrets redacted. */
