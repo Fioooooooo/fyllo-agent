@@ -123,18 +123,16 @@ Users are created on first use (`author` defaults to `qa1`). Like GitHub, `openI
 
 ## Checking against the real GitHub
 
-A check runs the example bug-fix playbook end to end against a real model and a repository created for the check. The worker's commands run in a container; it pushes its branch with the agent's identity and opens a pull request. It writes to the repository, so give it one made for it, with at least one commit:
+A check runs the example bug-fix playbook end to end against a real model and a repository created for the check. The worker's commands run on your machine, in the checkout; it pushes its branch with the agent's identity and opens a pull request. It writes to the repository, so give it one made for it, with at least one commit:
 
 ```bash
 FYLLO_LIVE_BASE_URL=… FYLLO_LIVE_API_KEY=… FYLLO_LIVE_MODEL=… \
 FYLLO_GITHUB_LIVE_REPO=owner/fyllo-live-check \
 FYLLO_GITHUB_BOT_TOKEN=… \
-FYLLO_DOCKER_GIT_IMAGE=node:24 \
 pnpm vitest run packages/source-github/src/live-bugfix.test.ts
 ```
 
 - **Model:** any OpenAI-compatible endpoint. A turn is capped at 60 model steps.
 - **Identity:** `FYLLO_GITHUB_BOT_TOKEN`, a bot account's token with **Contents** and **Pull requests: read and write** on the repository. Not a person's token: the agent acts as whoever the token belongs to.
-- **Docker:** a local daemon and an image with `git` and `sh`.
 - **What it does:** creates a branch `fyllo-live-<time>` from the default branch with a small app whose greeting is misspelled, starts a ticket from a CLI message, and lets the model reproduce, fix, commit, push and open a pull request into that branch. It passes when the ticket reaches `pr_open` (or `done`) with a pull request from `fyllo/<short name>` whose `greet.js` is fixed, or when the worker asks a question (`needs_decision`). It prints the ticket's reports, tool calls and messages, and the pull request's URL.
 - **Afterwards:** the pull request and the branches stay for you to inspect; the default branch is never written. Delete the repository when you're done.

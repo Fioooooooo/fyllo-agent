@@ -54,87 +54,11 @@ export function execOnHost(
   });
 }
 
-/** What went wrong with `docker exec` itself, as opposed to the command it runs. */
-export class DockerExecError extends Error {}
-
-/** Marks the line our wrapper writes before the command starts; never part of the output. */
-const PID_LINE = /^@fyllo-pid:(\d+)\n/;
-
-/**
- * Runs `sh -c command` in a running container, through `docker exec`. The command's shell
- * reports its pid first; `docker exec` makes it the leader of its own process group, so at the
- * time limit or on abort `kill -- -<pid>` inside the container stops it and its children
- * (killing the local `docker` process would leave them running). When it ends normally, what it
- * started in the background keeps running in the container, until the ticket's workspace is
- * released.
- *
- * Rejects with `DockerExecError` when docker couldn't run it at all (the container isn't
- * running).
- */
-export function execInContainer(
-  docker: string,
-  container: string,
-  command: string,
-  run: ExecRun,
-): Promise<ExecResult> {
-  const wrapper = 'echo "@fyllo-pid:$$" >&2; exec sh -c "$1"';
-  const child = spawn(docker, ['exec', container, 'sh', '-c', wrapper, 'fyllo', command], {
-    env: process.env,
-    stdio: ['ignore', 'pipe', 'pipe'],
-  });
-  let pid: number | undefined;
-  let head = '';
-  let dockerErr = '';
-  const stopInside = (sig: NodeJS.Signals) => {
-    if (pid === undefined) {
-      child.kill(sig);
-      return;
-    }
-    // The shell's own `kill`: images often have no kill program (it comes with procps).
-    const k = spawn(
-      docker,
-      ['exec', container, 'sh', '-c', 'kill -s "$1" -- "-$2"', 'fyllo', sig.slice(3), String(pid)],
-      { stdio: 'ignore' },
-    );
-    k.on('error', () => {});
-  };
-  return new Promise((resolve, reject) => {
-    supervise(child, run, {
-      stop: stopInside,
-      // The first stderr line is our pid line; until it came, stderr is docker's own.
-      filterStderr: (s) => {
-        if (pid !== undefined) return s;
-        head += s;
-        const m = PID_LINE.exec(head);
-        if (m) {
-          pid = Number(m[1]);
-          const rest = head.slice(m[0].length);
-          head = '';
-          return rest;
-        }
-        if (head.includes('\n') && !head.startsWith('@fyllo-pid:')) {
-          dockerErr += head;
-          head = '';
-        }
-        return '';
-      },
-    }).then((r) => {
-      if (pid === undefined && !r.stopped) {
-        reject(
-          new DockerExecError((dockerErr + head).trim() || `docker exec exited with ${r.exitCode}`),
-        );
-      } else resolve(r);
-    }, reject);
-  });
-}
-
 interface Supervision {
   /** Stops the command and its children. */
   stop(sig: NodeJS.Signals): void;
   /** After the main process exited. */
   exited?(): void;
-  /** Takes stderr text before it joins the output. */
-  filterStderr?(s: string): string;
 }
 
 /** Collects a child's output, enforces the time limit and the abort, and reports how it ended. */
@@ -156,9 +80,7 @@ function supervise(child: ChildProcess, run: ExecRun, how: Supervision): Promise
     else run.signal.addEventListener('abort', onAbort, { once: true });
 
     child.stdout?.setEncoding('utf8').on('data', (s: string) => output.add(s));
-    child.stderr?.setEncoding('utf8').on('data', (s: string) => {
-      output.add(how.filterStderr ? how.filterStderr(s) : s);
-    });
+    child.stderr?.setEncoding('utf8').on('data', (s: string) => output.add(s));
 
     let finished = false;
     const finish = (exitCode: number | null, signal: string | null) => {

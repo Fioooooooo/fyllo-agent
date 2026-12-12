@@ -1,14 +1,12 @@
 // M3's live check (design 08): one run of the example bug-fix playbook against a real model and
-// a real GitHub repository created for the check. The worker works in a container, pushes its
+// a real GitHub repository created for the check. The worker's commands run on this machine; it pushes its
 // branch with the agent's identity and opens a pull request. Skipped unless every variable is
 // set; it writes to the repository, so run it only against one made for it:
 //
 //   FYLLO_LIVE_BASE_URL=… FYLLO_LIVE_API_KEY=… FYLLO_LIVE_MODEL=…   an OpenAI-compatible endpoint
 //   FYLLO_GITHUB_LIVE_REPO=owner/repo      a repository made for the check, with at least one commit
-//   FYLLO_GITHUB_APP_CLIENT_ID=… FYLLO_GITHUB_APP_KEY_FILE=… FYLLO_GITHUB_APP_INSTALLATION_ID=…
-//     (the App needs Contents and Pull requests: read and write), or FYLLO_GITHUB_BOT_TOKEN=… for
-//     a bot account; never a person's own token
-//   FYLLO_DOCKER_GIT_IMAGE=node:24        an image with git and sh, for the worker's commands
+//   FYLLO_GITHUB_BOT_TOKEN=…              a bot account's token (Contents and Pull requests: read
+//                                         and write); never a person's own token
 //   pnpm vitest run packages/source-github/src/live-bugfix.test.ts
 //
 // Each run starts from a new branch `fyllo-live-<time>` holding a small app with a bug; the
@@ -40,11 +38,10 @@ const model = {
   id: env.FYLLO_LIVE_MODEL,
 };
 const REPO = env.FYLLO_GITHUB_LIVE_REPO;
-const IMAGE = env.FYLLO_DOCKER_GIT_IMAGE;
 
 const TOKEN = env.FYLLO_GITHUB_BOT_TOKEN;
 
-const configured = model.baseURL && model.apiKey && model.id && REPO && IMAGE && TOKEN;
+const configured = model.baseURL && model.apiKey && model.id && REPO && TOKEN;
 
 /** The app with the bug, and the test that shows it. */
 const APP: Record<string, string> = {
@@ -91,7 +88,7 @@ async function seedBranch(client: GitHubClient, repo: string, branch: string): P
 }
 
 test.skipIf(!configured)(
-  'live: a real model fixes a bug in a container and opens a pull request on GitHub',
+  'live: a real model fixes a bug and opens a pull request on GitHub',
   async () => {
     const repo = REPO as string;
     const token = TOKEN as string;
@@ -111,9 +108,7 @@ test.skipIf(!configured)(
     const ws = gitWorkspace({
       root,
       repository: { url: `https://github.com/${repo}.git`, base },
-      isolation: { container: { image: IMAGE as string } },
       credentials: (url) => github.gitCredentials(url),
-      notes: 'Run the tests with `sh test.sh`. The app has no dependencies to install.',
     });
     const runtime = loopRuntime(
       aiSdkClient({
@@ -138,6 +133,7 @@ test.skipIf(!configured)(
       playbooks: [
         {
           ...bugfix,
+          instructions: `${bugfix.instructions}\nRun the tests with \`sh test.sh\`. The app has no dependencies to install.`,
           mode: 'auto',
           match: (t) => (t.kind === 'message' && t.text.startsWith('!fix') ? 'start' : 'no'),
         },

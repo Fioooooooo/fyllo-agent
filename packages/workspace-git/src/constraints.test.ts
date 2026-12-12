@@ -3,7 +3,6 @@
 // the worker's commands, not in the checkout's git config, not in any file under the workspace
 // root, also after a push. A leak would show in the tool results as [REDACTED] (the framework
 // knows the values), so the results must not hold that marker either.
-//   FYLLO_DOCKER=1 [FYLLO_DOCKER_GIT_IMAGE=node:24] pnpm vitest run packages/workspace-git
 import { readdirSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import {
@@ -20,11 +19,7 @@ import {
 import { cliSource, type ModelStep, memoryStore, scriptedModel } from '@fyllo-agent/testing';
 import { afterEach, describe, expect, test } from 'vitest';
 import { httpRemote, makeRemote, tempDir } from './__tests__/repos.js';
-import { type GitWorkspaceOptions, gitWorkspace } from './git-workspace.js';
-
-const LIVE = process.env.FYLLO_DOCKER === '1';
-const IMAGE = process.env.FYLLO_DOCKER_IMAGE ?? 'node:24.22.3-slim';
-const GIT_IMAGE = process.env.FYLLO_DOCKER_GIT_IMAGE;
+import { gitWorkspace } from './git-workspace.js';
 
 const USER = 'agent-bot';
 const PASSWORD = 'tok-secret-0123456789';
@@ -69,7 +64,7 @@ function filesContaining(dir: string, needle: string): string[] {
   return found;
 }
 
-async function holdsNoSecrets(isolation: GitWorkspaceOptions['isolation'], push: boolean) {
+async function holdsNoSecrets(push: boolean) {
   const dir = tempDir('constraint');
   dirs.push(dir);
   makeRemote(join(dir, 'srv'), { 'app.js': 'v1\n' });
@@ -78,7 +73,6 @@ async function holdsNoSecrets(isolation: GitWorkspaceOptions['isolation'], push:
     const ws = gitWorkspace({
       root: join(dir, 'root'),
       repository: server.url('remote.git'),
-      isolation,
       credentials: () => ({ username: USER, password: PASSWORD }),
     });
     // Pushing is a host tool, as `github_push_branch` is.
@@ -145,12 +139,12 @@ async function holdsNoSecrets(isolation: GitWorkspaceOptions['isolation'], push:
       expect(text).not.toContain(PASSWORD);
       expect(text).not.toContain(API_KEY);
     }
-    // Nothing under the workspace root holds the password: no checkout, home, bundle copy or
+    // Nothing under the workspace root holds the password: no checkout, home or
     // mirror config.
     expect(filesContaining(join(dir, 'root'), PASSWORD)).toEqual([]);
     expect(filesContaining(join(dir, 'root'), API_KEY)).toEqual([]);
     expect(server.requests.some((r) => r.user === USER)).toBe(true);
-    // The ticket never ends here; destroy its checkout (and container).
+    // The ticket never ends here; destroy its checkout.
     const ticket = store.snapshot().tickets[0];
     if (ticket) await ws.release(ticketInfo(ticket), 'destroy');
   } finally {
@@ -159,15 +153,7 @@ async function holdsNoSecrets(isolation: GitWorkspaceOptions['isolation'], push:
 }
 
 describe('constraint: a workspace holds no secrets', () => {
-  test("commands on the host ('none'): the environment, git config and files, also after a push", async () => {
-    await holdsNoSecrets('none', true);
+  test('the environment, git config and files, also after a push', async () => {
+    await holdsNoSecrets(true);
   });
-
-  test.skipIf(!LIVE)(
-    'in a container (live: FYLLO_DOCKER=1; a push needs FYLLO_DOCKER_GIT_IMAGE)',
-    async () => {
-      await holdsNoSecrets({ container: { image: GIT_IMAGE ?? IMAGE } }, GIT_IMAGE !== undefined);
-    },
-    120_000,
-  );
 });

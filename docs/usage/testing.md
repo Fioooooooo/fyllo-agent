@@ -87,7 +87,7 @@ Tool results look like `Report accepted. Stage: echoed. Ticket: open.` or `Repor
 
 ## A playbook with a git workspace and GitHub
 
-`createHarness` covers matching, stages and messages. To test a playbook that changes code and opens pull requests, run the real pieces around a scripted model: the GitHub Source on `fakeGitHub()`, a `gitWorkspace` with `isolation: 'none'` on a local bare repository, and the GitHub tools. `loopRuntime` with `scriptedModel` drives the worker through the real tools, so every step runs as in production except the model and GitHub's servers.
+`createHarness` covers matching, stages and messages. To test a playbook that changes code and opens pull requests, run the real pieces around a scripted model: the GitHub Source on `fakeGitHub()`, a `gitWorkspace` on a local bare repository, and the GitHub tools. `loopRuntime` with `scriptedModel` drives the worker through the real tools, so every step runs as in production except the model and GitHub's servers.
 
 ```ts
 // bugfix.test.ts
@@ -142,7 +142,7 @@ test('a labelled issue becomes a pull request', async () => {
     clock,
     pollIntervalMs: 3_600_000,   // the test polls with sync()
   });
-  const ws = gitWorkspace({ root: join(dir, 'root'), repository: remote, isolation: 'none' });
+  const ws = gitWorkspace({ root: join(dir, 'root'), repository: remote });
 
   const model = scriptedModel([
     call('workspace_edit_file', { path: 'greet.js', oldText: 'Helo,', newText: 'Hello,' }),
@@ -182,4 +182,4 @@ test('a labelled issue becomes a pull request', async () => {
 - **Comments while the worker works:** in a step function, change GitHub and call `await github.sync()`; the next request the model gets carries the comment as an Input.
 - **What the model saw:** `model.requests[i].messages` holds the card, the Inputs and every tool result; `model.requests[i].system` the system prompt with the `# Workspace` section.
 - **Messages to people:** `gh.comments(repo, number)` shows them, each ending in the Source's hidden marker (`<!-- fyllo:message:<id> -->`).
-- **No Docker needed:** with `isolation: 'none'` the worker's commands run on the test machine, in the checkout, with a clean environment. Keep that for tests and trials.
+- **No Docker needed:** the worker's commands run on the test machine, in the checkout, with a clean environment.

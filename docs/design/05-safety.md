@@ -12,7 +12,7 @@ This document covers who may cause work, what workers may do, and how the framew
 | Credential leakage | A token ends up in the model's context and then in a PR or chat message | Credentials only in host-side tools; never in workspaces, env vars or tool results |
 | Runaway cost or loops | The agent retries a failing build 200 times | Limits (turns, cost, duration); loop detection; budgets per ticket |
 | Noise | The agent spams a channel or opens 50 PRs | Communication policy in code; `observe` mode; per-playbook concurrency |
-| Compromised or buggy workspace | A dependency's install script runs in the checkout | Workspace isolation; no secrets in the workspace; network limits |
+| Compromised or buggy workspace | A dependency's install script runs in the checkout | No secrets in the workspace; the engine on a machine and account of its own, away from production |
 
 ## Authority layers
 
@@ -57,7 +57,7 @@ Rules:
   - A match becomes `[REDACTED]`; for a header or a URL, only the credential part. Redacting twice changes nothing.
   - **Where:** (1) everything the framework hands a session: the system and context sections, cards, Inputs, every tool result (protocol tools such as `read`, and host tools) and a tool's error, so a token a person pasted into an issue doesn't reach the model either. Text is redacted before it is cut (the card's preview, a `read` page, the 4,000-character cap), so no part of a secret shows at a cut; (2) the tool call record (`text`, `issues`, `data`) before it is stored; (3) every outgoing message, in the outbox right before `Source.send`, with a warning that counts the matches; (4) **(v0.27)** text a host tool publishes, which the tool passes through `ctx.redact`.
   - **Not redacted:** a tool's raw arguments (what an Approval binds and runs; the model wrote them), the Triggers and Threads that Sources record, and the application's logs. A secret the framework doesn't know and no pattern matches still gets through, so tools must not return secrets in the first place.
-- Workspaces get **no secrets**. Fetching into the host's mirror, git push (from a bundle the workspace makes, never by reading the checkout as a repository, v0.26), PR creation and comments run host-side with the agent's own account; the git workspace gets its credentials from a host-side function ([02](02-spi.md#workspace)).
+- Workspaces get **no secrets**. Fetching into the host's mirror, git push (from the host's mirror, never inside the checkout), PR creation and comments run host-side with the agent's own account; the git workspace gets its credentials from a host-side function ([02](02-spi.md#workspace)).
 - The agent uses **its own accounts** (e.g. a bot user, a read-only monitoring account), never a person's.
 - The open problem DeepSeek names is letting an agent use credentials without seeing them. Host-side tools solve it for the framework's tools. Runtimes with hosted sandboxes may offer egress-time secret injection (e.g. Claude Managed Agents vaults) as an alternative for built-in tools.
 
@@ -65,10 +65,10 @@ Rules:
 
 | Workspace kind | v1 isolation |
 |---|---|
-| `git` (bug fix) | A container per ticket (the ticket's checkout mounted, the host user's uid, every capability dropped, `no-new-privileges`, network `none` unless the application chooses one; compose services on an internal network, from a checked compose file that isn't the worker's), started through the `docker` CLI; no host network access to production subnets, CPU/memory limits, no secrets. `isolation: 'none'` (commands on the host, in the checkout, with a clean environment) is acceptable only for tests and a single-user trial ([02](02-spi.md#workspace)). |
+| `git` (bug fix) | No container in v0.1.0: commands run on the host, in the checkout, as the engine's user, with a clean environment and no secrets. A command can read what that user can and reach what the host can, so the deployment runs the engine as a dedicated user on a machine that holds nothing the model shouldn't read and has no route to production ([02](02-spi.md#workspace)). |
 | `observability` (incident) | No shell. Only host-side read tools against read-only accounts. |
 
-The framework process itself holds secrets. Run it separately from workspaces.
+The framework process itself holds secrets, and in v0.1.0 workspace commands run next to it: a command can't read the engine's environment, but it can read the engine's files, so keep secrets out of files that user can read.
 
 ## Budgets and limits
 

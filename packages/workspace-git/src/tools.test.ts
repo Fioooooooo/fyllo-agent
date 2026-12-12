@@ -35,9 +35,6 @@ beforeAll(async () => {
   ws = gitWorkspace({
     root: join(dir, 'root'),
     repository: makeRemote(dir, FILES),
-    isolation: 'none',
-    env: { APP_MODE: 'test' },
-    committer: { name: 'Fyllo Bot', email: 'bot@example.com' },
   });
   handle = await ws.prepare(t, new AbortController().signal);
   repo = handle.cwd as string;
@@ -278,21 +275,20 @@ describe('workspace_exec', () => {
     );
   });
 
-  test('git works in the checkout, with the configured identity', async () => {
+  test('git works in the checkout, with the workspace identity', async () => {
     await call('workspace_write_file', { path: 'src/app.js', content: 'fixed\n' });
     const r = await call('workspace_exec', {
       command: 'git commit -qam "Fix greet" && git log -1 --format="%an <%ae> %s"',
     });
-    expect(r.text).toContain('Fyllo Bot <bot@example.com> Fix greet');
+    expect(r.text).toContain('Fyllo <fyllo@localhost> Fix greet');
   });
 
-  test("a clean environment: not the engine's, a home of its own, the provider's variables", async () => {
+  test("a clean environment: not the engine's, a home of its own", async () => {
     process.env.FYLLO_TEST_ENGINE_SECRET = 'engine-secret-value-123';
     try {
       const r = await call('workspace_exec', { command: 'env' });
       expect(r.text).not.toContain('engine-secret-value-123');
       expect(r.text).toContain(`HOME=${join(dirname(repo), 'home')}\n`);
-      expect(r.text).toContain('APP_MODE=test');
       expect(r.text).toContain('GIT_TERMINAL_PROMPT=0');
     } finally {
       delete process.env.FYLLO_TEST_ENGINE_SECRET;

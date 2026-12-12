@@ -35,7 +35,6 @@ const github = githubSource({
 const git = gitWorkspace({
   root: '/var/lib/my-app/workspaces',
   repository: 'https://github.com/acme/app.git',
-  isolation: { container: { image: 'my-app-dev:latest' } },
   credentials: (url) => github.gitCredentials(url),
 });
 
@@ -77,7 +76,6 @@ const github = githubSource({ repos: ['acme/shop'], token: process.env.FYLLO_GIT
 const git = gitWorkspace({
   root: '/var/lib/my-app/workspaces',
   repository: 'https://github.com/acme/shop.git',
-  isolation: { container: { image: 'my-app-dev:latest' } },
   credentials: (url) => github.gitCredentials(url),   // only for the watched repositories
 });
 ```
@@ -158,7 +156,6 @@ const github = githubSource({ repos: ['acme/shop'], token: process.env.FYLLO_GIT
 const git = gitWorkspace({
   root: '/var/lib/my-app/workspaces',
   repository: 'https://github.com/acme/shop.git',
-  isolation: { container: { image: 'my-app-dev:latest' } },
   credentials: (url) => github.gitCredentials(url),
 });
 

@@ -8,9 +8,9 @@ A tester opens a GitHub issue labelled `bug`. The system checks whether it is a 
 |---|---|
 | Source | `@fyllo-agent/source-github`: a poll of the REST API; see [The GitHub Source](#the-github-source). Issues in M2; pull requests, reviews and checks in M5 ([08](08-roadmap.md)) |
 | Gate | Allowlist: QA and dev accounts are `explicit` when they mention the agent, `inferred` otherwise; `dependabot[bot]` is `inferred`; everyone else `none` |
-| Workspace | `git` from `@fyllo-agent/workspace-git`: a checkout (a clone of a host-side mirror) on branch `fyllo/<short-name>` in a container per ticket, plus a docker compose project (one per ticket, on the container's network) to run the app and tests. No secrets. |
+| Workspace | `git` from `@fyllo-agent/workspace-git`: a checkout (a clone of a host-side mirror) on branch `fyllo/<short-name>`; commands run on the host, in the checkout. No secrets. |
 | Host tools | `github_push_branch` (built on `GitWorkspace.push`, v0.26) and `github_open_pr`; see [The GitHub tools](#the-github-tools). People are answered with `report` and `ack`, not a comment tool (v0.27). |
-| Workspace tools | `workspace_list_files`, `workspace_read_file`, `workspace_search`, `workspace_write_file`, `workspace_edit_file`, `workspace_exec` (in the ticket's container; `git push`, `ssh`, `kubectl`, cloud CLIs blocked) |
+| Workspace tools | `workspace_list_files`, `workspace_read_file`, `workspace_search`, `workspace_write_file`, `workspace_edit_file`, `workspace_exec` (in the checkout; `git push`, `ssh`, `kubectl`, cloud CLIs blocked) |
 
 ## Threads and triggers
 
@@ -144,7 +144,7 @@ export const bugfix: Playbook = {
 
 1. Read the issue and attachments. Restate the expected vs actual behaviour to yourself.
 2. If the issue repeats an earlier one, report `duplicate` with `duplicate_of`.
-3. Start the app with the workspace's compose commands. Reproduce with the smallest possible failing test, or a script if a test is impractical. Capture the output.
+3. Reproduce with the smallest possible failing test, or a script if a test is impractical. Capture the output.
 4. If the expected behaviour is unclear or the fix would change a product decision, report `blocked`, stage `needs_decision`, with one question.
 5. Fix the root cause, not the symptom. Keep the change focused. Run the failing test and the relevant suite.
 6. Push via `github_push_branch` and open a PR via `github_open_pr` that references the issue. The PR body states the cause, the fix, and the evidence. Report `ready`, stage `pr_open`, with the PR number.
@@ -157,7 +157,7 @@ export const bugfix: Playbook = {
 |---|---|---|---|
 | 1 | Tester `qa1` opens #123 with label `bug` | Triggers `issue.opened` (`bugfix.match` → `no`: Decision `ignore`) and `issue.labeled` `bug`. Gate: `inferred` (not addressed). `bugfix.match` → `start`. Mode `observe` → Decision `would_accept`, listed by `fyllo.decisions`. | Identity, Authority |
 | 1′ | Same, with mode `auto` | Ticket created. Subscribes to `#123`. Effects: `onAccept` hook (issue snapshot), `prepare_workspace`, `launch`. No acknowledgement (`ack: 'none'`). | Durability |
-| 2 | Slot free | Worktree + compose project prepared. Worker session opened with the assignment card. | Concurrency |
+| 2 | Slot free | Checkout prepared. Worker session opened with the assignment card. | Concurrency |
 | 3 | Worker reproduces | `report({ state: 'progress', stage: 'reproduced', evidence: [repro_steps, repro_output] })`: validated, stage updated, no message. | Stages |
 | 4 | `qa1` comments "also happens on Firefox" | Fan-out to the ticket (it owns the human message on its thread). Delivered by steer. | Ownership |
 | 5 | Worker fixes, pushes, opens PR #456 | `github_push_branch`, `github_open_pr` (draft risk, auto). `report({ state: 'ready', stage: 'pr_open', evidence: [test_output], message: 'Fixed in #456: …' })`. The ticket subscribes to `#456` (from M5). The framework posts the message on #123. | Communication |

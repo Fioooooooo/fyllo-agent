@@ -51,8 +51,6 @@ test('a worker fixes a bug in its checkout; the checkout is destroyed when done'
   const ws = gitWorkspace({
     root: join(dir, 'root'),
     repository: remote,
-    isolation: 'none',
-    notes: 'Run the test with `sh test.sh`.',
   });
   let checkout = '';
   let log = '';
@@ -102,7 +100,6 @@ test('a worker fixes a bug in its checkout; the checkout is destroyed when done'
   ]);
   const workspaceSection = first?.system.at(-1)?.text ?? '';
   expect(workspaceSection).toContain(`on the branch \`fyllo/${ticket.shortName}\``);
-  expect(workspaceSection).toContain('Run the test with `sh test.sh`.');
 
   const results = (model.requests.at(-1)?.messages ?? []).flatMap((m: ModelMessage) =>
     m.role === 'tool' ? [m.text] : [],

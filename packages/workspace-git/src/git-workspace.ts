@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { chmod, mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
-import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import {
   type Logger,
   PermanentError,
@@ -12,34 +12,17 @@ import {
   type WorkspaceProvider,
 } from '@fyllo-agent/core';
 import { DEFAULT_BLOCKED_COMMANDS } from './blocked.js';
-import {
-  type ComposeProject,
-  composeDown,
-  composeSource,
-  composeStop,
-  composeUp,
-  projectNetwork,
-} from './compose.js';
-import {
-  CONTAINER_WORKDIR,
-  type ContainerOptions,
-  type ContainerSpec,
-  containerName,
-  ensureContainer,
-  removeContainer,
-  stopContainer,
-} from './container.js';
-import { DockerExecError, type ExecRun, execInContainer, execOnHost } from './exec.js';
+import { execOnHost } from './exec.js';
 import { type GitCredentials, GitError, git, writeAskpass } from './git.js';
-import { confine } from './input.js';
-import {
-  copyBundle,
-  GitPushError,
-  type GitPushResult,
-  PUSH_BUNDLE,
-  porcelainOutcome,
-} from './push.js';
-import { type Checkout, quote, workspaceTools } from './tools.js';
+import { GitPushError, type GitPushResult, porcelainOutcome } from './push.js';
+import { type Checkout, workspaceTools } from './tools.js';
+
+/** What a playbook's `workspace` names. */
+const KIND = 'git';
+/** The ticket's branch is `fyllo/<ticket short name>`. */
+const BRANCH_PREFIX = 'fyllo/';
+/** The git identity of the worker's commits. */
+const COMMITTER = { name: 'Fyllo', email: 'fyllo@localhost' };
 
 /** The repository a ticket works on. */
 export interface GitRepository {
@@ -52,35 +35,15 @@ export interface GitRepository {
 export interface GitWorkspaceOptions {
   /** A directory on the host for the mirrors and the tickets' checkouts. Created when missing. */
   root: string;
-  /** The repository: one for every ticket, or chosen per ticket. */
-  repository:
-    | string
-    | GitRepository
-    | ((ticket: TicketInfo) => GitRepository | Promise<GitRepository>);
+  /** The repository every ticket works on. */
+  repository: string | GitRepository;
   /**
-   * Where commands run. `{ container: { image } }`: in a container per ticket, started through
-   * the `docker` CLI, with the checkout mounted. `'none'`: on the host, in the checkout, without
-   * a container; only for tests and a single-user trial, since a command can read anything the
-   * engine's user can.
-   */
-  isolation: 'none' | { container: ContainerOptions };
-  /**
-   * Credentials for fetching `url` into the mirror, on the host; `undefined` for none. Called
-   * for every fetch, so a short-lived token is fresh. They never reach a workspace.
+   * Credentials for fetching and pushing `url`, on the host; `undefined` for none. Called for
+   * every fetch and push, so a short-lived token is fresh. They never reach a workspace.
    */
   credentials?(url: string): GitCredentials | undefined | Promise<GitCredentials | undefined>;
-  /** What a playbook's `workspace` names. Default `'git'`. */
-  kind?: string;
-  /** The ticket's branch is `<branchPrefix><ticket short name>`. Default `'fyllo/'`. */
-  branchPrefix?: string;
-  /** Variables for every command, e.g. `{ NODE_ENV: 'test' }`. Not secrets: the worker sees them. */
-  env?: Record<string, string>;
   /** Commands `workspace_exec` refuses. Default `DEFAULT_BLOCKED_COMMANDS`; spread it to add to it. */
   blockedCommands?: readonly string[];
-  /** The git identity of the worker's commits. Default `Fyllo <fyllo@localhost>`. */
-  committer?: { name: string; email: string };
-  /** Added to the workspace's description for the worker: how to install, run and test. Markdown. */
-  notes?: string | ((ticket: TicketInfo) => string);
   log?: Logger;
 }
 
@@ -96,8 +59,7 @@ export interface GitWorkspace extends WorkspaceProvider {
   checkout(ticket: Pick<TicketInfo, 'shortName'>): Promise<GitCheckoutInfo | undefined>;
   /**
    * Host-side: pushes the ticket's branch to the repository, fast-forward only, with
-   * `credentials`. The workspace bundles the branch where its commands run; the host never reads
-   * the checkout as a repository. Throws `GitPushError` for what the worker can fix.
+   * `credentials`. Throws `GitPushError` for what the worker can fix.
    */
   push(
     ticket: Pick<TicketInfo, 'id' | 'shortName'>,
@@ -130,25 +92,13 @@ interface Made {
 
 /**
  * A git checkout per ticket (design 02, "Workspace"): a bare mirror per repository on the
- * host, fetched with `credentials`; per ticket a local clone of it on `<branchPrefix><short
- * name>`, a home directory for its commands, and the `workspace_*` tools.
+ * host, fetched with `credentials`; per ticket a local clone of it on `fyllo/<short name>`, a
+ * home directory for its commands, and the `workspace_*` tools. Commands run on the host, in the
+ * checkout, as the engine's user: there is no container.
  *
  * Layout under `root`: `mirrors/<repository>.git`, `tickets/<short name>/{repo,home}`.
  */
 export function gitWorkspace(options: GitWorkspaceOptions): GitWorkspace {
-  const container = options.isolation === 'none' ? undefined : options.isolation?.container;
-  if (
-    options.isolation !== 'none' &&
-    (typeof container?.image !== 'string' || container.image === '')
-  ) {
-    throw new Error(`gitWorkspace: isolation is 'none' or { container: { image } }`);
-  }
-  checkCompose(container?.compose);
-  const user = container ? hostUser() : '';
-  const dockerCli = container?.docker ?? 'docker';
-  const kind = options.kind ?? 'git';
-  const prefix = options.branchPrefix ?? 'fyllo/';
-  const committer = options.committer ?? { name: 'Fyllo', email: 'fyllo@localhost' };
   const log = options.log ?? silentLogger;
   const root = resolve(options.root);
   const mirrors = join(root, 'mirrors');
@@ -157,7 +107,7 @@ export function gitWorkspace(options: GitWorkspaceOptions): GitWorkspace {
   let askpass: Promise<string> | undefined;
 
   const ticketDir = (t: Pick<TicketInfo, 'shortName'>) => join(tickets, t.shortName);
-  const branchName = (t: Pick<TicketInfo, 'shortName'>) => `${prefix}${t.shortName}`;
+  const branchName = (t: Pick<TicketInfo, 'shortName'>) => `${BRANCH_PREFIX}${t.shortName}`;
 
   const setup = async () => {
     askpass ??= (async () => {
@@ -170,7 +120,7 @@ export function gitWorkspace(options: GitWorkspaceOptions): GitWorkspace {
 
   const repositoryOf = async (ticket: TicketInfo): Promise<GitRepository> => {
     const r = options.repository;
-    const repo = typeof r === 'function' ? await r(ticket) : typeof r === 'string' ? { url: r } : r;
+    const repo = typeof r === 'string' ? { url: r } : r;
     if (!repo || typeof repo.url !== 'string' || repo.url === '') {
       throw new PermanentError(`gitWorkspace: no repository URL for ticket ${ticket.id}`);
     }
@@ -221,75 +171,7 @@ export function gitWorkspace(options: GitWorkspaceOptions): GitWorkspace {
       return { mirror, base: resolvedBase, baseCommit };
     });
 
-  const compose = container?.compose;
-  const chosenNetwork = container?.network ?? 'none';
-
-  const specOf = (shortName: string): ContainerSpec => {
-    const dir = join(tickets, shortName);
-    return {
-      network: compose ? projectNetwork(containerName(shortName)) : chosenNetwork,
-      ...(compose && chosenNetwork !== 'none' ? { extraNetwork: chosenNetwork } : {}),
-      name: containerName(shortName),
-      workspace: `${kind}-${shortName}`,
-      root,
-      repo: join(dir, 'repo'),
-      home: join(dir, 'home'),
-      env: { ...options.env },
-      user,
-      options: container as ContainerOptions,
-    };
-  };
-
-  const commands = container
-    ? `in the ticket's container (image ${container.image}), in ${CONTAINER_WORKDIR}, which is the checkout. Processes it starts in the background keep running until the ticket ends; send their output to a file (\`npm start > app.log 2>&1 &\`).${chosenNetwork === 'none' ? (compose ? ' The container reaches only the compose services, no other network.' : ' The container has no network.') : ''}`
-    : 'in the checkout (on the host, without a container). Anything it starts in the background stops when the command ends, so start a server and use it in the same command.';
-
-  /** The ticket's compose project; `undefined` without compose. */
-  const projectOf = (
-    shortName: string,
-  ): Omit<ComposeProject, 'file' | 'directory' | 'override'> | undefined =>
-    compose && {
-      name: containerName(shortName),
-      env: { ...compose.env },
-      waitSeconds: compose.waitSeconds ?? 120,
-      docker: dockerCli,
-    };
-
-  /** Starts the ticket's services (with compose), then its container. Returns the service names. */
-  const bringUp = async (shortName: string, made: Made, signal?: AbortSignal) => {
-    let services: string[] = [];
-    const project = projectOf(shortName);
-    if (compose && project) {
-      const mirror = join(mirrors, `${mirrorKey(made.url)}.git`);
-      const source = await composeSource(
-        compose,
-        join(tickets, shortName),
-        mirror,
-        made.baseCommit,
-      );
-      services = await composeUp({ ...project, ...source }, signal);
-    }
-    await ensureContainer(specOf(shortName), signal);
-    return services;
-  };
-
-  /** The project as `release` finds it: `undefined` when it was never brought up. */
-  const existingProject = async (shortName: string): Promise<ComposeProject | undefined> => {
-    const project = projectOf(shortName);
-    if (!compose || !project) return undefined;
-    const base = join(tickets, shortName, 'compose');
-    const override = join(base, 'override.yml');
-    if (!(await exists(override))) return undefined;
-    const file =
-      'file' in compose
-        ? compose.file
-        : join(base, 'project', confine(compose.repositoryFile) as string);
-    if (!(await exists(file))) return undefined;
-    return { ...project, file, override, directory: dirname(file) };
-  };
-
-  const handleOf = (ticket: TicketInfo, made: Made, services: string[] = []): WorkspaceHandle => {
-    const notes = typeof options.notes === 'function' ? options.notes(ticket) : options.notes;
+  const handleOf = (ticket: TicketInfo, made: Made): WorkspaceHandle => {
     const start =
       made.startedFrom === 'branch'
         ? `It continues the branch as the repository had it (the work started from \`${made.base}\`).`
@@ -298,46 +180,15 @@ export function gitWorkspace(options: GitWorkspaceOptions): GitWorkspace {
       `A git checkout of ${made.url} on the branch \`${made.branch}\`. ${start} Paths in the workspace tools are relative to the checkout.`,
       '',
       '- Read with workspace_list_files, workspace_read_file and workspace_search; change files with workspace_write_file and workspace_edit_file.',
-      `- workspace_exec runs a shell command, with a time limit, ${commands}`,
+      '- workspace_exec runs a shell command, with a time limit, in the checkout. Anything it starts in the background stops when the command ends, so start a server and use it in the same command.',
       "- Commit with git as usual. The workspace has no credentials: it can't push, and pushing from a command is refused.",
-      ...(services.length > 0
-        ? [
-            `- Services of the ticket's docker compose project run next to the container, reachable by name: ${services.join(', ')}. They are already started; their files and configuration come from \`${made.base}\`, not from your changes.`,
-          ]
-        : []),
-      ...(notes ? ['', notes] : []),
     ].join('\n');
     return {
-      id: `${kind}-${ticket.shortName}`,
+      id: `${KIND}-${ticket.shortName}`,
       cwd: join(ticketDir(ticket), 'repo'),
-      env: { ...options.env },
+      env: {},
       describe,
     };
-  };
-
-  /** Runs `sh -c command` where the ticket's commands run: the tools' runner, and `push`'s. */
-  const runCommand = async (checkout: Checkout, command: string, run: ExecRun) => {
-    if (!container) {
-      return execOnHost(command, { cwd: checkout.repo, env: hostEnv(checkout) }, run);
-    }
-    const name = containerName(checkout.shortName);
-    try {
-      return await execInContainer(dockerCli, name, command, run);
-    } catch (e) {
-      if (!(e instanceof DockerExecError)) throw e;
-      // The container stopped or is gone (a reboot, a person): bring it back, once.
-      log.warn('git workspace container not running; starting it', {
-        container: name,
-        error: e.message,
-      });
-      const record = join(dirname(checkout.repo), 'workspace.json');
-      await bringUp(
-        checkout.shortName,
-        JSON.parse(await readFile(record, 'utf8')) as Made,
-        run.signal,
-      );
-      return execInContainer(dockerCli, name, command, run);
-    }
   };
 
   const tools = workspaceTools({
@@ -350,8 +201,8 @@ export function gitWorkspace(options: GitWorkspaceOptions): GitWorkspace {
       }
       return { repo, home: join(dirname(repo), 'home'), shortName: basename(dirname(repo)) };
     },
-    where: container ? ` (in the ticket's container, in ${CONTAINER_WORKDIR})` : '',
-    run: (checkout, command, run) => runCommand(checkout, command, run),
+    run: (checkout, command, run) =>
+      execOnHost(command, { cwd: checkout.repo, env: hostEnv(checkout) }, run),
   });
 
   /** A command's environment on the host: never this process's (it holds the secrets). */
@@ -359,20 +210,13 @@ export function gitWorkspace(options: GitWorkspaceOptions): GitWorkspace {
     PATH: process.env.PATH ?? '/usr/local/bin:/usr/bin:/bin',
     LANG: 'C.UTF-8',
     TERM: 'dumb',
-    ...options.env,
     HOME: checkout.home,
     GIT_TERMINAL_PROMPT: '0',
     GIT_CONFIG_NOSYSTEM: '1',
   });
 
-  /** After the checkout exists: its services and container run (with containers). */
-  const ready = async (ticket: TicketInfo, made: Made, signal: AbortSignal) => {
-    const services = container ? await bringUp(ticket.shortName, made, signal) : [];
-    return handleOf(ticket, made, services);
-  };
-
   return {
-    kind,
+    kind: KIND,
     tools,
     checkoutPath: (t) => join(ticketDir(t), 'repo'),
     branchName,
@@ -391,47 +235,9 @@ export function gitWorkspace(options: GitWorkspaceOptions): GitWorkspace {
         if (!made) {
           throw new GitPushError('no_checkout', `ticket ${ticket.id} has no checkout to push`);
         }
-        const dir = ticketDir(ticket);
-        const checkout: Checkout = {
-          repo: join(dir, 'repo'),
-          home: join(dir, 'home'),
-          shortName: ticket.shortName,
-        };
-        // 1. In the workspace, where its commands run: any redirect in the checkout's .git
-        // reaches only what the workspace can see.
-        const bundled = await runCommand(
-          checkout,
-          [
-            'mkdir -p "$HOME/.fyllo"',
-            `rm -f "$HOME/${PUSH_BUNDLE}"`,
-            `git bundle create --quiet "$HOME/${PUSH_BUNDLE}" ${quote(`refs/heads/${made.branch}`)} ${quote(`^${made.baseCommit}`)}`,
-          ].join(' && '),
-          { timeoutMs: PUSH_BUNDLE_TIMEOUT_MS, signal, maxChars: 20_000 },
+        return lock(`mirror:${made.url}`, () =>
+          pushFromCheckout(made, ticket.shortName, join(ticketDir(ticket), 'repo'), signal),
         );
-        if (bundled.exitCode !== 0) {
-          if (/empty bundle/i.test(bundled.output)) {
-            throw new GitPushError(
-              'nothing_to_push',
-              `the branch ${made.branch} has no commits beyond ${made.base}; commit the changes first`,
-            );
-          }
-          throw new GitPushError(
-            'bundle',
-            `the workspace could not bundle ${made.branch}: ${bundled.output.trim().slice(-1000)}`,
-          );
-        }
-        // 2. Copied out with the file tools' checks, into a directory no container mounts.
-        const copy = join(dir, 'push.bundle');
-        try {
-          await copyBundle(checkout.home, copy);
-          // 3 and 4. Into the mirror, and from there to the repository.
-          return await lock(`mirror:${made.url}`, () =>
-            pushFromMirror(made, ticket.shortName, copy, signal),
-          );
-        } finally {
-          await rm(copy, { force: true });
-          await rm(join(checkout.home, PUSH_BUNDLE), { force: true }).catch(() => {});
-        }
       });
     },
 
@@ -441,7 +247,7 @@ export function gitWorkspace(options: GitWorkspaceOptions): GitWorkspace {
         const dir = ticketDir(ticket);
         const record = join(dir, 'workspace.json');
         if (await exists(record)) {
-          return ready(ticket, JSON.parse(await readFile(record, 'utf8')) as Made, signal);
+          return handleOf(ticket, JSON.parse(await readFile(record, 'utf8')) as Made);
         }
         await removeLeftovers(ticket.shortName);
         // A directory without its record isn't ours to keep: it was never completed.
@@ -469,7 +275,7 @@ export function gitWorkspace(options: GitWorkspaceOptions): GitWorkspace {
         await mkdir(join(tmp, 'home'), { recursive: true });
         await writeFile(
           join(tmp, 'home', '.gitconfig'),
-          `[user]\n\tname = ${committer.name}\n\temail = ${committer.email}\n`,
+          `[user]\n\tname = ${COMMITTER.name}\n\temail = ${COMMITTER.email}\n`,
         );
         const repo = join(tmp, 'repo');
         await git(['clone', '--no-checkout', '--quiet', mirror, repo], { signal });
@@ -486,24 +292,13 @@ export function gitWorkspace(options: GitWorkspaceOptions): GitWorkspace {
           base,
           from: made.startedFrom,
         });
-        return ready(ticket, made, signal);
+        return handleOf(ticket, made);
       });
     },
 
     release(ticket, mode) {
       return lock(`ticket:${ticket.shortName}`, async () => {
-        // With isolation 'none' nothing runs between commands, so 'keep' has nothing to stop.
-        if (container) {
-          const name = containerName(ticket.shortName);
-          const project = await existingProject(ticket.shortName);
-          if (mode === 'keep') {
-            await stopContainer(dockerCli, name);
-            if (project) await composeStop(project);
-          } else {
-            await removeContainer(dockerCli, name);
-            if (project) await composeDown(project);
-          }
-        }
+        // Nothing runs between commands, so 'keep' has nothing to stop.
         if (mode === 'destroy') {
           await removeTree(ticketDir(ticket));
           await removeLeftovers(ticket.shortName);
@@ -521,18 +316,17 @@ export function gitWorkspace(options: GitWorkspaceOptions): GitWorkspace {
     }
   }
 
-  /** Fetches the bundle into a private ref of the mirror, then pushes it, fast-forward only. */
-  async function pushFromMirror(
+  /** Fetches the branch from the checkout into a private ref of the mirror, then pushes it. */
+  async function pushFromCheckout(
     made: Made,
     shortName: string,
-    bundle: string,
+    checkout: string,
     signal: AbortSignal,
   ): Promise<GitPushResult> {
     const ap = await setup();
     const mirror = join(mirrors, `${mirrorKey(made.url)}.git`);
     const ref = `refs/fyllo/push/${shortName}`;
     try {
-      await git(['bundle', 'verify', '--quiet', bundle], { cwd: mirror, signal });
       await git(
         [
           '-c',
@@ -543,18 +337,30 @@ export function gitWorkspace(options: GitWorkspaceOptions): GitWorkspace {
           '--quiet',
           '--no-tags',
           '--no-write-fetch-head',
-          bundle,
+          checkout,
           `+refs/heads/${made.branch}:${ref}`,
         ],
         { cwd: mirror, signal },
       );
     } catch (e) {
       if (!(e instanceof GitError)) throw e;
-      throw new GitPushError('bundle', `the bundle was refused: ${e.stderr.trim().slice(-500)}`);
+      throw new GitPushError(
+        'fetch',
+        `the branch ${made.branch} could not be read from the checkout: ${e.stderr.trim().slice(-500)}`,
+      );
     }
     const commit = (
       await git(['rev-parse', '--verify', `${ref}^{commit}`], { cwd: mirror })
     ).trim();
+    const ahead = await git(['rev-list', '--count', `${made.baseCommit}..${commit}`], {
+      cwd: mirror,
+    });
+    if (Number(ahead.trim()) === 0) {
+      throw new GitPushError(
+        'nothing_to_push',
+        `the branch ${made.branch} has no commits beyond ${made.base}; commit the changes first`,
+      );
+    }
     const credentials = (await options.credentials?.(made.url)) ?? undefined;
     let out: string;
     try {
@@ -600,34 +406,6 @@ export function gitWorkspace(options: GitWorkspaceOptions): GitWorkspace {
       if (n.startsWith(`.tmp-${shortName}-`)) await removeTree(join(tickets, n));
     }
   }
-}
-
-/** How long the workspace may take to bundle the branch. */
-const PUSH_BUNDLE_TIMEOUT_MS = 300_000;
-
-/** Exactly one of `file` (an absolute host path) and `repositoryFile` (inside the repository). */
-function checkCompose(compose: ContainerOptions['compose']): void {
-  if (compose === undefined) return;
-  const c = compose as { file?: unknown; repositoryFile?: unknown };
-  const ok =
-    (typeof c.file === 'string' && isAbsolute(c.file) && c.repositoryFile === undefined) ||
-    (typeof c.repositoryFile === 'string' &&
-      confine(c.repositoryFile) !== undefined &&
-      confine(c.repositoryFile) !== '.' &&
-      c.file === undefined);
-  if (!ok) {
-    throw new Error(
-      'gitWorkspace: compose takes { file } (an absolute path on the host) or { repositoryFile } (a path in the repository)',
-    );
-  }
-}
-
-/** `uid:gid` of the engine's user: containers write files the host can push and delete. */
-function hostUser(): string {
-  if (typeof process.getuid !== 'function' || typeof process.getgid !== 'function') {
-    throw new Error('gitWorkspace: containers need a POSIX host (Linux)');
-  }
-  return `${process.getuid()}:${process.getgid()}`;
 }
 
 /** The commit `rev` names in the mirror, or `undefined`. */

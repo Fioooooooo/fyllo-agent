@@ -21,7 +21,7 @@ workspaceContract('gitWorkspace', async () => {
   const dir = tempDir('contract');
   const remote = makeRemote(dir, FILES);
   return {
-    provider: gitWorkspace({ root: join(dir, 'root'), repository: remote, isolation: 'none' }),
+    provider: gitWorkspace({ root: join(dir, 'root'), repository: remote }),
     cleanup: async () => rmSync(dir, { recursive: true, force: true }),
   };
 });
@@ -37,7 +37,7 @@ function setup(options: Partial<GitWorkspaceOptions> = {}, branch = 'trunk') {
   dirs.push(dir);
   const remote = makeRemote(dir, FILES, branch);
   const root = join(dir, 'root');
-  const ws = gitWorkspace({ root, repository: remote, isolation: 'none', ...options });
+  const ws = gitWorkspace({ root, repository: remote, ...options });
   return { dir, remote, root, ws };
 }
 
@@ -45,13 +45,13 @@ const git = (cwd: string, ...args: string[]) => sh('git', args, cwd).trim();
 
 describe('prepare', () => {
   test("a clone on the ticket's branch, from the default branch, origin set to the repository", async () => {
-    const { ws, remote, root } = setup({ env: { NODE_ENV: 'test' } });
+    const { ws, remote, root } = setup();
     const t = ticket('a');
     const handle = await ws.prepare(t, signal());
 
     expect(handle.id).toBe(`git-${t.shortName}`);
     expect(handle.cwd).toBe(join(root, 'tickets', t.shortName, 'repo'));
-    expect(handle.env).toEqual({ NODE_ENV: 'test' });
+    expect(handle.env).toEqual({});
     const repo = handle.cwd as string;
     expect(readFileSync(join(repo, 'src/app.js'), 'utf8')).toBe(FILES['src/app.js']);
     expect(git(repo, 'rev-parse', '--abbrev-ref', 'HEAD')).toBe(`fyllo/${t.shortName}`);
@@ -72,25 +72,6 @@ describe('prepare', () => {
     const b = await ws.prepare(ticket('b'), signal());
     expect(a.cwd).not.toBe(b.cwd);
     expect(readdirSync(join(root, 'mirrors'))).toHaveLength(1);
-  });
-
-  test('the base and the repository can be chosen per ticket', async () => {
-    const { ws, remote } = setup({
-      repository: (t) => ({
-        url: remote,
-        base: t.title.includes('release') ? 'release' : undefined,
-      }),
-    });
-    pushBranch(remote, 'release', { 'src/app.js': 'release version\n' });
-    const onRelease = await ws.prepare(ticket('r', 'Fix the release build'), signal());
-    const onTrunk = await ws.prepare(ticket('t', 'Fix the trunk build'), signal());
-    expect(readFileSync(join(onRelease.cwd as string, 'src/app.js'), 'utf8')).toBe(
-      'release version\n',
-    );
-    expect(readFileSync(join(onTrunk.cwd as string, 'src/app.js'), 'utf8')).toBe(
-      FILES['src/app.js'],
-    );
-    expect(onRelease.describe).toContain('It started from `release`');
   });
 
   test("continues the ticket's branch when the repository already has it", async () => {
@@ -139,26 +120,10 @@ describe('prepare', () => {
     const noBase = gitWorkspace({
       root: join(dir, 'root-nobase'),
       repository: { url: remote, base: 'nope' },
-      isolation: 'none',
     });
     const failure = noBase.prepare(ticket('a'), signal());
     await expect(failure).rejects.toBeInstanceOf(PermanentError);
     await expect(failure).rejects.toThrow(/no branch, tag or commit 'nope'/);
-  });
-
-  test('the worker gets notes on how to work in the repository', async () => {
-    const { ws } = setup({ notes: (t) => `Run \`npm test\` for ${t.shortName}.` });
-    const t = ticket('a');
-    const handle = await ws.prepare(t, signal());
-    expect(handle.describe.endsWith(`\n\nRun \`npm test\` for ${t.shortName}.`)).toBe(true);
-  });
-
-  test('isolation is none or a container with an image', () => {
-    for (const isolation of ['container', {}, { container: {} }, { container: { image: '' } }]) {
-      expect(() =>
-        gitWorkspace({ root: '/x', repository: '/y', isolation: isolation as 'none' }),
-      ).toThrow(/isolation is 'none' or \{ container: \{ image \} \}/);
-    }
   });
 });
 
@@ -209,7 +174,6 @@ describe('credentials', () => {
       const ws = gitWorkspace({
         root,
         repository: server.url('remote.git'),
-        isolation: 'none',
         credentials: (url) => {
           asked.push(url);
           return { username: USER, password: PASSWORD };
@@ -243,14 +207,12 @@ describe('credentials', () => {
       const wrong = gitWorkspace({
         root: join(dir, 'root1'),
         repository: server.url('remote.git'),
-        isolation: 'none',
         credentials: () => ({ username: USER, password: 'wrong-password' }),
       });
       await expect(wrong.prepare(ticket('a'), signal())).rejects.toThrow(/git fetch failed/);
       const none = gitWorkspace({
         root: join(dir, 'root2'),
         repository: server.url('remote.git'),
-        isolation: 'none',
       });
       await expect(none.prepare(ticket('a'), signal())).rejects.toThrow(/git fetch failed/);
     } finally {

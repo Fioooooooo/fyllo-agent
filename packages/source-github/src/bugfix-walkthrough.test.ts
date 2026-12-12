@@ -1,5 +1,5 @@
 // M3 acceptance (design 08): the 06 walkthrough from accept to `pr_open` with the guide's example
-// playbook, the fake GitHub API, a scripted model and a real git workspace (`isolation: 'none'`)
+// playbook, the fake GitHub API, a scripted model and a real git workspace
 // on a local bare repository that stands for GitHub's. Steps 6–9 (CI, review, `endOn`, resume)
 // need M5. No tokens.
 import { execFileSync } from 'node:child_process';
@@ -125,12 +125,7 @@ async function run(options: {
   });
   const dir = mkdtempSync(join(tmpdir(), 'fyllo-walkthrough-root-'));
   dirs.push(dir);
-  const ws = gitWorkspace({
-    root: dir,
-    repository: remote,
-    isolation: 'none',
-    notes: 'Run the tests with `sh test.sh`.',
-  });
+  const ws = gitWorkspace({ root: dir, repository: remote });
   let number = 0;
   const model = scriptedModel(
     options.steps({
@@ -248,7 +243,6 @@ describe('the 06 walkthrough, accept to pr_open', () => {
     expect(r.ticket.title).toBe('Greeting is misspelled');
     expect(r.branch).toMatch(/^fyllo\/bugfix-greeting-is-misspelled-[0-9a-z]{6}$/);
     expect(system).toContain(`on the branch \`${r.branch}\``);
-    expect(system).toContain('Run the tests with `sh test.sh`.');
 
     const results = toolResults(r.model.requests.at(-1));
     expect(results.map((x) => x.tool)).toEqual([

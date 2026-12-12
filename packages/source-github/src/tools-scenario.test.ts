@@ -97,7 +97,7 @@ test('an issue becomes a pushed branch and a pull request, through the tools', a
     clock,
     pollIntervalMs: 3_600_000,
   });
-  const ws = gitWorkspace({ root: join(dir, 'root'), repository: remote, isolation: 'none' });
+  const ws = gitWorkspace({ root: join(dir, 'root'), repository: remote });
 
   const model = scriptedModel([
     // Before anything is pushed, GitHub has no head to open a pull request from.

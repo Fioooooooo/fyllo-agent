@@ -18,8 +18,6 @@ export interface ToolsEnv {
   checkout(ctx: ToolContext): Checkout;
   /** Runs `sh -c command` where the ticket's commands run, in the checkout. */
   run(checkout: Checkout, command: string, run: ExecRun): Promise<ExecResult>;
-  /** For the exec tool's description: where commands run, e.g. ` (in a container)`. */
-  where: string;
   blockedCommands: readonly string[];
 }
 
@@ -121,8 +119,6 @@ export function workspaceTools(env: ToolsEnv): ToolDefinition[] {
     invoke: guarded(async ({ pattern, dir, glob, ignoreCase }, ctx) => {
       const { repo } = env.checkout(ctx);
       const at = await locate(repo, dir ?? '.');
-      // grep runs where the commands run: in a container it sees only the checkout, so a
-      // symlink swapped in by a command can't lead it anywhere else.
       const args = ['-rnIEs', '--color=never'];
       for (const d of NOT_LISTED) args.push(`--exclude-dir=${d}`);
       if (ignoreCase) args.push('-i');
@@ -254,7 +250,7 @@ export function workspaceTools(env: ToolsEnv): ToolDefinition[] {
   const exec: ToolDefinition<{ command: string; timeoutSeconds?: number }> = {
     name: 'workspace_exec',
     description:
-      `Run a shell command (sh -c) in the checkout${env.where}: build, test, run scripts, git (commit, diff, log). ` +
+      `Run a shell command (sh -c) in the checkout: build, test, run scripts, git (commit, diff, log). ` +
       `Time limit ${EXEC_DEFAULT_TIMEOUT_S} s unless you set timeoutSeconds (at most ${EXEC_MAX_TIMEOUT_S}). ` +
       `The result starts with the exit code and the end of the output. The workspace has no credentials; pushing and remote commands are refused.`,
     input: objectInput({
