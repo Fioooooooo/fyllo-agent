@@ -26,7 +26,7 @@ const fyllo = createFramework({ store, /* runtime, sources, gate, playbooks */ }
 
 What it does when it opens the file:
 
-- Creates the tables, or applies the schema migrations this version adds. `PRAGMA user_version` records the schema version. A file written by a newer version is refused with an error rather than changed.
+- Creates the tables, or applies the schema migrations this version adds. `PRAGMA user_version` records the schema version. Don't open a file written by a newer version: nothing checks it.
 - Uses WAL mode with `synchronous = FULL`, so a committed decision survives a process crash and a power loss.
 
 The package's tests kill an engine process with `SIGKILL` while its worker is mid-turn and start a new process on the same file: the ticket recovers with a recovery note, and every message reaches its Source exactly once (with an idempotent Source, as the Source rules require).

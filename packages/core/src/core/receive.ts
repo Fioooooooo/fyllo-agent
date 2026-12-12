@@ -5,7 +5,6 @@ import type { Playbook } from '../domain/playbook.js';
 import { shortNameFor } from '../domain/short-name.js';
 import { type Input, type Ticket, ticketInfo } from '../domain/ticket.js';
 import type { Trigger } from '../domain/trigger.js';
-import { documentProblem } from '../spi/codec.js';
 import type { TransitionBuilder } from './builder.js';
 import type { Command } from './commands.js';
 import { sessionOrderKey } from './effects.js';
@@ -20,11 +19,6 @@ type Receive = Extract<Command, { type: 'Receive' }>;
  * See design 04 "End-to-end flow", steps 1–6.
  */
 export function receive(b: TransitionBuilder, { source, trigger: input }: Receive): void {
-  const problem = invalidTrigger(source, input);
-  if (problem) {
-    b.reply = { type: 'receive', result: 'rejected', reason: problem };
-    return;
-  }
   if (b.state.triggers.has(input.id)) {
     b.reply = { type: 'receive', result: 'duplicate' };
     return;
@@ -98,20 +92,6 @@ export function admitAndRoute(
   } else {
     decideIgnore(b, trigger, disposition, 'no playbook matched');
   }
-}
-
-function invalidTrigger(source: string, t: Receive['trigger']): string | undefined {
-  const prefix = `${source}:`;
-  if (!t.id.startsWith(prefix) || t.id.length === prefix.length) {
-    return `trigger id '${t.id}' must start with '${prefix}'`;
-  }
-  if (t.threads.length === 0) return 'a trigger needs at least one thread';
-  const foreign = t.threads.find((ref) => !ref.startsWith(prefix));
-  if (foreign) return `thread '${foreign}' must start with '${prefix}'`;
-  if (t.title !== undefined && typeof t.title !== 'string') return 'trigger.title must be a string';
-  const problem = documentProblem(t);
-  if (problem) return `a trigger must be JSON plus Dates: ${problem.replace(/^\$/, 'trigger')}`;
-  return undefined;
 }
 
 function deliverTrigger(b: TransitionBuilder, ticketId: TicketId, trigger: Trigger): void {

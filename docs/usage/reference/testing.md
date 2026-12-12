@@ -150,7 +150,7 @@ A toy `Playbook` for tests and demos. `!echo <text>` starts it (`mode: 'auto'`).
 
 ## `memoryStore(options?): MemoryStore`
 
-A `Store` in memory. Transactions run one at a time and roll back when the function throws. Documents go through the same codec as every durable store (JSON plus Dates), so data a durable store would refuse is refused here too.
+A `Store` in memory. Transactions run one at a time and roll back when the function throws. Documents go through the same codec as every durable store (JSON plus Dates), so they round-trip the same way.
 
 ```ts
 import { memoryStore } from '@fyllo-agent/testing';

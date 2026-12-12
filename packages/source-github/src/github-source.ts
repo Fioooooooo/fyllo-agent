@@ -80,9 +80,6 @@ const OVERLAP_MS = 2 * 60_000;
 export function githubSource(options: GitHubSourceOptions): GitHubSource {
   const id = options.id ?? 'github';
   const repos = [...new Set(options.repos)];
-  for (const repo of repos) {
-    if (!/^[\w.-]+\/[\w.-]+$/.test(repo)) throw new Error(`repo '${repo}' must be 'owner/repo'`);
-  }
   const clock = options.clock ?? (() => new Date());
   const pollIntervalMs = options.pollIntervalMs ?? 60_000;
   const client: GitHubClient = createClient({

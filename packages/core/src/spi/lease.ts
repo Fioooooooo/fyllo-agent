@@ -33,7 +33,6 @@ export async function holdLease(
   clock: () => Date = () => new Date(),
 ): Promise<HeldLease> {
   const { owner, ttlMs, signal } = options;
-  if (!(ttlMs > 0)) throw new RangeError('ttlMs must be positive');
   const interval = Math.max(1, Math.floor(ttlMs / 3));
   const claim = () => {
     const now = clock();

@@ -47,7 +47,7 @@ test('an older database is upgraded in place and keeps its data', async () => {
   }
 });
 
-test('opening applies migrations once; a newer schema is refused', async () => {
+test('opening applies migrations once', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'fyllo-sqlite-'));
   const path = join(dir, 'fyllo.db');
   try {
@@ -56,9 +56,7 @@ test('opening applies migrations once; a newer schema is refused', async () => {
     const raw = new DatabaseSync(path);
     expect(raw.prepare('pragma user_version').get()).toEqual({ user_version: migrations.length });
     expect(raw.prepare('pragma journal_mode').get()).toEqual({ journal_mode: 'wal' });
-    raw.exec(`pragma user_version = ${migrations.length + 1}`);
     raw.close();
-    expect(() => sqliteStore({ path })).toThrow('is newer than this');
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

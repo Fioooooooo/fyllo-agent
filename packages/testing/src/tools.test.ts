@@ -200,47 +200,6 @@ describe('host tools in a worker session', () => {
   });
 });
 
-describe('createFramework: tool checks at startup', () => {
-  const base = () => ({
-    store: memoryStore(),
-    runtime: loopRuntime(scriptedModel(), { model: MODEL }),
-    sources: [cliSource()],
-    gate: allowlistGate({ cli: { humans: ['me'] } }),
-  });
-
-  test('refuses a playbook naming an unknown tool, and a tool named like a protocol tool', () => {
-    const { tools } = issueTools();
-    expect(() =>
-      createFramework({
-        ...base(),
-        playbooks: [{ ...triage, tools: ['issue_lookup', 'issue_reopen'] }],
-        tools: [...tools, { ...(tools[0] as ToolDefinition), name: 'read' }],
-      }),
-    ).toThrow(
-      [
-        'Invalid Fyllo configuration:',
-        "- tool 'read': the name belongs to a protocol tool",
-        "- playbook 'triage': tools names unknown tool 'issue_reopen'",
-      ].join('\n'),
-    );
-  });
-
-  test("refuses a playbook using 'approve' before approvals exist", () => {
-    expect(() =>
-      createFramework({
-        ...base(),
-        playbooks: [
-          {
-            ...triage,
-            actions: { read: 'auto', draft: 'auto', reversible: 'approve', irreversible: 'deny' },
-          },
-        ],
-        tools: issueTools().tools,
-      }),
-    ).toThrow("actions.reversible is 'approve', but approvals are not available yet");
-  });
-});
-
 describe('the tool call ledger', () => {
   const logsQuery: ToolDefinition<Record<string, never>> = {
     name: 'logs_query',

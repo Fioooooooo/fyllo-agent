@@ -51,7 +51,7 @@ import echo from './playbooks/echo.js';
 const fyllo = createFramework({ /* store, runtime, sources, gate, */ playbooks: [echo] });
 ```
 
-`definePlaybook` returns the object unchanged, typed as a `Playbook`, and throws at once if the playbook breaks one of the [rules checked at startup](#rules-checked-at-startup), so the error points at the playbook's file. Fyllo ships no ready-made playbooks: a playbook is your team's policy. Start from an example instead, such as [the GitHub bug-fix playbook](connecting-github.md#example-a-bug-fix-playbook), and change it to fit.
+`definePlaybook` returns the object unchanged, typed as a `Playbook`. Fyllo doesn't check playbooks: keep to the [rules](#rules). Fyllo ships no ready-made playbooks: a playbook is your team's policy. Start from an example instead, such as [the GitHub bug-fix playbook](connecting-github.md#example-a-bug-fix-playbook), and change it to fit.
 
 ## Matching
 
@@ -101,17 +101,17 @@ Entering a stage with `terminal: 'done'` or `terminal: 'dropped'` ends the ticke
 
 Keep stages coarse: 3–6 per playbook.
 
-### Rules checked at startup
+### Rules
 
-`definePlaybook` and `createFramework` (through `validatePlaybooks`) reject a playbook when:
+Nothing checks these; a playbook that breaks one misbehaves at run time:
 
-- `initialStage` or a name in `next` is not a stage;
-- a terminal stage has `next` stages, or a non-terminal stage has none;
-- no terminal stage is reachable from `initialStage`;
-- `version` is not a positive integer, `maxWords` is not a positive integer, or `ack: 'template'` has no `ackTemplate`;
-- `tools` holds a malformed tool name, a protocol tool (`report`, `ack`, `handback`, `read`) or a name twice;
-- `actions` misses a level or uses a value not allowed yet (see [Tools and actions](#tools-and-actions));
-- two playbooks share an `id`, or `tools` names a tool that isn't registered with `createFramework({ tools })` (both checked by `createFramework` only).
+- `initialStage` and every name in `next` are stages;
+- a terminal stage has no `next` stages, and a non-terminal stage has some;
+- a terminal stage is reachable from `initialStage`;
+- `version` and `maxWords` are positive integers; `ack: 'template'` comes with an `ackTemplate`;
+- `tools` names tools registered with `createFramework({ tools })`, not protocol tools (`report`, `ack`, `handback`, `read`). A missing tool fails the ticket's launch: it shows as blocked;
+- `actions` sets every level, with values allowed now (see [Tools and actions](#tools-and-actions));
+- every playbook has its own `id`.
 
 ## Tools and actions
 
@@ -132,7 +132,7 @@ definePlaybook({
 | `reversible` | `'auto'` or `'deny'` |
 | `irreversible` | `'deny'` |
 
-Without `actions`, a playbook gets the default above: its workers may create what a person reviews, nothing that changes live state. A refused call never runs; the worker gets the reason as the tool result. `'approve'` is not available yet, and a playbook that uses it is refused at startup. `actions` always comes from your current configuration, also for tickets accepted under an older `version`. How to define tools and choose their risk: [Giving workers tools](giving-workers-tools.md).
+Without `actions`, a playbook gets the default above: its workers may create what a person reviews, nothing that changes live state. A refused call never runs; the worker gets the reason as the tool result. `'approve'` is not available yet: it refuses the call, like `'deny'`. `actions` always comes from your current configuration, also for tickets accepted under an older `version`. How to define tools and choose their risk: [Giving workers tools](giving-workers-tools.md).
 
 ## Workspace
 

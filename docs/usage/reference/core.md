@@ -43,7 +43,7 @@ await fyllo.stop();    // stops Sources, waits for queued work, releases the lea
 fyllo.lost.then(() => process.exit(1));   // another engine took over: exit and restart
 ```
 
-`createFramework` throws when `validatePlaybooks` reports problems, two Sources share an id, a tool fails its checks (name, duplicates, input conversion; see [Tools](#tools)), a playbook names a tool that isn't in `tools`, a workspace check fails (see [Workspaces](#workspaces)), or a `secrets` record holds a value that isn't a string.
+`createFramework` checks nothing about the configuration. It throws only when a tool's input can't be converted to JSON Schema (see [Tools](#tools)).
 
 **One active engine.** Several processes may run the same application against one store, for example an active engine and a standby. `start()` takes the store's engine lease and waits while another engine holds it, so a standby waits inside `start()`; while it waits, the process stays alive. The active engine renews the lease every `ttlMs / 3`. If it dies, a standby takes over within `ttlMs` (default 15 s).
 
@@ -176,9 +176,9 @@ interface TriggerInput {
 }
 ```
 
-**`title`** names a ticket the Trigger starts: the ticket's `title`, and from it `shortName` (and so the git branch and directory names), is `title` when it is set and not blank, otherwise the first line of `text`, cut at 80 characters. Set it when the event belongs to a named object whose name isn't the text's first line: an issue's title on a label event or a comment, an alert's name. Leave it out for a chat message. A `title` that isn't a string is rejected.
+**`title`** names a ticket the Trigger starts: the ticket's `title`, and from it `shortName` (and so the git branch and directory names), is `title` when it is set and not blank, otherwise the first line of `text`, cut at 80 characters. Set it when the event belongs to a named object whose name isn't the text's first line: an issue's title on a label event or a comment, an alert's name. Leave it out for a chat message.
 
-A Trigger must be JSON values plus `Date`s (no `Map`, `Set`, class instances, functions, `NaN`, or `undefined` inside arrays), because every store saves it as a JSON document. `receive` rejects anything else with a `PermanentError` that names the field, e.g. `trigger.data.labels is a Set`.
+A Trigger must be JSON values plus `Date`s (no `Map`, `Set`, class instances, functions, `NaN`, or `undefined` inside arrays), because every store saves it as a JSON document. Nothing checks this: anything else is stored as `JSON.stringify` makes it (a `Set` becomes `{}`).
 
 ## Gate
 
@@ -219,11 +219,7 @@ const gate = allowlistGate({
 
 ### `definePlaybook(playbook)`
 
-Returns `playbook` unchanged, typed as a `Playbook`. Throws an `Error` listing every problem `validatePlaybooks` finds in it, so a broken playbook fails where it is defined. Use one file per playbook: `export default definePlaybook({ … })`.
-
-### `validatePlaybooks(playbooks): string[]`
-
-Returns one message per problem (empty when valid). `createFramework` runs it and refuses to start on errors; call it yourself in a unit test to catch mistakes early. It checks each playbook on its own; that every tool a playbook names is registered is checked by `createFramework`.
+Returns `playbook` unchanged, typed as a `Playbook`. It checks nothing; see the [rules](../writing-a-playbook.md#rules). Use one file per playbook: `export default definePlaybook({ … })`.
 
 ## Tools
 
@@ -233,7 +229,7 @@ Guide: [Giving workers tools](../giving-workers-tools.md).
 
 ```ts
 interface ToolDefinition<A = any> {
-  name: string;                                // ^[a-zA-Z0-9_-]{1,64}$; unique, protocol tool names taken
+  name: string;                                // ^[a-zA-Z0-9_-]{1,64}$; unique, not a protocol tool name
   description: string;                         // for the model
   input: ToolInput<A>;                         // Standard Schema + Standard JSON Schema
   jsonSchemaOptions?: Record<string, unknown>; // `libraryOptions` for the JSON Schema conversion
@@ -326,7 +322,7 @@ interface Source {
 }
 
 interface SourceContext {
-  receive(trigger: TriggerInput): Promise<'accepted' | 'duplicate'>;   // throws PermanentError on a bad id
+  receive(trigger: TriggerInput): Promise<'accepted' | 'duplicate'>;
   state: KeyValue;   // durable values for this Source instance (cursors); see below
   log: Logger;
 }
@@ -362,7 +358,7 @@ Rules:
 6. Return `{ ok: false, retry: true }` for temporary send failures and `retry: false` for permanent ones. Set `gone: true` when the destination no longer exists (deleted, archived, locked); it is never retried.
 7. Keep what you need across restarts, such as a polling cursor, in `ctx.state`. It is stored in the Store under your Source's id, so two Source instances never see each other's keys, and a standby engine that takes over continues from the same cursor. Each call is its own transaction.
 8. Make `send` idempotent on `msg.id`. The framework may call `send` again with the same message after a crash between your `send` returning and the framework recording it. If your system has no idempotency key, look for the message before posting, e.g. a hidden marker containing `msg.id` in the comment body. Then a message is never posted twice, even across a crash.
-9. If workers should read your system's content, implement `read` and `threadOf` together (`createFramework` refuses one without the other). See below.
+9. If workers should read your system's content, implement `read` and `threadOf` together (with only one, workers can't read). See below.
 
 **Reading through a Source.** A worker reads `source/<sourceId>/<ref>` with its `read` tool, and a host tool with `ctx.sources.read(resource, page?)`. Both are limited to the ticket's own world, like every other `read`:
 
@@ -371,7 +367,7 @@ Rules:
 - Return `null` when the ref names nothing, and also when the object exists but isn't part of that Thread (a message id from another room). The framework answers `not_found`.
 - Apply `read`'s defaults: 8,000 characters from `offset` for text, with `textPage(text, page)` doing it for a whole text; the latest `READ_ITEMS_LIMIT` (20) items when there is no `offset`, at most `READ_ITEMS_MAX` (50). Cut an item's `text` with `itemPreview(text)` (300 characters, then `… (<length> chars)`) and give it a full `read` pointer (`source/<sourceId>/<ref>`) to the whole item.
 - Throw on failures (network, rate limit). The worker gets `{ error: 'unavailable', message }` and can try later; its turn goes on. Pass `options.signal` to your requests: it aborts when the turn is interrupted.
-- The framework checks the page's shape (a bad page is `unavailable`), redacts it, then caps it at 20,000 characters, 50 items and 300 characters per item (a text `itemPreview` cut is kept as it is). `offset`, `total` and `next` stay your numbers.
+- The framework redacts the page, then caps it at 20,000 characters, 50 items and 300 characters per item (a text `itemPreview` cut is kept as it is). `offset`, `total` and `next` stay your numbers.
 
 ```ts
 import { textPage, type ResourcePage, type Source, type ThreadRef } from '@fyllo-agent/core';
@@ -527,7 +523,7 @@ interface EffectQueue {
 
 **Rules every store keeps.** The contract suite in `@fyllo-agent/testing/contract` checks all of them.
 
-- **Documents** are JSON values plus `Date`s. Encode them with `encodeDocument(doc)` and decode with `decodeDocument(json)`, both exported from core; Dates are stored as `{ "$date": "<ISO>" }`. `encodeDocument` throws on anything else, and the transaction rolls back.
+- **Documents** are JSON values plus `Date`s. Encode them with `encodeDocument(doc)` and decode with `decodeDocument(json)`, both exported from core; Dates are stored as `{ "$date": "<ISO>" }`. Nothing checks other values.
 - **Decision list.** `list` filters by `playbook` and orders by `at` then `id`, both descending. Index `at` so it stays fast as decisions pile up.
 - **Key-value.** `kv` values are documents, encoded like the rest; a value written in a transaction that rolls back is gone.
 - **Effect queue.** Re-enqueueing an existing `(kind, key)` keeps its place (`seq`), replaces the payload, bumps `generation`, resets `attempts` and `lastError`, and makes it due now, even if it was parked. `complete`, `fail` and `postpone` do nothing when the row's generation changed since it was read. A row waits while an earlier row with the same `orderKey` is waiting; a **parked** row (`dueAt: null`) does not hold its `orderKey`.
@@ -584,7 +580,7 @@ const transition = decide(state, command, env);
 
 ### What `Receive` does
 
-1. Rejects a Trigger whose id or threads don't start with `<source>:`, and ignores a duplicate id.
+1. Ignores a duplicate id. A Trigger's id and threads must start with `<source>:`; nothing checks it.
 2. Stores the Trigger and appends it to its Threads.
 3. Delivers it as an Input to every open Ticket subscribed to one of its Threads. A **human** Trigger on a Thread the Ticket owns belongs to that Ticket and stops here.
 4. Runs the Gate. `none` → Decision `ignore`.

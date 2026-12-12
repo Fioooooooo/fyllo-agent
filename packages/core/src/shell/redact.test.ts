@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import type { Logger } from '../spi/logger.js';
-import { createRedactor, REDACTED, secretsFor, secretsProblems, TOKEN_PATTERNS } from './redact.js';
+import { createRedactor, REDACTED, secretsFor, TOKEN_PATTERNS } from './redact.js';
 
 function withValues(...values: string[]) {
   const redactor = createRedactor();
@@ -145,14 +145,6 @@ describe('redactor', () => {
     expect(
       redactor.deep({ a: ['x value-one-1', 3, null, { b: fake.githubApp }], at, ok: true }),
     ).toEqual({ a: [`x ${REDACTED}`, 3, null, { b: REDACTED }], at, ok: true });
-  });
-});
-
-describe('startup checks', () => {
-  test('secrets must be a record of strings', () => {
-    expect(secretsProblems(undefined)).toEqual([]);
-    expect(secretsProblems({ A: 'x', B: 2 })).toEqual(["secret 'B' is not a string"]);
-    expect(secretsProblems('x')).toEqual(['secrets must be a record of names and values']);
   });
 });
 

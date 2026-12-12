@@ -207,10 +207,9 @@ describe('githubSource: polling', () => {
     await source.stop();
   });
 
-  test('bad credentials fail the start; repos must be owner/repo', async () => {
+  test('bad credentials fail the start', async () => {
     const { source, ctx } = setup({ token: 'wrong' });
     await expect(source.start(ctx)).rejects.toThrow(/github source 'gh': GitHub 401/);
-    expect(() => githubSource({ repos: ['nope'], token: 'x' })).toThrow('owner/repo');
   });
 });
 

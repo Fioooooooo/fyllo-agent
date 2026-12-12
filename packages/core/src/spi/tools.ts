@@ -80,12 +80,7 @@ export function toolInput<A>(spec: {
   jsonSchema: JsonSchema;
   validate(value: unknown): { value: A } | { issues: ToolInputIssue[] };
 }): ToolInput<A> {
-  const convert = (options: StandardJSONSchemaV1.Options): Record<string, unknown> => {
-    if (options.target !== 'draft-07') {
-      throw new Error(`toolInput() holds a draft-07 schema; '${options.target}' is not supported`);
-    }
-    return structuredClone(spec.jsonSchema);
-  };
+  const convert = (): Record<string, unknown> => structuredClone(spec.jsonSchema);
   return {
     '~standard': {
       version: 1,

@@ -103,7 +103,6 @@ export function memoryStore(options: MemoryStoreOptions = {}): MemoryStore {
 
 function handle(db: Database, clock: () => Date): MemoryStore {
   const leases = new Set<HeldLease>();
-  let closed = false;
   let killed = false;
 
   function serial<T>(fn: () => Promise<T>): Promise<T> {
@@ -122,7 +121,6 @@ function handle(db: Database, clock: () => Date): MemoryStore {
   return {
     transaction<T>(fn: (tx: Tx) => Promise<T>): Promise<T> {
       return serial(async () => {
-        if (closed) throw new Error('store is closed');
         await checkFence(leases, async (name) => db.leases.get(name)?.owner);
         const d = db.data;
         const working: Data = {
@@ -143,7 +141,6 @@ function handle(db: Database, clock: () => Date): MemoryStore {
     },
 
     async acquireLease(name, leaseOptions) {
-      if (closed) throw new Error('store is closed');
       const lease = await holdLease(
         name,
         leaseOptions,
@@ -167,7 +164,6 @@ function handle(db: Database, clock: () => Date): MemoryStore {
     },
 
     async close() {
-      closed = true;
       for (const lease of leases) await lease.dispose();
     },
 

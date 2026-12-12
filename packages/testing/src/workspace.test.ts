@@ -175,45 +175,6 @@ describe('a ticket with a workspace', () => {
   });
 });
 
-describe('createFramework: workspace checks at startup', () => {
-  const base = () => ({
-    store: memoryStore(),
-    runtime: loopRuntime(scriptedModel(), { model: MODEL }),
-    sources: [cliSource()],
-    gate: allowlistGate({ cli: { humans: ['me'] } }),
-  });
-
-  test("unknown kind, duplicate kinds, a workspace tool listed in a playbook's tools", () => {
-    expect(() =>
-      createFramework({
-        ...base(),
-        playbooks: [
-          { ...fixer, workspace: 'git' },
-          { ...fixer, id: 'other', tools: ['workspace_read_file'] },
-        ],
-        workspaces: [fakeWorkspace(), fakeWorkspace()],
-      }),
-    ).toThrow(
-      [
-        'Invalid Fyllo configuration:',
-        "- workspace 'fake': two workspace providers have this kind",
-        "- playbook 'fixer': workspace names unknown workspace kind 'git'",
-        "- playbook 'other': tools names 'workspace_read_file', which comes with workspace 'fake'; set workspace: 'fake' instead",
-      ].join('\n'),
-    );
-  });
-
-  test('a workspace tool may not take the name of an application tool', () => {
-    const ws = fakeWorkspace();
-    const appTool = { ...(ws.tools[0] as (typeof ws.tools)[number]) };
-    expect(() =>
-      createFramework({ ...base(), playbooks: [fixer], workspaces: [ws], tools: [appTool] }),
-    ).toThrow(
-      "Invalid Fyllo configuration:\n- workspace 'fake' tool 'workspace_read_file': two tools have this name",
-    );
-  });
-});
-
 test('after a restart, the workspace is prepared again before the worker relaunches', async () => {
   const store = memoryStore();
   const cli = cliSource();

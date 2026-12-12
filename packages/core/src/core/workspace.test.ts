@@ -1,7 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import { echoPlaybook, emptyState, receiveCmd, run, testEnv } from '../__tests__/fixtures.js';
 import type { Ticket } from '../domain/ticket.js';
-import { validatePlaybooks } from '../domain/validate-playbook.js';
 import type { Command } from './commands.js';
 import type { Effect } from './effects.js';
 import type { State } from './state.js';
@@ -163,14 +162,5 @@ describe('release at the end', () => {
     );
     const { last } = run(s1, [{ type: 'TurnEnded', ticket: TICKET, consumeDelivered: true }], env);
     expect(kinds(last.effects)).toEqual(['close_session']);
-  });
-});
-
-describe('playbook checks', () => {
-  test('workspace names a provider kind', () => {
-    expect(validatePlaybooks([echoPlaybook({ workspace: ' ' })])).toEqual([
-      "playbook 'echo': workspace must be the kind of a workspace provider",
-    ]);
-    expect(validatePlaybooks([echoPlaybook({ workspace: 'git' })])).toEqual([]);
   });
 });

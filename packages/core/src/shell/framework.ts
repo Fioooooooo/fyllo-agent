@@ -8,7 +8,6 @@ import type { Gate } from '../domain/gate.js';
 import type { Playbook } from '../domain/playbook.js';
 import { type Decision, type Ticket, ticketInfo } from '../domain/ticket.js';
 import type { Trigger } from '../domain/trigger.js';
-import { validatePlaybooks } from '../domain/validate-playbook.js';
 import { Later, PermanentError, TransientError } from '../spi/errors.js';
 import { type Logger, silentLogger } from '../spi/logger.js';
 import type { Observer } from '../spi/observer.js';
@@ -32,7 +31,7 @@ import { loadState } from './load.js';
 import { assignmentCard, inputMessage, workerContext, workerSystem } from './prompt.js';
 import { ackTool, handbackTool, reportTool } from './protocol.js';
 import { type ReadRequest, readTool, resolveSourceRead, type SourceReadScope } from './read.js';
-import { createRedactor, type Redactor, secretsFor, secretsProblems } from './redact.js';
+import { createRedactor, type Redactor, secretsFor } from './redact.js';
 import { actionsOf, bindTool, prepareTools, type ToolLedger } from './tools.js';
 
 export interface FrameworkOptions {
@@ -133,17 +132,7 @@ export interface Framework {
  * tickets recover on start. Not yet: the router.
  */
 export function createFramework(options: FrameworkOptions): Framework {
-  const hostTools = prepareTools(options.tools ?? [], options.playbooks, options.workspaces);
-  const problems = [
-    ...validatePlaybooks(options.playbooks),
-    ...hostTools.problems,
-    ...duplicateSourceIds(options.sources),
-    ...sourceReadProblems(options.sources),
-    ...secretsProblems(options.secrets),
-  ];
-  if (problems.length > 0) {
-    throw new Error(`Invalid Fyllo configuration:\n- ${problems.join('\n- ')}`);
-  }
+  const hostTools = prepareTools(options.tools ?? [], options.workspaces);
 
   const { store, runtime } = options;
   const config: CoreConfig = {
@@ -487,10 +476,6 @@ export function createFramework(options: FrameworkOptions): Framework {
     const provider = workspaces.get(kind);
     if (!provider) throw new PermanentError(`no workspace provider of kind '${kind}'`);
     const handle = await provider.prepare(ticketInfo(ticket), stopping.signal);
-    const problem = handleProblem(handle);
-    if (problem) {
-      throw new PermanentError(`workspace '${kind}' returned an invalid handle: ${problem}`);
-    }
     const recorded = ticket.workspace;
     if (!recorded?.preparedAt || recorded.id !== handle.id || recorded.cwd !== handle.cwd) {
       const prepared: Command = { type: 'WorkspacePrepared', ticket: ticket.id, id: handle.id };
@@ -606,7 +591,6 @@ export function createFramework(options: FrameworkOptions): Framework {
     },
 
     async start() {
-      if (started || waitingForLease) throw new Error('already started');
       waitingForLease = new AbortController();
       try {
         lease = await store.acquireLease(leaseName, {
@@ -637,9 +621,7 @@ export function createFramework(options: FrameworkOptions): Framework {
           state: sourceState(store, source.id),
           async receive(trigger) {
             const { reply } = await submit({ type: 'Receive', source: source.id, trigger });
-            if (reply?.type !== 'receive') throw new Error('Receive returned no reply');
-            if (reply.result === 'rejected') throw new PermanentError(reply.reason);
-            return reply.result;
+            return (reply as Extract<typeof reply, { type: 'receive' }>).result;
           },
         });
       }
@@ -714,16 +696,6 @@ function recordRefusals(guard: ToolGuard, ledger: ToolLedger, log: Logger): Tool
   };
 }
 
-/** Why a workspace handle can't be used, or `undefined` when it can. */
-function handleProblem(handle: WorkspaceHandle | undefined): string | undefined {
-  if (typeof handle !== 'object' || handle === null) return 'not an object';
-  if (typeof handle.id !== 'string' || handle.id === '') return 'id must be a non-empty string';
-  if (handle.cwd !== undefined && typeof handle.cwd !== 'string') return 'cwd must be a string';
-  if (typeof handle.describe !== 'string') return 'describe must be a string';
-  if (typeof handle.env !== 'object' || handle.env === null) return 'env must be an object';
-  return undefined;
-}
-
 /** What the model sees from a tool, results and errors alike, with secrets redacted. */
 function redactedBinding(binding: ToolBinding, redactor: Redactor): ToolBinding {
   return {
@@ -744,25 +716,4 @@ function redactedBinding(binding: ToolBinding, redactor: Redactor): ToolBinding 
 
 function redactSections(sections: PromptSection[], redactor: Redactor): PromptSection[] {
   return sections.map((s) => ({ ...s, text: redactor.text(s.text) }));
-}
-
-/** A Source reads with both `read` and `threadOf`, or with neither. */
-function sourceReadProblems(sources: Source[]): string[] {
-  return sources
-    .filter((s) => (typeof s.read === 'function') !== (typeof s.threadOf === 'function'))
-    .map((s) =>
-      s.read
-        ? `source '${s.id}': has read but no threadOf (a worker may read only refs of its Threads)`
-        : `source '${s.id}': has threadOf but no read`,
-    );
-}
-
-function duplicateSourceIds(sources: Source[]): string[] {
-  const seen = new Set<string>();
-  const problems: string[] = [];
-  for (const source of sources) {
-    if (seen.has(source.id)) problems.push(`source '${source.id}': duplicate id`);
-    seen.add(source.id);
-  }
-  return problems;
 }

@@ -164,21 +164,13 @@ export async function resolveSourceRead(
   const [, id, ref] = match as unknown as [string, SourceId, string];
   const source = scope.sources.get(id);
   if (!source?.read || !source.threadOf) return notFoundPage(resource);
-  let thread: ThreadRef | undefined;
-  try {
-    thread = source.threadOf(ref);
-  } catch (error) {
-    scope.log.warn('Source.threadOf threw', { source: id, ref, error: errorMessage(error) });
-    return notFoundPage(resource);
-  }
+  const thread = source.threadOf(ref);
   if (!thread || !(await scope.threads()).includes(thread)) return notFoundPage(resource);
 
-  // Only counts reach the Source: a host tool's page isn't validated like the worker's.
-  const count = (n: unknown): n is number => Number.isSafeInteger(n) && (n as number) >= 0;
   const page: PageRequest = {};
-  if (count(request.offset)) page.offset = request.offset;
-  if (count(request.limit) && request.limit > 0) page.limit = request.limit;
-  let result: unknown;
+  if (request.offset !== undefined) page.offset = request.offset;
+  if (request.limit !== undefined) page.limit = request.limit;
+  let result: ResourcePage | null;
   try {
     result = await source.read(ref, page, { signal });
   } catch (error) {
@@ -192,43 +184,7 @@ export async function resolveSourceRead(
     };
   }
   if (result === null) return notFoundPage(resource);
-  const checked = checkPage(result);
-  if (typeof checked === 'string') {
-    scope.log.warn('Source.read returned an invalid page', { source: id, ref, problem: checked });
-    return {
-      resource,
-      error: 'unavailable',
-      message: `The Source '${id}' returned an invalid page.`,
-    };
-  }
-  return { resource, ...capPage(scope.redact(checked)) };
-}
-
-/** The page with known fields of the right type only, or what is wrong with it. */
-function checkPage(value: unknown): ResourcePage | string {
-  if (typeof value !== 'object' || value === null) return 'not an object';
-  const v = value as Record<string, unknown>;
-  const count = (n: unknown) => typeof n === 'number' && Number.isInteger(n) && n >= 0;
-  if (!count(v.offset) || !count(v.total)) return 'offset and total must be counts';
-  if (v.next !== undefined && !count(v.next)) return 'next must be a count';
-  const base = { offset: v.offset as number, total: v.total as number };
-  const withNext = <P extends ResourcePage>(p: P): P =>
-    v.next === undefined ? p : { ...p, next: v.next as number };
-  if (typeof v.text === 'string') return withNext({ ...base, text: v.text });
-  if (!Array.isArray(v.items)) return 'neither text nor items';
-  const items: ResourceItem[] = [];
-  for (const raw of v.items) {
-    if (typeof raw !== 'object' || raw === null) return 'an item is not an object';
-    const r = raw as Record<string, unknown>;
-    if (typeof r.text !== 'string') return 'an item has no text';
-    const item: ResourceItem = { text: r.text };
-    for (const key of ['id', 'from', 'kind', 'read'] as const) {
-      if (typeof r[key] === 'string') item[key] = r[key];
-    }
-    if (r.at instanceof Date && !Number.isNaN(r.at.getTime())) item.at = r.at;
-    items.push(item);
-  }
-  return withNext({ ...base, items });
+  return { resource, ...capPage(scope.redact(result)) };
 }
 
 /** At most `READ_TEXT_MAX` characters or `READ_ITEMS_MAX` items, each item's text a preview. */

@@ -3,16 +3,13 @@ import {
   type ActionPolicy,
   actionFor,
   DEFAULT_ACTIONS,
-  PROTOCOL_TOOLS,
   RISKS,
   type Risk,
-  toolNameProblem,
 } from '../domain/actions.js';
 import type { TicketId } from '../domain/common.js';
 import type { Playbook } from '../domain/playbook.js';
 import type { TicketInfo } from '../domain/ticket.js';
 import { TOOL_TEXT_INLINE_MAX } from '../domain/tool-call.js';
-import { documentProblem } from '../spi/codec.js';
 import type { Logger } from '../spi/logger.js';
 import type { JsonSchema, ToolBinding, ToolResult } from '../spi/runtime.js';
 import type { SecretResolver } from '../spi/secrets.js';
@@ -28,147 +25,30 @@ export interface PreparedTool {
   inputSchema: JsonSchema;
 }
 
-/** Host tools after the startup checks. */
+/** Host tools, with their inputs converted once. */
 export interface PreparedTools {
   /** The application's tools (`createFramework({ tools })`), by name. */
   tools: Map<string, PreparedTool>;
   /** The tools each workspace kind brings. */
   workspaceTools: Map<string, PreparedTool[]>;
-  problems: string[];
 }
 
-/**
- * The startup checks for host tools (design 02, "Tools" and "Workspace"; design 03,
- * "Validation at startup"): names follow the rule and are unique across protocol,
- * application and workspace tools; every input converts to JSON Schema (draft-07, the input
- * side); workspace kinds are unique; every playbook names only known tools and workspaces.
- */
+/** Converts every tool's input to JSON Schema (draft-07, the input side) once, at startup. */
 export function prepareTools(
   tools: readonly ToolDefinition[],
-  playbooks: readonly Playbook[],
   workspaces: readonly WorkspaceProvider[] = [],
 ): PreparedTools {
-  const prepared = new Map<string, PreparedTool>();
-  const workspaceTools = new Map<string, PreparedTool[]>();
-  const problems: string[] = [];
-  const names = new Set<string>();
-  /** Which workspace brings a tool, by tool name. */
-  const broughtBy = new Map<string, string>();
-
-  const prepareOne = (tool: ToolDefinition, label: string): PreparedTool | undefined => {
-    const nameProblem = toolNameProblem(tool?.name);
-    if (nameProblem) {
-      problems.push(`${label}: ${nameProblem}`);
-      return undefined;
-    }
-    if (PROTOCOL_TOOLS.includes(tool.name)) {
-      problems.push(`${label}: the name belongs to a protocol tool`);
-      return undefined;
-    }
-    if (names.has(tool.name)) {
-      problems.push(`${label}: two tools have this name`);
-      return undefined;
-    }
-    names.add(tool.name);
-    const own = definitionProblems(tool);
-    if (own.length > 0) {
-      problems.push(...own.map((p) => `${label}: ${p}`));
-      return undefined;
-    }
-    const converted = convertInput(tool);
-    if ('problem' in converted) {
-      problems.push(`${label}: ${converted.problem}`);
-      return undefined;
-    }
-    return { definition: tool, inputSchema: converted.schema };
-  };
-
-  for (const tool of tools) {
-    const ready = prepareOne(tool, `tool '${String(tool?.name)}'`);
-    if (ready) prepared.set(tool.name, ready);
-  }
-  for (const provider of workspaces) {
-    const kind = provider?.kind;
-    const label = `workspace '${String(kind)}'`;
-    if (typeof kind !== 'string' || kind.trim() === '') {
-      problems.push(`${label}: kind must be a non-empty string`);
-      continue;
-    }
-    if (workspaceTools.has(kind)) {
-      problems.push(`${label}: two workspace providers have this kind`);
-      continue;
-    }
-    if (typeof provider.prepare !== 'function' || typeof provider.release !== 'function') {
-      problems.push(`${label}: prepare and release must be functions`);
-    }
-    const own: PreparedTool[] = [];
-    for (const tool of provider.tools ?? []) {
-      const ready = prepareOne(tool, `${label} tool '${String(tool?.name)}'`);
-      if (ready) {
-        own.push(ready);
-        broughtBy.set(tool.name, kind);
-      }
-    }
-    workspaceTools.set(kind, own);
-  }
-
-  for (const playbook of playbooks) {
-    const label = `playbook '${playbook.id}'`;
-    for (const name of playbook.tools ?? []) {
-      const kind = broughtBy.get(name);
-      if (kind !== undefined) {
-        problems.push(
-          `${label}: tools names '${name}', which comes with workspace '${kind}'; set workspace: '${kind}' instead`,
-        );
-      } else if (!names.has(name)) {
-        problems.push(`${label}: tools names unknown tool '${name}'`);
-      }
-    }
-    if (playbook.workspace !== undefined && !workspaceTools.has(playbook.workspace)) {
-      problems.push(`${label}: workspace names unknown workspace kind '${playbook.workspace}'`);
-    }
-  }
-  return { tools: prepared, workspaceTools, problems };
-}
-
-function definitionProblems(tool: ToolDefinition): string[] {
-  const problems: string[] = [];
-  if (typeof tool.description !== 'string' || tool.description.trim() === '') {
-    problems.push('description is empty');
-  }
-  if (typeof tool.invoke !== 'function') problems.push('invoke is not a function');
-  if (typeof tool.risk !== 'function' && !RISKS.includes(tool.risk)) {
-    problems.push(`risk must be one of ${RISKS.join(', ')}, or a function returning one`);
-  }
-  const standard = (tool.input as Partial<StandardSchemaV1> | undefined)?.['~standard'];
-  if (typeof standard?.validate !== 'function') {
-    problems.push(
-      'input is not a Standard Schema: use Zod 4.2+, ArkType 2.1.28+, Valibot with toStandardJsonSchema(), or toolInput()',
-    );
-  }
-  return problems;
-}
-
-function convertInput(tool: ToolDefinition): { schema: JsonSchema } | { problem: string } {
-  const converter = tool.input['~standard'].jsonSchema;
-  if (typeof converter?.input !== 'function') {
-    return {
-      problem:
-        "input can't be converted to JSON Schema (no Standard JSON Schema): use Zod 4.2+, ArkType 2.1.28+, Valibot with toStandardJsonSchema(), or toolInput()",
-    };
-  }
-  try {
-    const schema = converter.input({
+  const prepare = (tool: ToolDefinition): PreparedTool => ({
+    definition: tool,
+    inputSchema: tool.input['~standard'].jsonSchema.input({
       target: 'draft-07',
       libraryOptions: tool.jsonSchemaOptions,
-    });
-    if (typeof schema !== 'object' || schema === null || Array.isArray(schema)) {
-      return { problem: 'input converted to something that is not a JSON Schema object' };
-    }
-    return { schema };
-  } catch (error) {
-    return { problem: `input can't be converted to JSON Schema: ${errorMessage(error)}` };
-  }
+    }) as JsonSchema,
+  });
+  return {
+    tools: new Map(tools.map((t) => [t.name, prepare(t)])),
+    workspaceTools: new Map(workspaces.map((w) => [w.kind, (w.tools ?? []).map(prepare)])),
+  };
 }
 
 /** How an ended call is recorded; see `ToolCallEnded`. */
@@ -332,16 +212,7 @@ export function bindTool(tool: PreparedTool, options: BindOptions): ToolBinding 
         risk,
         text: output.text,
       };
-      if (output.data !== undefined) {
-        const problem = documentProblem(output.data);
-        if (problem) {
-          log.warn('tool result data is not a document; not kept in the ledger', {
-            tool: definition.name,
-            n,
-            problem,
-          });
-        } else ended.data = output.data;
-      }
+      if (output.data !== undefined) ended.data = output.data;
       return finish(n, ended, output);
     },
   };

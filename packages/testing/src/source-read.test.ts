@@ -151,21 +151,4 @@ describe('reading through a Source', () => {
     ]);
     expect(reads).toEqual([{ ref: 'main', page: { limit: 16 } }]);
   });
-
-  test('createFramework refuses a Source with read but no threadOf, and the reverse', () => {
-    const cli = cliSource();
-    const options = (source: Source) => ({
-      store: memoryStore(),
-      runtime: loopRuntime(scriptedModel([]), { model: MODEL }),
-      sources: [source],
-      gate: allowlistGate({}),
-      playbooks: [triage],
-    });
-    expect(() => createFramework(options({ ...cli, read: async () => null }))).toThrow(
-      "source 'cli': has read but no threadOf",
-    );
-    expect(() => createFramework(options({ ...cli, threadOf: () => undefined }))).toThrow(
-      "source 'cli': has threadOf but no read",
-    );
-  });
 });

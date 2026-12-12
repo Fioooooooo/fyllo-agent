@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { echoPlaybook, recordingLedger } from '../__tests__/fixtures.js';
+import { recordingLedger } from '../__tests__/fixtures.js';
 import type { ActionPolicy, Risk } from '../domain/actions.js';
 import type { TicketInfo } from '../domain/ticket.js';
 import { silentLogger } from '../spi/logger.js';
@@ -63,8 +63,7 @@ function bind(
   redactor = createRedactor(),
   secrets = secretsFor({}, redactor),
 ) {
-  const { tools, problems } = prepareTools([tool], []);
-  expect(problems).toEqual([]);
+  const { tools } = prepareTools([tool]);
   const prepared = tools.get(tool.name);
   if (!prepared) throw new Error('not prepared');
   return bindTool(prepared, {
@@ -86,13 +85,12 @@ function defaults(): ActionPolicy {
 }
 
 describe('toolInput', () => {
-  test('converts to a copy of its draft-07 schema and refuses other targets', () => {
+  test('converts to a copy of its draft-07 schema', () => {
     const converter = lookupInput['~standard'].jsonSchema;
     const schema = converter.input({ target: 'draft-07' });
     expect(schema).toMatchObject({ type: 'object', required: ['issue'] });
     schema.type = 'changed';
     expect(converter.input({ target: 'draft-07' }).type).toBe('object');
-    expect(() => converter.input({ target: 'draft-2020-12' })).toThrow(/draft-07/);
   });
 
   test('validates through the Standard Schema interface', async () => {
@@ -105,7 +103,7 @@ describe('toolInput', () => {
   });
 });
 
-describe('prepareTools: startup checks', () => {
+describe('prepareTools', () => {
   test("converts each input once, to draft-07 with the tool's library options", () => {
     const seen: unknown[] = [];
     const input: ToolInput<unknown> = {
@@ -125,99 +123,11 @@ describe('prepareTools: startup checks', () => {
       },
     };
     const { tool } = lookupTool();
-    const { tools, problems } = prepareTools(
-      [{ ...tool, input, jsonSchemaOptions: { errorMode: 'ignore' } }],
-      [],
-    );
-    expect(problems).toEqual([]);
+    const { tools } = prepareTools([
+      { ...tool, input, jsonSchemaOptions: { errorMode: 'ignore' } },
+    ]);
     expect(tools.get('issue_lookup')?.inputSchema).toEqual({ type: 'object' });
     expect(seen).toEqual([{ target: 'draft-07', libraryOptions: { errorMode: 'ignore' } }]);
-  });
-
-  test.each([
-    ['a dot', 'github.open_pr'],
-    ['a space', 'open pr'],
-    ['an empty name', ''],
-    ['65 characters', 'a'.repeat(65)],
-  ])('refuses a name with %s', (_, name) => {
-    const { problems } = prepareTools([lookupTool({ name }).tool], []);
-    expect(problems).toEqual([
-      `tool '${name}': a tool name must match ^[a-zA-Z0-9_-]{1,64}$ (letters, digits, _ and -)`,
-    ]);
-  });
-
-  test('accepts a 64-character name with digits, _ and -', () => {
-    const name = `Tool_1-${'x'.repeat(57)}`;
-    expect(prepareTools([lookupTool({ name }).tool], []).problems).toEqual([]);
-  });
-
-  test('refuses duplicates, protocol tool names included', () => {
-    const { problems } = prepareTools(
-      [lookupTool().tool, lookupTool().tool, lookupTool({ name: 'report' }).tool],
-      [],
-    );
-    expect(problems).toEqual([
-      "tool 'issue_lookup': two tools have this name",
-      "tool 'report': the name belongs to a protocol tool",
-    ]);
-  });
-
-  test('refuses an input without a converter, naming the tool', () => {
-    const input = {
-      '~standard': { version: 1, vendor: 'v', validate: (value: unknown) => ({ value }) },
-    };
-    const { problems } = prepareTools(
-      [lookupTool({ input: input as unknown as ToolInput<LookupArgs> }).tool],
-      [],
-    );
-    expect(problems).toHaveLength(1);
-    expect(problems[0]).toMatch(
-      /^tool 'issue_lookup': input can't be converted to JSON Schema \(no Standard JSON Schema\)/,
-    );
-  });
-
-  test("refuses an input whose conversion throws, with the library's message", () => {
-    const input = {
-      '~standard': {
-        version: 1,
-        vendor: 'v',
-        validate: (value: unknown) => ({ value }),
-        jsonSchema: {
-          input: () => {
-            throw new Error('Date cannot be represented in JSON Schema');
-          },
-          output: () => ({}),
-        },
-      },
-    } as ToolInput<LookupArgs>;
-    expect(prepareTools([lookupTool({ input }).tool], []).problems).toEqual([
-      "tool 'issue_lookup': input can't be converted to JSON Schema: Date cannot be represented in JSON Schema",
-    ]);
-  });
-
-  test('refuses a definition without a validator, description or risk level', () => {
-    const { problems } = prepareTools(
-      [
-        lookupTool({
-          description: ' ',
-          risk: 'dangerous' as Risk,
-          input: {} as ToolInput<LookupArgs>,
-        }).tool,
-      ],
-      [],
-    );
-    expect(problems).toEqual([
-      "tool 'issue_lookup': description is empty",
-      "tool 'issue_lookup': risk must be one of read, draft, reversible, irreversible, or a function returning one",
-      "tool 'issue_lookup': input is not a Standard Schema: use Zod 4.2+, ArkType 2.1.28+, Valibot with toStandardJsonSchema(), or toolInput()",
-    ]);
-  });
-
-  test('refuses a playbook that names an unknown tool', () => {
-    const playbook = echoPlaybook({ tools: ['issue_lookup', 'issue_close'] });
-    expect(prepareTools([lookupTool().tool], [playbook]).problems).toEqual([
-      "playbook 'echo': tools names unknown tool 'issue_close'",
-    ]);
   });
 });
 
@@ -498,14 +408,6 @@ describe('bindTool: the ledger and the cap', () => {
     const exact = 'c'.repeat(4000);
     const { tool: fits } = lookupTool({ invoke: async () => ({ text: exact }) });
     expect((await bind(fits).invoke({ issue: 1 })).text).toBe(exact);
-  });
-
-  test('data that is not a document is left out of the ledger; the model still gets the text', async () => {
-    const { calls, ledger } = recordingLedger();
-    const { tool } = lookupTool({ invoke: async () => ({ text: 'ok', data: { at: () => 1 } }) });
-    expect((await bind(tool, defaults(), ledger).invoke({ issue: 1 })).text).toBe('ok');
-    expect(calls[0]?.ended).not.toHaveProperty('data');
-    expect(calls[0]?.ended?.outcome).toBe('ok');
   });
 
   test('constraint: a call the ledger cannot record does not run', async () => {

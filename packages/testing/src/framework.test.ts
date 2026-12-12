@@ -3,35 +3,20 @@
 import {
   allowlistGate,
   createFramework,
-  PermanentError,
   type SessionSpec,
   type Source,
   type SourceContext,
 } from '@fyllo-agent/core';
 import { describe, expect, test } from 'vitest';
-import { playbook, recordingSource, setup, stubRuntime } from './__tests__/framework-fixtures.js';
+import { playbook, setup, stubRuntime } from './__tests__/framework-fixtures.js';
 import { memoryStore } from './memory-store.js';
 
 describe('createFramework', () => {
-  test('refuses invalid configuration', () => {
-    const bad = { ...playbook, initialStage: 'nope' };
-    expect(() =>
-      createFramework({
-        store: memoryStore(),
-        runtime: stubRuntime().runtime,
-        sources: [recordingSource().source, recordingSource().source],
-        gate: allowlistGate({}),
-        playbooks: [bad],
-      }),
-    ).toThrow(/initialStage 'nope'.*\n.*source 'cli': duplicate id/s);
-  });
-
-  test('receive is idempotent and rejects foreign ids', async () => {
+  test('receive is idempotent', async () => {
     const { framework, src } = setup();
     await framework.start();
     expect(await src.say('hello', { id: 'cli:x' })).toBe('accepted');
     expect(await src.say('hello', { id: 'cli:x' })).toBe('duplicate');
-    await expect(src.say('hello', { id: 'other:1' })).rejects.toBeInstanceOf(PermanentError);
   });
 
   test('accept launches the worker: session, start, then the card; the ack goes to the source', async () => {

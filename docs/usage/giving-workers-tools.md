@@ -133,14 +133,7 @@ Type the definition with the schema's **output** type (`ToolDefinition<z.output<
 
 Validation still enforces all of it. Tell the model about such constraints in `description` ("`branch` must not be `main`"). For dates, accept an ISO string and transform it.
 
-**When conversion fails, the framework doesn't start.** `createFramework` throws, naming the tool and the library's message:
-
-```
-Invalid Fyllo configuration:
-- tool 'events_since': input can't be converted to JSON Schema: Date cannot be represented in JSON Schema
-```
-
-The same happens for an `input` that isn't a Standard Schema with a JSON Schema converter, for example a Zod 3 schema.
+**When conversion fails, the framework doesn't start.** `createFramework` throws the library's error, for example `Date cannot be represented in JSON Schema`. An `input` that isn't a Standard Schema with a JSON Schema converter, for example a Zod 3 schema, fails the same way.
 
 **Without a library**, write the JSON Schema (draft-07) and a validator yourself with `toolInput`:
 
@@ -344,7 +337,7 @@ What the framework does with it:
 
 **Never put secrets in a workspace.** A worker's commands run there; whatever is in its files or `env` can end up in the model's context. Tools that need credentials run on the host and use `ctx.secrets` (see [Secrets](#secrets)).
 
-`createFramework` refuses to start when two providers share a `kind`, a playbook names a `kind` no provider has, a workspace tool's name is already taken, or a playbook lists a workspace's tool in its own `tools` (set `workspace` instead).
+Give each provider its own `kind`, and don't list a workspace's tools in a playbook's `tools` (set `workspace` instead). Nothing checks this.
 
 **Testing.** `fakeWorkspace()` from `@fyllo-agent/testing` is a provider with in-memory files and the tools `workspace_read_file` and `workspace_write_file`. See [the testing reference](reference/testing.md#fakeworkspaceoptions-fakeworkspace).
 
@@ -375,7 +368,7 @@ definePlaybook({
 | `reversible` | `'auto'` or `'deny'` |
 | `irreversible` | `'deny'` |
 
-`auto` runs the call; `deny` refuses it. **Without `actions`**, a playbook gets `read: 'auto', draft: 'auto', reversible: 'deny', irreversible: 'deny'`: its workers may create what a person reviews, and nothing that changes live state. `'approve'` (a person approves the exact call before the framework runs it) is part of the `ActionPolicy` type but not available yet: a playbook that uses it is refused at startup.
+`auto` runs the call; `deny` refuses it. **Without `actions`**, a playbook gets `read: 'auto', draft: 'auto', reversible: 'deny', irreversible: 'deny'`: its workers may create what a person reviews, and nothing that changes live state. `'approve'` (a person approves the exact call before the framework runs it) is part of the `ActionPolicy` type but not available yet: it refuses the call, like `'deny'`.
 
 The policy that applies is always the one in your current configuration, also for tickets started under an older playbook version, so tightening `actions` takes effect at the next restart.
 
@@ -392,20 +385,9 @@ Be honest with the levels: `draft` is only right when a person reviews the resul
 
 ## Names
 
-A tool name matches `^[a-zA-Z0-9_-]{1,64}$`: letters, digits, `_` and `-`, at most 64 characters. Model APIs enforce this; OpenAI's refuses dots. Names are unique across all tools, and the protocol tool names `report`, `ack`, `handback` and `read` are taken.
+A tool name matches `^[a-zA-Z0-9_-]{1,64}$`: letters, digits, `_` and `-`, at most 64 characters. Model APIs enforce this; OpenAI's refuses dots. Keep names unique across all tools, and don't use the protocol tool names `report`, `ack`, `handback` and `read`. Fyllo doesn't check names.
 
 Prefix a tool with its system and put the object before the verb: `tracker_issue_read`, `metrics_query`, `github_open_pr`. The model sees tools from several systems at once, and the prefix keeps them apart.
-
-## Checked at startup
-
-`createFramework` refuses to start, listing every problem, when:
-
-- a tool name breaks the naming rule, two tools share a name, or a tool uses a protocol tool's name;
-- a tool's `input` isn't a Standard Schema, or can't be converted to JSON Schema;
-- a tool has an empty `description` or a `risk` that is neither a risk level nor a function;
-- a playbook names a tool that isn't registered.
-
-`definePlaybook` already refuses a playbook whose `tools` holds a malformed name, a protocol tool or a name twice, and one whose `actions` uses a value not allowed yet.
 
 ## Testing a tool
 

@@ -273,7 +273,7 @@ Notes:
 - A labelled issue is `start`: with `mode: 'observe'` and a listed human who didn't address the agent (`inferred`), it becomes a `would_accept` decision. A listed human who mentions the agent is `explicit` and always runs.
 - A comment that mentions the agent is a `candidate`: the router decides. The router isn't available yet, so such comments wait (their disposition shows `routing`).
 - `pr_open → done` is reported by the worker for now. A later version ends the ticket when the pull request is merged (`endOn`).
-- `workspace: 'git'` and the two [GitHub tools](#the-github-tools) let the worker change the code and open the pull request. `createFramework` refuses the playbook unless a `gitWorkspace` is in `workspaces` and `github.tools({ workspace })` in `tools`, as in step 2.
+- `workspace: 'git'` and the two [GitHub tools](#the-github-tools) let the worker change the code and open the pull request. The playbook needs a `gitWorkspace` in `workspaces` and `github.tools({ workspace })` in `tools`, as in step 2.
 
 ## Testing without GitHub
 

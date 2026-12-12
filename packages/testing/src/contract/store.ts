@@ -86,18 +86,6 @@ export function storeContract(name: string, create: () => Promise<StoreUnderTest
         expect(await store.transaction((tx) => tx.effects.due(T0, 10))).toEqual([]);
       });
 
-      test('a document that is not JSON plus Dates is refused and rolls back', async () => {
-        const store = await open();
-        const bad = { ...decision('d2'), extra: new Map() } as unknown as Decision;
-        await expect(
-          store.transaction(async (tx) => {
-            await tx.decisions.put(decision('d1'));
-            await tx.decisions.put(bad);
-          }),
-        ).rejects.toThrow('Not a storable document');
-        expect(await store.transaction((tx) => tx.decisions.get('d1'))).toBeUndefined();
-      });
-
       test('listOpen returns open tickets, oldest first', async () => {
         const store = await open();
         await store.transaction(async (tx) => {
@@ -257,7 +245,7 @@ export function storeContract(name: string, create: () => Promise<StoreUnderTest
         await store.transaction((tx) => tx.kv.delete('missing'));
       });
 
-      test('a failed transaction leaves no value behind; non-documents are refused', async () => {
+      test('a failed transaction leaves no value behind', async () => {
         const store = await open();
         await expect(
           store.transaction(async (tx) => {
@@ -265,8 +253,6 @@ export function storeContract(name: string, create: () => Promise<StoreUnderTest
             throw new Error('boom');
           }),
         ).rejects.toThrow('boom');
-        expect(await store.transaction((tx) => tx.kv.get('k'))).toBeUndefined();
-        await expect(store.transaction((tx) => tx.kv.set('k', { f: () => 1 }))).rejects.toThrow();
         expect(await store.transaction((tx) => tx.kv.get('k'))).toBeUndefined();
       });
 

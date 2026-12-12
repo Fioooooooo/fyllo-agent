@@ -40,7 +40,6 @@ export function git(args: string[], run: GitRun = {}): Promise<string> {
   const env: NodeJS.ProcessEnv = { ...process.env, GIT_TERMINAL_PROMPT: '0', LC_ALL: 'C' };
   const pre: string[] = [];
   if (run.credentials) {
-    if (!run.askpass) throw new Error('git: credentials need the askpass script');
     pre.push('-c', 'credential.helper=');
     env.GIT_ASKPASS = run.askpass;
     env.FYLLO_GIT_USERNAME = run.credentials.username;

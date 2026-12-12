@@ -27,30 +27,6 @@ function disposition(t: ReturnType<typeof receive>) {
 }
 
 describe('Receive: identity', () => {
-  test.each([
-    ['id from another source', trigger({ id: 'other:1' }), "must start with 'chat:'"],
-    ['id without local part', trigger({ id: 'chat:' }), "must start with 'chat:'"],
-    ['no threads', trigger({ threads: [] }), 'at least one thread'],
-    ['thread from another source', trigger({ threads: ['gh:1'] }), "thread 'gh:1'"],
-    [
-      'a title that is not a string',
-      trigger({ title: 7 as never }),
-      'trigger.title must be a string',
-    ],
-    [
-      'data that is not JSON',
-      trigger({ data: { labels: new Set(['bug']) } }),
-      'a trigger must be JSON plus Dates: trigger.data.labels is a Set',
-    ],
-  ])('rejects %s', (_name, t, reason) => {
-    const result = receive(emptyState(), t);
-    expect(result.reply).toMatchObject({
-      result: 'rejected',
-      reason: expect.stringContaining(reason),
-    });
-    expect(result.changes.triggers).toEqual([]);
-  });
-
   test('a duplicate id is a no-op', () => {
     const t = trigger({ text: '!echo hi' });
     const state = apply(emptyState(), receive(emptyState(), t));

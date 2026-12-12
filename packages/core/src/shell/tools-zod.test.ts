@@ -31,8 +31,7 @@ function searchTool(seen: unknown[] = []): ToolDefinition<z.output<typeof input>
 }
 
 function bound(tool: ToolDefinition) {
-  const { tools, problems } = prepareTools([tool], []);
-  expect(problems).toEqual([]);
+  const { tools } = prepareTools([tool]);
   const prepared = tools.get(tool.name);
   if (!prepared) throw new Error('not prepared');
   const actions = {
@@ -110,12 +109,5 @@ describe('Zod 4 inputs', () => {
     const { prepared, binding } = bound({ ...searchTool(), input: even } as ToolDefinition);
     expect(prepared.inputSchema).toMatchObject({ properties: { n: { type: 'number' } } });
     expect((await binding.invoke({ n: 3 })).text).toContain('- n: must be even');
-  });
-
-  test('an input that cannot be converted refuses startup, naming the tool', () => {
-    const tool = { ...searchTool(), name: 'events_since', input: z.object({ at: z.date() }) };
-    const { problems } = prepareTools([tool as ToolDefinition], []);
-    expect(problems).toHaveLength(1);
-    expect(problems[0]).toMatch(/^tool 'events_since': input can't be converted to JSON Schema: /);
   });
 });

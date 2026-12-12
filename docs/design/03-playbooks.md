@@ -222,15 +222,9 @@ spawn_ticket({ playbook: 'bugfix', title: string, brief: string, threads?: Threa
 
 Stage information is re-rendered on every model request, so it is always current (see [04](04-engine.md), prompt assembly).
 
-## Validation at startup
+## No validation at startup
 
-`createFramework` refuses to start when:
-- a stage's `next` names an unknown stage, or no terminal stage is reachable;
-- a non-terminal stage has an empty `next` (a waiting stage) but the playbook has no `endOn`;
-- a playbook names an unknown tool or workspace, or lists a workspace's tool in its own `tools` ([02](02-spi.md#workspace));
-- a tool's input can't be converted to JSON Schema, a tool name breaks the naming rule, or two tools share a name ([02](02-spi.md#tools));
-- `spawns` names an unknown playbook;
-- an `irreversible` tool is reachable while `actions.irreversible` is `auto`. That combination doesn't exist: the type only allows `approve` or `deny`.
+**Decision (2026-12-12):** v0.1.0 doesn't check playbooks, tools or workspaces at startup. Types describe their shape; the rules (stages that exist, a reachable terminal stage, tool names that are registered and unique) are the application's to keep, and the usage guide lists them. A playbook that names a missing tool fails its ticket's launch, which shows as blocked. The framework still validates what the model sends: tool arguments, reports and read requests.
 
 ## Versioning
 

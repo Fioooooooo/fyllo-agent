@@ -62,7 +62,6 @@ export function sqliteStore(options: SqliteStoreOptions): Store {
 
   /** Runs `fn` inside `BEGIN IMMEDIATE … COMMIT`, rolling back when it throws. */
   async function inTransaction<T>(fn: () => Promise<T>): Promise<T> {
-    if (closed) throw new Error('store is closed');
     db.exec('begin immediate');
     try {
       const result = await fn();
@@ -91,7 +90,6 @@ export function sqliteStore(options: SqliteStoreOptions): Store {
     },
 
     async acquireLease(name, leaseOptions) {
-      if (closed) throw new Error('store is closed');
       const lease = await holdLease(
         name,
         leaseOptions,
@@ -120,11 +118,6 @@ export function sqliteStore(options: SqliteStoreOptions): Store {
 function migrate(db: DatabaseSync): void {
   const row = db.prepare('pragma user_version').get() as { user_version: number };
   const from = row.user_version;
-  if (from > migrations.length) {
-    throw new Error(
-      `database schema version ${from} is newer than this @fyllo-agent/store-sqlite (${migrations.length})`,
-    );
-  }
   for (let v = from; v < migrations.length; v++) {
     db.exec('begin immediate');
     try {

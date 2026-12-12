@@ -167,17 +167,6 @@ export function secretsFor(
   };
 }
 
-/** Startup checks for `createFramework({ secrets })`. */
-export function secretsProblems(secrets: unknown): string[] {
-  if (secrets === undefined) return [];
-  if (typeof secrets !== 'object' || secrets === null || Array.isArray(secrets)) {
-    return ['secrets must be a record of names and values'];
-  }
-  return Object.entries(secrets).flatMap(([name, value]) =>
-    typeof value === 'string' ? [] : [`secret '${name}' is not a string`],
-  );
-}
-
 function notConfigured(name: string): Error {
   return new Error(`secret '${name}' is not configured`);
 }

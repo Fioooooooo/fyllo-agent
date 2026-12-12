@@ -33,37 +33,6 @@ export const DEFAULT_ACTIONS: Readonly<ActionPolicy> = Object.freeze({
   irreversible: 'deny',
 });
 
-/** The values each level accepts now. `approve` joins when approvals exist. */
-const ALLOWED: Record<Risk, readonly string[]> = {
-  read: ['auto'],
-  draft: ['auto'],
-  reversible: ['auto', 'deny'],
-  irreversible: ['deny'],
-};
-
-/** Problems with a playbook's `actions`, one message each. */
-export function actionPolicyProblems(actions: unknown): string[] {
-  if (typeof actions !== 'object' || actions === null) return ['actions must be an object'];
-  const policy = actions as Record<string, unknown>;
-  const problems: string[] = [];
-  for (const risk of RISKS) {
-    const value = policy[risk];
-    if (ALLOWED[risk].includes(value as string)) continue;
-    const allowed = ALLOWED[risk].map((v) => `'${v}'`).join(' or ');
-    problems.push(
-      value === 'approve'
-        ? `actions.${risk} is 'approve', but approvals are not available yet; use ${allowed}`
-        : `actions.${risk} must be ${allowed}`,
-    );
-  }
-  for (const key of Object.keys(policy)) {
-    if (!(RISKS as readonly string[]).includes(key)) {
-      problems.push(`actions.${key} is not supported`);
-    }
-  }
-  return problems;
-}
-
 /** What the policy does with a call of this risk. `approve` can't run yet, so it refuses. */
 export function actionFor(policy: ActionPolicy, risk: Risk): 'auto' | 'deny' {
   return policy[risk] === 'auto' ? 'auto' : 'deny';
@@ -71,14 +40,3 @@ export function actionFor(policy: ActionPolicy, risk: Risk): 'auto' | 'deny' {
 
 /** The names of the protocol tools: always present, never replaced. */
 export const PROTOCOL_TOOLS: readonly string[] = ['report', 'ack', 'handback', 'read'];
-
-/** The tool name rule the model APIs enforce. */
-export const TOOL_NAME = /^[a-zA-Z0-9_-]{1,64}$/;
-
-/** Why `name` can't be a tool name, or `undefined` when it can. */
-export function toolNameProblem(name: unknown): string | undefined {
-  if (typeof name !== 'string' || !TOOL_NAME.test(name)) {
-    return 'a tool name must match ^[a-zA-Z0-9_-]{1,64}$ (letters, digits, _ and -)';
-  }
-  return undefined;
-}

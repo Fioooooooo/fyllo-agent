@@ -46,7 +46,6 @@ export interface Changes {
 
 export type Reply =
   | { type: 'receive'; result: 'accepted' | 'duplicate' }
-  | { type: 'receive'; result: 'rejected'; reason: string }
   | {
       type: 'report';
       ok: true;

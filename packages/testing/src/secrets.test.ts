@@ -227,19 +227,3 @@ describe('constraint: a secret never reaches the model or a message', () => {
     expect(ticket.toolCalls).toMatchObject([{ n: 1, outcome: 'failed' }]);
   });
 });
-
-describe('createFramework: secrets checks at startup', () => {
-  test('refuses a secret that is not a string', () => {
-    expect(() =>
-      createFramework({
-        store: memoryStore(),
-        runtime: loopRuntime(scriptedModel(), { model: MODEL }),
-        sources: [cliSource()],
-        gate: allowlistGate({ cli: { humans: ['me'] } }),
-        playbooks: [triage],
-        tools: [vaultLookup, notesPublish],
-        secrets: { API_KEY: 42 as unknown as string },
-      }),
-    ).toThrow(['Invalid Fyllo configuration:', "- secret 'API_KEY' is not a string"].join('\n'));
-  });
-});

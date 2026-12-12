@@ -298,15 +298,6 @@ describe('read through a Source', () => {
     expect(await readSource(sourceScope(noRead), 'source/chat/general')).toMatchObject({
       error: 'not_found',
     });
-    const throwing = {
-      ...source,
-      threadOf: () => {
-        throw new Error('bad ref');
-      },
-    };
-    expect(await readSource(sourceScope(throwing), 'source/chat/general')).toMatchObject({
-      error: 'not_found',
-    });
     expect(reads).toEqual([]);
   });
 
@@ -319,7 +310,7 @@ describe('read through a Source', () => {
     }
   });
 
-  test('a Source that throws or returns a bad page: unavailable, the message redacted', async () => {
+  test('a Source that throws: unavailable, the message redacted', async () => {
     const failing = readableSource(() => {
       throw new Error('rate limited for sk-secret-value-1234');
     }).source;
@@ -328,17 +319,6 @@ describe('read through a Source', () => {
       error: 'unavailable',
       message: "The Source 'chat' could not be read: rate limited for [REDACTED]. Try again later.",
     });
-    for (const bad of [
-      { text: 'x' },
-      { offset: 0, total: 1 },
-      { offset: 0, total: 1, items: [{}] },
-    ]) {
-      const { source } = readableSource(() => bad as unknown as ResourcePage);
-      expect(await readSource(sourceScope(source), 'source/chat/general')).toMatchObject({
-        error: 'unavailable',
-        message: "The Source 'chat' returned an invalid page.",
-      });
-    }
   });
 
   test('the page is redacted, then capped: text, item count and item previews', async () => {
@@ -359,7 +339,6 @@ describe('read through a Source', () => {
       at,
       text: i === 0 ? `${secret} ${'b'.repeat(400)}` : `comment ${i}`,
       read: `source/chat/general/c${i}`,
-      extra: 'dropped',
     }));
     const list = readableSource(() => ({ offset: 0, total: 60, items }));
     const listed = await readSource(sourceScope(list.source), 'source/chat/general/comments');

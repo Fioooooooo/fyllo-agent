@@ -13,7 +13,7 @@ A Source for GitHub issues, and host tools for a worker's branch and pull reques
 ```ts
 interface GitHubSourceOptions {
   id?: string;                         // default 'github'
-  repos: string[];                     // 'owner/repo'; throws on anything else
+  repos: string[];                     // 'owner/repo'
   token: string;                       // a bot account's token
   agent?: { login?: string; mentions?: string[] };
   pollIntervalMs?: number;             // default 60_000
