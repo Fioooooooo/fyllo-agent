@@ -9,15 +9,15 @@ import {
 } from 'node:fs';
 import { join } from 'node:path';
 import { PermanentError } from '@fyllo-agent/core';
-import { workspaceContract } from '@fyllo-agent/testing/contract';
 import { afterEach, describe, expect, test } from 'vitest';
+import { workspaceLifecycle } from './__tests__/lifecycle.js';
 import { httpRemote, makeRemote, pushBranch, sh, tempDir, ticket } from './__tests__/repos.js';
 import { type GitWorkspaceOptions, gitWorkspace } from './git-workspace.js';
 
 const signal = () => new AbortController().signal;
 const FILES = { 'src/app.js': 'export const greet = () => "helo";\n', 'README.md': '# app\n' };
 
-workspaceContract('gitWorkspace', async () => {
+workspaceLifecycle('gitWorkspace', async () => {
   const dir = tempDir('contract');
   const remote = makeRemote(dir, FILES);
   return {

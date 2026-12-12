@@ -227,26 +227,6 @@ storeContract('myStore', async () => {
 
 The lease tests give each handle its own clock, so a store must take the lease-expiry clock as an option.
 
-### `workspaceContract(name, create)`
-
-Registers the Vitest tests every `WorkspaceProvider` must pass: a valid `kind` and tool names; `prepare` returns a usable handle, the same one for the same ticket (also after `keep`) and a different one per ticket; `release` succeeds for a ticket never prepared, is idempotent in both modes, and leaves other tickets alone; `prepare` works again after `destroy`. What the provider's tools do is for your own tests.
-
-```ts
-import { workspaceContract } from '@fyllo-agent/testing/contract';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { myWorkspace } from './my-workspace.js';   // yours, taking its root directory
-
-workspaceContract('myWorkspace', async () => {
-  const root = await mkdtemp(join(tmpdir(), 'ws-'));
-  return {
-    provider: myWorkspace({ root }),
-    cleanup: () => rm(root, { recursive: true, force: true }),
-  };
-});
-```
-
 ### `modelClientContract(name, create)`
 
 Registers the Vitest tests every `ModelClient` must pass. `create(scenario)` returns a client whose model behaves as the scenario says. Connect each scenario to your client's mock layer (a mock provider, a fake HTTP server), so the suite runs without tokens:

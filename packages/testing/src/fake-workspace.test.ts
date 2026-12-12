@@ -1,9 +1,6 @@
 import { describe, expect, test } from 'vitest';
-import { workspaceContract } from './contract/workspace.js';
 import { fakeWorkspace } from './fake-workspace.js';
 import { toolContext } from './tool-context.js';
-
-workspaceContract('fakeWorkspace', async () => ({ provider: fakeWorkspace() }));
 
 describe('fakeWorkspace', () => {
   const info = {

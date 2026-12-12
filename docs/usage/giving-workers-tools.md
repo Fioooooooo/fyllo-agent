@@ -346,7 +346,7 @@ What the framework does with it:
 
 `createFramework` refuses to start when two providers share a `kind`, a playbook names a `kind` no provider has, a workspace tool's name is already taken, or a playbook lists a workspace's tool in its own `tools` (set `workspace` instead).
 
-**Testing.** `fakeWorkspace()` from `@fyllo-agent/testing` is a provider with in-memory files and the tools `workspace_list_files`, `workspace_read_file` and `workspace_write_file`; `workspaceContract()` from `@fyllo-agent/testing/contract` checks your own provider's lifecycle. See [the testing reference](reference/testing.md#fakeworkspaceoptions-fakeworkspace).
+**Testing.** `fakeWorkspace()` from `@fyllo-agent/testing` is a provider with in-memory files and the tools `workspace_list_files`, `workspace_read_file` and `workspace_write_file`. See [the testing reference](reference/testing.md#fakeworkspaceoptions-fakeworkspace).
 
 ## Risk levels and `actions`
 

@@ -9,15 +9,11 @@ export interface WorkspaceUnderTest {
 }
 
 /**
- * The contract every `WorkspaceProvider` must pass (design 02, "Workspace"): the lifecycle the
- * framework relies on. Call it in a test file of the provider's package:
- *
- *   workspaceContract('gitWorkspace', async () => ({ provider: gitWorkspace({ … }), cleanup }));
- *
- * What the provider's tools do is its own package's tests.
+ * The lifecycle the framework relies on (design 02, "Workspace"): prepare is idempotent per
+ * ticket, release is idempotent in both modes and leaves other tickets alone.
  */
-export function workspaceContract(name: string, create: () => Promise<WorkspaceUnderTest>): void {
-  describe(`${name}: WorkspaceProvider contract`, () => {
+export function workspaceLifecycle(name: string, create: () => Promise<WorkspaceUnderTest>): void {
+  describe(`${name}: workspace lifecycle`, () => {
     let under: WorkspaceUnderTest;
     let provider: WorkspaceProvider;
     const signal = () => new AbortController().signal;
