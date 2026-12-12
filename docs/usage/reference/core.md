@@ -155,7 +155,7 @@ Text comes in pages of `limit` characters (default 8,000, at most 20,000) as `{ 
 | `Report`, `Evidence`, `EvidenceInput` | Accepted reports and attached evidence |
 | `Decision` | The outcome for a Trigger that went through the Gate: `kind` is `accept`, `attach`, `ignore`, `stop`, `unavailable` or `would_accept` |
 | `DomainEvent` | Events given to observers: `trigger.disposed`, `ticket.created`, `ticket.stage`, `ticket.ended`, `tool.called` (`{ ticket, n, tool, risk?, outcome, durationMs? }`, for every ended or interrupted host tool call), and `health` (`{ component, status: 'ok' \| 'degraded' \| 'error', detail? }`, e.g. component `effect:send_message`) |
-| `ToolCallEntry`, `ToolCall`, `ToolCallOutcome` | The tool call ledger: an entry per call on the ticket, `{ n, tool, risk?, outcome, at, durationMs?, chars? }`; the full record in `Tx.toolCalls`, `{ id: '<ticketId>/<n>', ticket, n, tool, args, issues?, text?, data? }`; outcomes `running`, `ok`, `error`, `failed`, `invalid`, `denied`, `unavailable`, `interrupted`. `TOOL_TEXT_INLINE_MAX` (4,000) and `TOOL_TEXT_STORED_MAX` (1,000,000) are the caps |
+| `ToolCallEntry`, `ToolCall`, `ToolCallOutcome` | The tool call ledger: an entry per call on the ticket, `{ n, tool, risk?, outcome, at, durationMs?, chars? }`; the full record in `Tx.toolCalls`, `{ id: '<ticketId>/<n>', ticket, n, tool, args, issues?, text?, data? }`; outcomes `running`, `ok`, `error`, `failed`, `invalid`, `denied`, `unavailable`, `interrupted`. Results over 4,000 characters are cut for the model; the record keeps up to 1,000,000. |
 | `Disposition` | What happened to a Trigger: `deliveredTo`, `ownedBy`, `handedBackBy`, `admission`, `decision`, `routing` |
 | `DispositionRecord` | A stored `Disposition` plus `id` (the Trigger id) and `at` (when it was received) |
 
@@ -215,7 +215,7 @@ const gate = allowlistGate({
 
 ## Playbooks
 
-`Playbook`, `StageSpec`, `Match`, `PlaybookMode`, `Priority`, `CommunicationPolicy`, `ActionPolicy`: see [Writing a playbook](../writing-a-playbook.md). `DEFAULT_ACTIONS` is the policy of a playbook without `actions`: `{ read: 'auto', draft: 'auto', reversible: 'deny', irreversible: 'deny' }`.
+`Playbook`, `StageSpec`, `Match`, `PlaybookMode`, `Priority`, `CommunicationPolicy`, `ActionPolicy`: see [Writing a playbook](../writing-a-playbook.md). A playbook without `actions` gets this policy: `{ read: 'auto', draft: 'auto', reversible: 'deny', irreversible: 'deny' }`.
 
 ### `definePlaybook(playbook)`
 
@@ -281,7 +281,6 @@ interface SecretResolver {
 }
 
 const REDACTED: '[REDACTED]';
-const TOKEN_PATTERNS: readonly { name: string; pattern: RegExp }[];
 ```
 
 `createFramework({ secrets })` takes a `Record<string, string>`; its values join the redaction set at startup (values under 8 characters are skipped with a warning). `ToolContext.secrets` is a `SecretResolver` over it: `get` of a name that isn't configured (or whose value is empty) throws `secret '<name>' is not configured`. The built-in token patterns are listed in [Giving workers tools, Secrets](../giving-workers-tools.md#secrets). Known values are matched as they are, URL-encoded and JSON-escaped. Redaction applies to everything handed to a session (prompt sections, cards, Inputs, every tool result and thrown tool error), before any text is cut for a preview, a `read` page or the result cap, to the stored tool call record (`text`, `issues`, `data`), to outgoing messages before `Source.send`, and to what a tool passes to `ToolContext.redact`. It does not apply to raw tool arguments, stored Triggers and Threads, or logs. Redacting text twice gives the same text.
@@ -370,7 +369,7 @@ Rules:
 - `threadOf(ref)` says which Thread a ref belongs to, from the ref alone, with no request. The framework calls `read` only when that Thread is one of the ticket's threads (owned, or followed for context). Any other ref returns `not_found` and never reaches your Source.
 - The ref equal to a Thread's key (the thread ref without `<sourceId>:`) must name that Thread's own object: for thread `chat:room-1`, ref `room-1` is the room. The framework puts that pointer in the card and in `ticket/<id>`.
 - Return `null` when the ref names nothing, and also when the object exists but isn't part of that Thread (a message id from another room). The framework answers `not_found`.
-- Apply `read`'s defaults: `READ_TEXT_LIMIT` (8,000) characters from `offset` for text, with `textPage(text, page)` doing it for a whole text; the latest `READ_ITEMS_LIMIT` (20) items when there is no `offset`, at most `READ_ITEMS_MAX` (50). Cut an item's `text` with `itemPreview(text)` (`READ_ITEM_PREVIEW_CHARS`, 300, then `… (<length> chars)`) and give it a full `read` pointer (`source/<sourceId>/<ref>`) to the whole item.
+- Apply `read`'s defaults: 8,000 characters from `offset` for text, with `textPage(text, page)` doing it for a whole text; the latest `READ_ITEMS_LIMIT` (20) items when there is no `offset`, at most `READ_ITEMS_MAX` (50). Cut an item's `text` with `itemPreview(text)` (300 characters, then `… (<length> chars)`) and give it a full `read` pointer (`source/<sourceId>/<ref>`) to the whole item.
 - Throw on failures (network, rate limit). The worker gets `{ error: 'unavailable', message }` and can try later; its turn goes on. Pass `options.signal` to your requests: it aborts when the turn is interrupted.
 - The framework checks the page's shape (a bad page is `unavailable`), redacts it, then caps it at 20,000 characters, 50 items and 300 characters per item (a text `itemPreview` cut is kept as it is). `offset`, `total` and `next` stay your numbers.
 
@@ -528,7 +527,7 @@ interface EffectQueue {
 
 **Rules every store keeps.** The contract suite in `@fyllo-agent/testing/contract` checks all of them.
 
-- **Documents** are JSON values plus `Date`s. Encode them with `encodeDocument(doc)` and decode with `decodeDocument(json)`, both exported from core; Dates are stored as `{ "$date": "<ISO>" }`. `encodeDocument` throws on anything else, and the transaction rolls back. `documentProblem(value)` returns the reason without throwing.
+- **Documents** are JSON values plus `Date`s. Encode them with `encodeDocument(doc)` and decode with `decodeDocument(json)`, both exported from core; Dates are stored as `{ "$date": "<ISO>" }`. `encodeDocument` throws on anything else, and the transaction rolls back.
 - **Decision list.** `list` filters by `playbook` and orders by `at` then `id`, both descending. Index `at` so it stays fast as decisions pile up.
 - **Key-value.** `kv` values are documents, encoded like the rest; a value written in a transaction that rolls back is gone.
 - **Effect queue.** Re-enqueueing an existing `(kind, key)` keeps its place (`seq`), replaces the payload, bumps `generation`, resets `attempts` and `lastError`, and makes it due now, even if it was parked. `complete`, `fail` and `postpone` do nothing when the row's generation changed since it was read. A row waits while an earlier row with the same `orderKey` is waiting; a **parked** row (`dueAt: null`) does not hold its `orderKey`.
@@ -625,4 +624,4 @@ What an open Ticket is doing (`null` once it has ended). The first matching rule
 
 `needs_person/approval` is part of the type but not produced until approvals exist.
 
-`truncateWords(text, maxWords)` is the cut the framework applies to every message to people. It counts words with `Intl.Segmenter`, so Chinese and Japanese text is counted by word, not by character.
+The framework cuts every message to people to the playbook's `maxWords`. It counts words with `Intl.Segmenter`, so Chinese and Japanese text is counted by word, not by character.

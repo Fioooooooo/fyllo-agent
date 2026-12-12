@@ -24,7 +24,7 @@ export interface Source {
    * Optional: what the system holds now, for a worker's `read` of `source/<id>/<ref>`. Called
    * only for a ref whose `threadOf` is one of the reading ticket's Threads. Return `null` when
    * the ref names nothing, or something that doesn't belong to that Thread. Apply `read`'s
-   * defaults (`READ_TEXT_LIMIT` characters; the latest `READ_ITEMS_LIMIT` items without an
+   * defaults (8,000 characters; the latest `READ_ITEMS_LIMIT` items without an
    * `offset`); `textPage` pages a whole text. Throwing makes the worker's `read` answer
    * `unavailable`.
    */
