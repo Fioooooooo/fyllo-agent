@@ -3,7 +3,6 @@ import {
   type Decision,
   type DecisionRepo,
   type DispositionRecord,
-  decisionLimit,
   decodeDocument,
   type Effect,
   encodeDocument,
@@ -210,18 +209,11 @@ function decisionRepo(docs: Docs): DecisionRepo {
   return {
     ...repo<Decision>(docs),
     async list(query = {}) {
-      const { kinds, playbook, since, before } = query;
+      const { playbook } = query;
       return [...docs.values()]
         .map((s) => decodeDocument<Decision>(s))
-        .filter(
-          (d) =>
-            (!kinds || kinds.includes(d.kind)) &&
-            (playbook === undefined || d.playbook === playbook) &&
-            (!since || d.at >= since) &&
-            (!before || d.at < before),
-        )
-        .sort((a, b) => b.at.getTime() - a.at.getTime() || cmp(b.id, a.id))
-        .slice(0, decisionLimit(query));
+        .filter((d) => playbook === undefined || d.playbook === playbook)
+        .sort((a, b) => b.at.getTime() - a.at.getTime() || cmp(b.id, a.id));
     },
   };
 }

@@ -37,11 +37,9 @@ test('an older database is upgraded in place and keeps its data', async () => {
     raw.close();
     const store = sqliteStore({ path });
     expect(await store.transaction((tx) => tx.decisions.get('d1'))).toEqual(d1);
-    expect(
-      await store.transaction((tx) =>
-        tx.decisions.list({ kinds: ['would_accept'], playbook: 'bugfix' }),
-      ),
-    ).toEqual([d1]);
+    expect(await store.transaction((tx) => tx.decisions.list({ playbook: 'bugfix' }))).toEqual([
+      d1,
+    ]);
     expect(await store.transaction((tx) => tx.dispositions.get('cli:1'))).toBeUndefined();
     await store.close();
   } finally {

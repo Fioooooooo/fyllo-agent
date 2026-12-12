@@ -141,7 +141,6 @@ export type {
   TicketRepo,
   Tx,
 } from './spi/store.js';
-export { decisionLimit } from './spi/store.js';
 export type { ToolContext, ToolDefinition, ToolInput, ToolInputIssue } from './spi/tools.js';
 export { toolInput } from './spi/tools.js';
 export type {

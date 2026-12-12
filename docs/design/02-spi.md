@@ -62,11 +62,11 @@ await fyllo.start();  // takes the engine lease, starts sources, recovers state
 await fyllo.stop();   // stops sources, lets turns finish (bounded), releases the lease
 
 await fyllo.disposition(triggerId);                  // what happened to one Trigger
-await fyllo.decisions({ kinds: ['would_accept'], playbook: 'bugfix', since, limit: 100 });  // newest first
+await fyllo.decisions({ playbook: 'bugfix' });  // newest first
 await fyllo.trigger(triggerId);                      // a stored Trigger
 ```
 
-**Decision (v0.13):** the framework exposes read-only queries over what it recorded: `disposition(triggerId)`, `decisions(query)` (filters `kinds`, `playbook`, `since <= at < before`, `limit`; newest first by `at`, then `id`) and `trigger(id)`. They are what a review of `observe` mode needs in M2, and what a panel builds on later.
+**Decision (v0.13):** the framework exposes read-only queries over what it recorded: `disposition(triggerId)`, `decisions(query)` (filter `playbook`; newest first by `at`, then `id`) and `trigger(id)`. They are what a review of `observe` mode needs in M2, and what a panel builds on later.
 
 ## Common types
 

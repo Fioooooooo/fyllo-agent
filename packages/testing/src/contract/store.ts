@@ -210,12 +210,12 @@ export function storeContract(name: string, create: () => Promise<StoreUnderTest
           await tx.decisions.put(decision('d2b', { at: at(2) }));
         });
         expect(await ids(store)).toEqual(['d3', 'd2b', 'd2a', 'd1']);
-        const [first] = await store.transaction((tx) => tx.decisions.list({ limit: 1 }));
+        const [first] = await store.transaction((tx) => tx.decisions.list());
         expect(first).toEqual(d3);
         expect(first?.at).toBeInstanceOf(Date);
       });
 
-      test('filters by kinds, playbook, since and before; limit', async () => {
+      test('filters by playbook', async () => {
         const store = await open();
         await store.transaction(async (tx) => {
           await tx.decisions.put(
@@ -227,14 +227,8 @@ export function storeContract(name: string, create: () => Promise<StoreUnderTest
             decision('d', { kind: 'would_accept', playbook: 'other', at: at(4) }),
           );
         });
-        expect(await ids(store, { kinds: ['would_accept'] })).toEqual(['d', 'a']);
-        expect(await ids(store, { kinds: ['would_accept', 'accept'] })).toEqual(['d', 'c', 'a']);
         expect(await ids(store, { playbook: 'bugfix' })).toEqual(['c', 'a']);
-        expect(await ids(store, { since: at(2) })).toEqual(['d', 'c', 'b']);
-        expect(await ids(store, { before: at(3) })).toEqual(['b', 'a']);
-        expect(await ids(store, { since: at(2), before: at(4) })).toEqual(['c', 'b']);
-        expect(await ids(store, { limit: 2 })).toEqual(['d', 'c']);
-        expect(await ids(store, { kinds: [] })).toEqual([]);
+        expect(await ids(store, { playbook: 'none' })).toEqual([]);
       });
 
       test('a rewritten decision is listed by its new fields', async () => {
@@ -243,8 +237,8 @@ export function storeContract(name: string, create: () => Promise<StoreUnderTest
         await store.transaction((tx) =>
           tx.decisions.put(decision('a', { kind: 'would_accept', playbook: 'p', at: at(5) })),
         );
-        expect(await ids(store, { kinds: ['ignore'] })).toEqual([]);
-        expect(await ids(store, { playbook: 'p', since: at(5) })).toEqual(['a']);
+        expect(await ids(store)).toEqual(['a']);
+        expect(await ids(store, { playbook: 'p' })).toEqual(['a']);
       });
     });
 

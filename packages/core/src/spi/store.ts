@@ -60,28 +60,15 @@ export interface Repo<K extends string, T extends { id: K }> {
   put(doc: T): Promise<void>;
 }
 
-/** Filters for `DecisionRepo.list`. Every field is optional; all given fields must match. */
+/** Filter for `DecisionRepo.list`. */
 export interface DecisionQuery {
-  /** Only these kinds, e.g. `['would_accept']`. */
-  kinds?: DecisionKind[];
+  /** Only this playbook's decisions. */
   playbook?: string;
-  /** Only decisions with `at >= since`. */
-  since?: Date;
-  /** Only decisions with `at < before`. Pass the oldest `at` of a page to get the next page. */
-  before?: Date;
-  /** Default 100, at most 1000. */
-  limit?: number;
 }
 
 export interface DecisionRepo extends Repo<string, Decision> {
   /** Matching decisions, newest first (by `at`, then `id`, both descending). */
   list(query?: DecisionQuery): Promise<Decision[]>;
-}
-
-/** Resolves a query's `limit`: default 100, clamped to 1…1000. */
-export function decisionLimit(query: DecisionQuery = {}): number {
-  const limit = query.limit ?? 100;
-  return Math.min(1000, Math.max(1, Math.trunc(limit)));
 }
 
 /**

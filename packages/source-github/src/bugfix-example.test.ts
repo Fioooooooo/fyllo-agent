@@ -64,7 +64,9 @@ test('the example playbook on GitHub Triggers: labelled issues in observe mode, 
   await fyllo.settle();
 
   // Each labelled issue once: opened with the label, or labelled later. The stranger's isn't.
-  const wouldAccept = await fyllo.decisions({ kinds: ['would_accept'], playbook: 'bugfix' });
+  const wouldAccept = (await fyllo.decisions({ playbook: 'bugfix' })).filter(
+    (d) => d.kind === 'would_accept',
+  );
   const issues = [];
   for (const d of wouldAccept) {
     const trigger = await fyllo.trigger(d.triggers[0] as `github:${string}`);
@@ -77,8 +79,8 @@ test('the example playbook on GitHub Triggers: labelled issues in observe mode, 
     admission: { strength: 'explicit' },
     routing: { candidates: ['bugfix'] },
   });
-  expect((await fyllo.decisions({ kinds: ['ignore'] })).map((d) => d.reason).sort()).toContain(
-    "gate: human 'stranger' is not on the allowlist",
-  );
+  expect(
+    (await fyllo.decisions()).filter((d) => d.kind === 'ignore').map((d) => d.reason),
+  ).toContain("gate: human 'stranger' is not on the allowlist");
   await fyllo.stop();
 });

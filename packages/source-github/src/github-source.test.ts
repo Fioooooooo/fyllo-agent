@@ -483,12 +483,12 @@ describe('githubSource in a framework', () => {
     gh.openIssue(REPO, { title: 'Question', labels: ['question'] });
     await source.sync();
     await fyllo.settle();
-    const decisions = await fyllo.decisions({ kinds: ['would_accept'] });
+    const decisions = (await fyllo.decisions()).filter((d) => d.kind === 'would_accept');
     expect(decisions.map((d) => d.playbook)).toEqual(['bugfix']);
     const trigger = await fyllo.trigger(decisions[0]?.triggers[0] as `gh:${string}`);
     expect(trigger).toMatchObject({ kind: 'issue.labeled', data: { title: 'Login fails' } });
     // Both issue.opened and the 'question' label match nothing.
-    expect(await fyllo.decisions({ kinds: ['ignore'] })).toHaveLength(3);
+    expect((await fyllo.decisions()).filter((d) => d.kind === 'ignore')).toHaveLength(3);
     await fyllo.stop();
   });
 });

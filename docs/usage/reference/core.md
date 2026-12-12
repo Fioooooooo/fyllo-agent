@@ -31,18 +31,14 @@ const fyllo = createFramework({
   log: myLogger,               // optional; default discards logs
   clock: () => new Date(),     // optional; tests pass a fixed clock
   newId: () => myUlid(),       // optional; default ULIDs; tests pass a counter
-  effects: {                   // optional; effect dispatcher tuning
-    concurrency: 8,                          // effects running at once
-    backoff: { baseMs: 1000, maxMs: 300_000 },// transient retry after min(max, base·2^attempts)
-    laterMs: 30_000,                         // delay after a Later without retryAfterMs
-  },
-  lease: { name: 'engine', ttlMs: 15_000 },  // optional; see "One active engine" below
+  effects: { backoff: { baseMs: 1000, maxMs: 300_000 } },  // optional; transient retry after min(max, base·2^attempts)
+  lease: { ttlMs: 15_000 },    // optional; see "One active engine" below
 });
 
 await fyllo.start();   // waits for the engine lease, then starts Sources and runs queued effects
 await fyllo.settle();  // waits until no command is queued and no effect is running or due now
 await fyllo.disposition('chat:msg-123');   // what happened to a Trigger (see below)
-await fyllo.decisions({ kinds: ['would_accept'] });   // recorded Decisions, newest first (see below)
+await fyllo.decisions({ playbook: 'bugfix' });   // recorded Decisions, newest first (see below)
 await fyllo.trigger('chat:msg-123');       // a stored Trigger
 await fyllo.stop();    // stops Sources, waits for queued work, releases the lease
 fyllo.lost.then(() => process.exit(1));   // another engine took over: exit and restart
@@ -50,7 +46,7 @@ fyllo.lost.then(() => process.exit(1));   // another engine took over: exit and 
 
 `createFramework` throws when `validatePlaybooks` reports problems, two Sources share an id, a tool fails its checks (name, duplicates, input conversion; see [Tools](#tools)), a playbook names a tool that isn't in `tools`, a workspace check fails (see [Workspaces](#workspaces)), a playbook's `builtinTools` names a tool the runtime doesn't offer, a `secrets` record holds a value that isn't a string, or a `redact` entry is malformed (a value that isn't a string, a pattern that isn't a `RegExp` or matches the empty string).
 
-**One active engine.** Several processes may run the same application against one store, for example an active engine and a standby. `start()` takes the store's engine lease (`lease.name`, default `'engine'`) and waits while another engine holds it, so a standby waits inside `start()`; while it waits, the process stays alive. The active engine renews the lease every `ttlMs / 3`. If it dies, a standby takes over within `ttlMs` (default 15 s).
+**One active engine.** Several processes may run the same application against one store, for example an active engine and a standby. `start()` takes the store's engine lease and waits while another engine holds it, so a standby waits inside `start()`; while it waits, the process stays alive. The active engine renews the lease every `ttlMs / 3`. If it dies, a standby takes over within `ttlMs` (default 15 s).
 
 If an engine stalls past `ttlMs` (a long pause, a suspended VM) and another engine takes over, the old engine can no longer commit anything: the store refuses its transactions with `LeaseLostError`. It stops its Sources and effects, emits `health` with component `engine` and status `error`, and resolves `fyllo.lost`. Exit the process when `lost` resolves and let your supervisor (systemd, Kubernetes) start a new one, which becomes the standby.
 
@@ -58,17 +54,11 @@ If an engine stalls past `ttlMs` (a long pause, a suspended VM) and another engi
 
 **Why didn't the agent react?** `fyllo.disposition(triggerId)` returns the stored `DispositionRecord` for a Trigger: `{ id, at, deliveredTo, ownedBy?, handedBackBy?, admission?, decision?, routing? }`. `deliveredTo` lists tickets that got it as an Input, `ownedBy` the ticket it belongs to, `handedBackBy` the tickets whose workers handed it back, `admission` the Gate's answer, `decision` the outcome (accept, ignore, would_accept, … with the reason), and `routing` that it waits for the router. It returns `undefined` for an id that never arrived.
 
-**What did a playbook decide?** `fyllo.decisions(query?)` lists recorded Decisions, newest first (by `at`, then `id`). Every field of the query is optional:
+**What did a playbook decide?** `fyllo.decisions(query?)` lists recorded Decisions, newest first (by `at`, then `id`). `query.playbook` keeps only that playbook's decisions:
 
 ```ts
-const page = await fyllo.decisions({
-  kinds: ['would_accept'],    // only these kinds: 'accept' | 'attach' | 'ignore' | 'stop' | 'unavailable' | 'would_accept'
-  playbook: 'bugfix',         // only this playbook
-  since: new Date(Date.now() - 7 * 24 * 3600_000),   // at >= since
-  before: undefined,          // at < before; pass the oldest `at` of a page for the next page
-  limit: 100,                 // default 100, at most 1000
-});
-for (const decision of page) {
+const decisions = await fyllo.decisions({ playbook: 'bugfix' });
+for (const decision of decisions.filter((d) => d.kind === 'would_accept')) {
   const trigger = await fyllo.trigger(decision.triggers[0]);
   console.log(decision.kind, decision.reason, trigger?.data);
 }
@@ -81,7 +71,7 @@ A `Decision` is `{ id, kind, triggers, by, playbook?, ticket?, reason, at }`. Us
 What the engine does for you:
 
 - Every event from a Source, runtime event and tool call becomes a **command**. Commands run one at a time: load state, `decide`, commit.
-- **Effects** run after commit: launch a worker, deliver an Input, send a message, close a session. Up to `effects.concurrency` run at once. Messages to one channel for one ticket go out strictly in order, and a worker's session effects (launch, Inputs, close) run in order, so an Input never arrives before the assignment card.
+- **Effects** run after commit: launch a worker, deliver an Input, send a message, close a session. Up to 8 run at once. Messages to one channel for one ticket go out strictly in order, and a worker's session effects (launch, Inputs, close) run in order, so an Input never arrives before the assignment card.
 - **Failed effects** are retried (see [Errors](#errors)). An effect that is parked, or fails 3 times in a row, is recorded in its ticket's `effectFailures`, which makes the ticket `needs_person/blocked`, and observers get a `health` event. When the effect later succeeds, the failure is marked resolved and a `health: ok` event follows.
 - Launching a worker opens a session `worker:<ticketId>` with the worker prompt (see below) and the protocol tools, then sends the **assignment card**: JSON with the ticket, the originating Trigger, the ticket's threads and its evidence.
 - Follow-up Inputs reach the worker as JSON messages `{ "input": { id, kind, trigger, from, text, read? } }`.
@@ -528,7 +518,7 @@ interface Repo<K, T> { get(id: K): Promise<T | undefined>; put(doc: T): Promise<
 interface DecisionRepo extends Repo<string, Decision> {
   list(query?: DecisionQuery): Promise<Decision[]>;                // newest first: at desc, id desc
 }
-interface DecisionQuery { kinds?: DecisionKind[]; playbook?: string; since?: Date; before?: Date; limit?: number }
+interface DecisionQuery { playbook?: string }
 interface TicketRepo extends Repo<TicketId, Ticket> {
   listOpen(): Promise<Ticket[]>;                                   // status 'open', oldest first
 }
@@ -546,7 +536,7 @@ interface EffectQueue {
 **Rules every store keeps.** The contract suite in `@fyllo-agent/testing/contract` checks all of them.
 
 - **Documents** are JSON values plus `Date`s. Encode them with `encodeDocument(doc)` and decode with `decodeDocument(json)`, both exported from core; Dates are stored as `{ "$date": "<ISO>" }`. `encodeDocument` throws on anything else, and the transaction rolls back. `documentProblem(value)` returns the reason without throwing.
-- **Decision list.** `list` filters by `kinds` (an empty array matches nothing), `playbook`, `since <= at < before`, orders by `at` then `id`, both descending, and returns at most `decisionLimit(query)` rows (default 100, clamped to 1…1000). Index `at` so it stays fast as decisions pile up.
+- **Decision list.** `list` filters by `playbook` and orders by `at` then `id`, both descending. Index `at` so it stays fast as decisions pile up.
 - **Key-value.** `kv` values are documents, encoded like the rest; a value written in a transaction that rolls back is gone.
 - **Effect queue.** Re-enqueueing an existing `(kind, key)` keeps its place (`seq`), replaces the payload, bumps `generation`, resets `attempts` and `lastError`, and makes it due now, even if it was parked. `complete`, `fail` and `postpone` do nothing when the row's generation changed since it was read. A row waits while an earlier row with the same `orderKey` is waiting; a **parked** row (`dueAt: null`) does not hold its `orderKey`.
 - **Lease.** `acquireLease` waits until the lease is free, expired, or already held by `owner`, then renews it every `ttlMs / 3`. Once another owner has taken it over, `lost` resolves and every transaction on this store handle fails with `LeaseLostError` (fencing). `dispose()` releases it. Implement it with `holdLease(name, options, backend, clock)` and `checkFence(leases, holder)` from core: you provide an atomic `claim` and a `release`.

@@ -202,7 +202,7 @@ describe('disposition log', () => {
       ['ignore', ['cli:gated']],
       ['accept', ['cli:started']],
     ]);
-    expect((await framework.decisions({ kinds: ['accept'] })).map((d) => d.ticket)).toEqual([
+    expect((await framework.decisions({ playbook: 'echo' })).map((d) => d.ticket)).toEqual([
       'id-1',
     ]);
     expect(await framework.trigger('cli:started')).toMatchObject({

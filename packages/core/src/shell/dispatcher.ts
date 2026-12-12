@@ -22,12 +22,8 @@ export interface DispatcherOptions {
   /** Called after the store recorded an outcome. Must not throw. */
   onOutcome(outcome: EffectOutcome): Promise<void>;
   log: Logger;
-  /** Effects running at once. Default 8. */
-  concurrency?: number;
   /** Backoff for transient failures: `min(maxMs, baseMs · 2^attempts)`. Default 1 s, 5 min. */
   backoff?: { baseMs: number; maxMs: number };
-  /** Delay for a `Later` without `retryAfterMs`. Default 30 s. */
-  laterMs?: number;
 }
 
 /** Consecutive transient failures that make an effect Attention (design 04). */
@@ -49,9 +45,9 @@ export interface Dispatcher {
  */
 export function createDispatcher(options: DispatcherOptions): Dispatcher {
   const { store, clock, handlers, log } = options;
-  const concurrency = options.concurrency ?? 8;
+  const concurrency = 8;
   const backoff = options.backoff ?? { baseMs: 1000, maxMs: 300_000 };
-  const laterMs = options.laterMs ?? 30_000;
+  const laterMs = 30_000;
 
   const running = new Map<string, Promise<void>>();
   let stopped = false;

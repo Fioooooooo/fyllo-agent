@@ -90,19 +90,13 @@ export interface FrameworkOptions {
   clock?: () => Date;
   /** Defaults to ULIDs. Tests pass a counter. */
   newId?: () => string;
-  /** Effect dispatcher tuning (design 04, "Durability"). */
+  /** Effect retries (design 04, "Durability"). */
   effects?: {
-    /** Effects running at once. Default 8. */
-    concurrency?: number;
     /** Transient failures retry after `min(maxMs, baseMs · 2^attempts)`. Default 1 s, 5 min. */
     backoff?: { baseMs: number; maxMs: number };
-    /** Delay after a `Later` without `retryAfterMs`. Default 30 s. */
-    laterMs?: number;
   };
   /** The engine lease (design 02, "the lease"): one active engine per store. */
   lease?: {
-    /** Default `'engine'`. Engines with different names don't exclude each other. */
-    name?: string;
     /** Unique per process. Default: the process id plus a random ULID. */
     owner?: string;
     /** Default 15 s. A standby takes over at most this long after the active engine died. */
@@ -205,7 +199,7 @@ export function createFramework(options: FrameworkOptions): Framework {
   const newId = options.newId ?? (() => ulid(clock().getTime()));
   const workerModel = options.roles?.worker?.model;
   const promptOptions = options.prompt?.team ? { team: options.prompt.team } : {};
-  const leaseName = options.lease?.name ?? 'engine';
+  const leaseName = 'engine';
   const leaseOwner =
     options.lease?.owner ?? `${globalThis.process?.pid ?? 'engine'}-${ulid(Date.now())}`;
   const leaseTtlMs = options.lease?.ttlMs ?? 15_000;

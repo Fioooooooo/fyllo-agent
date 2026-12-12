@@ -167,15 +167,12 @@ Start the bug-fix playbook in `observe` mode. It records `would_accept` decision
 import { sqliteStore } from '@fyllo-agent/store-sqlite';
 
 const store = sqliteStore({ path: 'data/fyllo.db' });
-const since = new Date(Date.now() - 7 * 24 * 3600_000);
-const decisions = await store.transaction((tx) =>
-  tx.decisions.list({ playbook: 'bugfix', since, limit: 1000 }),
-);
+const decisions = await store.transaction((tx) => tx.decisions.list({ playbook: 'bugfix' }));
 for (const d of decisions) {
   const trigger = await store.transaction((tx) => tx.triggers.get(d.triggers[0]!));
   console.log(d.at.toISOString(), d.kind, trigger?.data?.url, trigger?.data?.title, '-', d.reason);
 }
-// Also look at what it ignored: tx.decisions.list({ kinds: ['ignore'], since })
+// `d.kind` is 'would_accept' for what it would have started, 'ignore' for what it ignored.
 await store.close();
 ```
 
@@ -346,7 +343,7 @@ gh.openIssue('acme/app', { title: 'Login fails', labels: ['bug'], author: 'alice
 gh.comment('acme/app', 1, 'bob', '@fyllo-bot please look');
 await github.sync();
 await fyllo.settle();
-expect(await fyllo.decisions({ kinds: ['would_accept'] })).toHaveLength(1);
+expect((await fyllo.decisions()).filter((d) => d.kind === 'would_accept')).toHaveLength(1);
 ```
 
 The fake also serves pull requests and issue search for the tools: `gh.pull(repo, number)` shows one, `gh.openPull(…)` opens one as a person, and `fakeGitHub({ checkPull })` refuses a new pull request with GitHub's message (for example after checking a local repository for the branch). See the [reference](reference/source-github.md) for the fake's full API.

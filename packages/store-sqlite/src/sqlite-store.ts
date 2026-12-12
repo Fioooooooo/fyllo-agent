@@ -4,7 +4,6 @@ import {
   type Decision,
   type DecisionRepo,
   type DispositionRecord,
-  decisionLimit,
   decodeDocument,
   type Effect,
   encodeDocument,
@@ -182,27 +181,10 @@ function queries(db: DatabaseSync) {
     ...docRepo<Decision>('decision_doc'),
     async list(query = {}) {
       // ISO strings of one format order like the instants they encode.
-      const where: string[] = [];
       const params: SQLInputValue[] = [];
-      if (query.kinds) {
-        where.push(`kind in (select value from json_each(?))`);
-        params.push(JSON.stringify(query.kinds));
-      }
-      if (query.playbook !== undefined) {
-        where.push('playbook = ?');
-        params.push(query.playbook);
-      }
-      if (query.since) {
-        where.push('at >= ?');
-        params.push(query.since.toISOString());
-      }
-      if (query.before) {
-        where.push('at < ?');
-        params.push(query.before.toISOString());
-      }
-      params.push(decisionLimit(query));
-      const sql = `select doc from decision_doc ${where.length ? `where ${where.join(' and ')}` : ''}
-        order by at desc, id desc limit ?`;
+      if (query.playbook !== undefined) params.push(query.playbook);
+      const sql = `select doc from decision_doc ${query.playbook !== undefined ? 'where playbook = ?' : ''}
+        order by at desc, id desc`;
       return (db.prepare(sql).all(...params) as { doc: string }[]).map((r) =>
         decodeDocument<Decision>(r.doc),
       );
