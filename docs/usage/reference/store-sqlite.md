@@ -1,6 +1,6 @@
 # `@fyllo-agent/store-sqlite` reference
 
-A `Store` on Node.js's built-in `node:sqlite`, for an application that runs on one machine. No third-party dependencies. Use it for local development, single-user trials and small deployments; use [`@fyllo-agent/store-postgres`](store-postgres.md) when the engine and its standby run on different machines.
+A `Store` on Node.js's built-in `node:sqlite`, for an application that runs on one machine. No third-party dependencies. The engine and any standby must run on the same machine, since they share the database file.
 
 ```bash
 pnpm add @fyllo-agent/core @fyllo-agent/store-sqlite

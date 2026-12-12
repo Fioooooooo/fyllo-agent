@@ -16,10 +16,10 @@ Fyllo v1 is everything [01](01-domain-model.md)–[05](05-safety.md) define, bui
 | # | Milestone | Contents |
 |---|---|---|
 | M0 | **Walking skeleton** | The functional core: Trigger → Thread → Gate → Match → Ticket → Assignment → Report as `decide(state, command, env)`; a minimal `createFramework`; `@fyllo-agent/testing` with an in-memory store, a fake runtime, a CLI Source, an example playbook and a scenario harness. |
-| M1 | **Durable core and the model loop** | Stores on SQLite and PostgreSQL with the contract suite; the effect queue with retries, backoff, `Later` and parking; the outbox and message ledger; the engine lease with fencing; recovery on start; runtime-error retries; the disposition log; the protocol tools `report`, `ack`, `handback`, `read`; prompt assembly; `ModelClient`, `loopRuntime` and the scripted model; `@fyllo-agent/runtime-ai-sdk`. Crash tests kill a real process. |
+| M1 | **Durable core and the model loop** | A store on SQLite with the contract suite; the effect queue with retries, backoff, `Later` and parking; the outbox and message ledger; the engine lease with fencing; recovery on start; runtime-error retries; the disposition log; the protocol tools `report`, `ack`, `handback`, `read`; prompt assembly; `ModelClient`, `loopRuntime` and the scripted model; `@fyllo-agent/runtime-ai-sdk`. Crash tests kill a real process. |
 | M2 | **GitHub issues and `observe` mode** | `definePlaybook`; Source state (`SourceContext.state`, `Tx.kv`); the queries `fyllo.decisions` and `fyllo.trigger`; `@fyllo-agent/source-github` for issues (reconcile polling, webhook nudges, idempotent comments, token and GitHub App auth) with a fake GitHub; an example `bugfix` playbook in the usage docs, run against the fake. |
 
-Two M1 live checks are still to run: the Postgres store against a real server (`FYLLO_PG_URL`), and the model client against a real endpoint.
+One M1 live check is still to run: the model client against a real endpoint.
 
 ## To v1
 
@@ -47,7 +47,7 @@ Not in v1, and planned only once applications built on v1 show what they need:
 | Level | What | How |
 |---|---|---|
 | Core unit tests | Every domain rule: dedup, fan-out, ownership, gate, match, mode, stage validation, approval binding, resume revalidation, scheduling order | Pure functions: `decide(state, command, env)`; table-driven tests; no mocks |
-| Store contract | Documents, decision listing, key-value, effect queue (coalescing, ordering, parking), lease and fencing, crash between commit and dispatch | The contract suite in `@fyllo-agent/testing/contract`, run against every Store, on real SQLite and PostgreSQL |
+| Store contract | Documents, decision listing, key-value, effect queue (coalescing, ordering, parking), lease and fencing, crash between commit and dispatch | The contract suite in `@fyllo-agent/testing/contract`, run against every Store, on real SQLite |
 | Loop helper | Guard before every tool call, steering between steps, interrupt, budgets | A scripted `ModelClient` returns fixed steps; no tokens |
 | Model client contract | Tool-call round trip, usage, abort, error classification | The contract suite against `runtime-ai-sdk` with a fake server; a live check before each release or AI SDK upgrade |
 | Source contract | Stable ids across refetch, own identity dropped, idempotent `send`, `gone` | Each Source package tests against its fake system (the fake GitHub, a fake Alertmanager, the fake chat Source) |
