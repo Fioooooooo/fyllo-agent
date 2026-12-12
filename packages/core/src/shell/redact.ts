@@ -44,29 +44,6 @@ export const TOKEN_PATTERNS: readonly TokenPattern[] = [
   },
 ];
 
-export interface RedactionOptions {
-  /** More values to redact, e.g. keys the application holds outside its secrets. */
-  values?: string[];
-  /** More token formats; a named group `keep` is not redacted. */
-  patterns?: RegExp[];
-}
-
-/** Startup checks for `createFramework({ redact })`. */
-export function redactionProblems(options: RedactionOptions | undefined): string[] {
-  const problems: string[] = [];
-  for (const [i, value] of (options?.values ?? []).entries()) {
-    if (typeof value !== 'string') problems.push(`redact.values[${i}] is not a string`);
-  }
-  for (const [i, pattern] of (options?.patterns ?? []).entries()) {
-    if (!(pattern instanceof RegExp)) {
-      problems.push(`redact.patterns[${i}] is not a RegExp`);
-    } else if (new RegExp(pattern.source, pattern.flags.replace(/[gy]/g, '')).test('')) {
-      problems.push(`redact.patterns[${i}] (${pattern}) matches the empty string`);
-    }
-  }
-  return problems;
-}
-
 export interface Redactor {
   /** Redacts `value` from now on. `label` names it in the warning when it is too short. */
   add(value: string, label: string): void;
@@ -78,17 +55,12 @@ export interface Redactor {
   deep<T>(value: T): T;
 }
 
-export function createRedactor(options: RedactionOptions = {}, log?: Logger): Redactor {
+export function createRedactor(log?: Logger): Redactor {
   const values = new Set<string>();
   const warned = new Set<string>();
   let valuePattern: RegExp | undefined;
   let stale = false;
-  const patterns = [
-    ...TOKEN_PATTERNS.map((p) => p.pattern),
-    ...(options.patterns ?? []).map((p) =>
-      p.flags.includes('g') ? p : new RegExp(p.source, `${p.flags}g`),
-    ),
-  ];
+  const patterns = TOKEN_PATTERNS.map((p) => p.pattern);
 
   const redactor: Redactor = {
     add(value, label) {
@@ -151,9 +123,6 @@ export function createRedactor(options: RedactionOptions = {}, log?: Logger): Re
       return redactDeep(value, redactor) as T;
     },
   };
-  for (const [i, value] of (options.values ?? []).entries()) {
-    redactor.add(value, `redact.values[${i}]`);
-  }
   return redactor;
 }
 
@@ -180,29 +149,19 @@ function escapeRegExp(text: string): string {
 }
 
 /**
- * `ToolContext.secrets` over the application's secrets: every value it returns joins the
- * redactor. A record's values join at once, so they are redacted even before a tool asks.
+ * `ToolContext.secrets` over the application's secrets. Every value joins the redactor at once,
+ * so it is redacted even before a tool asks for it.
  */
 export function secretsFor(
-  secrets: SecretResolver | Record<string, string> | undefined,
+  secrets: Record<string, string> | undefined,
   redactor: Redactor,
 ): SecretResolver {
-  if (secrets === undefined || !isResolver(secrets)) {
-    const record = new Map(Object.entries(secrets ?? {}));
-    for (const [name, value] of record) redactor.add(value, name);
-    return {
-      async get(name) {
-        const value = record.get(name);
-        if (typeof value !== 'string' || value === '') throw notConfigured(name);
-        return value;
-      },
-    };
-  }
+  const record = new Map(Object.entries(secrets ?? {}));
+  for (const [name, value] of record) redactor.add(value, name);
   return {
     async get(name) {
-      const value = await secrets.get(name);
+      const value = record.get(name);
       if (typeof value !== 'string' || value === '') throw notConfigured(name);
-      redactor.add(value, name);
       return value;
     },
   };
@@ -210,17 +169,13 @@ export function secretsFor(
 
 /** Startup checks for `createFramework({ secrets })`. */
 export function secretsProblems(secrets: unknown): string[] {
-  if (secrets === undefined || isResolver(secrets)) return [];
+  if (secrets === undefined) return [];
   if (typeof secrets !== 'object' || secrets === null || Array.isArray(secrets)) {
-    return ['secrets must be a SecretResolver ({ get(name) }) or a record of names and values'];
+    return ['secrets must be a record of names and values'];
   }
   return Object.entries(secrets).flatMap(([name, value]) =>
     typeof value === 'string' ? [] : [`secret '${name}' is not a string`],
   );
-}
-
-function isResolver(secrets: unknown): secrets is SecretResolver {
-  return typeof (secrets as Partial<SecretResolver> | null)?.get === 'function';
 }
 
 function notConfigured(name: string): Error {

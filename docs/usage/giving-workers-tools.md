@@ -224,32 +224,17 @@ Every host tool call is recorded, including calls that never ran:
 
 ## Secrets
 
-A tool that needs a credential gets it from `ctx.secrets` on the host, uses it, and returns only the result. Give the framework your secrets as a record of names and values, or as a `SecretResolver` that looks them up in a vault or KMS:
+A tool that needs a credential gets it from `ctx.secrets` on the host, uses it, and returns only the result. Give the framework your secrets as a record of names and values. Every value is known (and redacted) from the start:
 
 ```ts
-import { createFramework, type SecretResolver } from '@fyllo-agent/core';
-
-// A record: every value is known (and redacted) from the start.
-const fromEnv = {
-  TRACKER_TOKEN: process.env.TRACKER_TOKEN ?? '',
-  METRICS_KEY: process.env.METRICS_KEY ?? '',
-};
-
-// Or a resolver: called on every get(); a value is redacted once a tool resolved it.
-const fromVault: SecretResolver = {
-  async get(name) {
-    const value = await vault.read(`fyllo/${name}`);   // your vault client
-    if (!value) throw new Error(`secret '${name}' is not configured`);
-    return value;
-  },
-};
+import { createFramework } from '@fyllo-agent/core';
 
 const fyllo = createFramework({
   /* store, runtime, sources, gate, playbooks, tools, */
-  secrets: fromEnv,            // or fromVault
-  redact: {                    // optional: more to redact
-    values: [process.env.MODEL_API_KEY ?? ''],   // values held outside `secrets`, e.g. the model key
-    patterns: [/acme_[a-z0-9]{32}/],              // your own token formats
+  secrets: {
+    TRACKER_TOKEN: process.env.TRACKER_TOKEN ?? '',
+    METRICS_KEY: process.env.METRICS_KEY ?? '',
+    MODEL_API_KEY: process.env.MODEL_API_KEY ?? '',   // also values no tool uses, so they are redacted
   },
 });
 ```
@@ -265,9 +250,8 @@ const fyllo = createFramework({
 
 It recognizes:
 
-- **Known values:** a `secrets` record's values, every value a `SecretResolver` returned since the process started, and `redact.values`; each also URL-encoded and as it appears inside a JSON string. Values shorter than 8 characters are not matched (they would cut ordinary words out of text); the log warns once per such secret.
-- **Token patterns** (exported as `TOKEN_PATTERNS`): GitHub tokens (`ghp_`, `gho_`, `ghu_`, `ghs_`, `ghr_`, `github_pat_`), `sk-` API keys, AWS access key ids, Slack tokens, Google API keys, Stripe live keys, JWTs, PEM private key blocks, the credential in an `Authorization: Bearer|Basic|token` header, and the password in a URL (`https://x-access-token:[REDACTED]@github.com/…`).
-- **Your patterns** in `redact.patterns`: the whole match is redacted, except a named group `keep`: `/(?<keep>X-Api-Key: )\S+/` keeps the header name. `createFramework` refuses a pattern that matches the empty string.
+- **Known values:** the `secrets` record's values; each also URL-encoded and as it appears inside a JSON string. Values shorter than 8 characters are not matched (they would cut ordinary words out of text); the log warns once per such secret.
+- **Token patterns:** GitHub tokens (`ghp_`, `gho_`, `ghu_`, `ghs_`, `ghr_`, `github_pat_`), `sk-` API keys, AWS access key ids, Slack tokens, Google API keys, Stripe live keys, JWTs, PEM private key blocks, the credential in an `Authorization: Bearer|Basic|token` header, and the password in a URL (`https://x-access-token:[REDACTED]@github.com/…`).
 
 Not redacted: a tool's raw arguments in the ledger (the model wrote them), the Triggers and Threads your Sources record, and your own logs. Redaction is a safety net, not a design: a secret the framework doesn't know and no pattern matches gets through. Return what the model needs, never a credential, a full config file or a raw HTTP request with its headers.
 

@@ -33,14 +33,7 @@ import { loadState } from './load.js';
 import { assignmentCard, inputMessage, workerContext, workerSystem } from './prompt.js';
 import { ackTool, handbackTool, reportTool } from './protocol.js';
 import { type ReadRequest, readTool, resolveSourceRead, type SourceReadScope } from './read.js';
-import {
-  createRedactor,
-  type RedactionOptions,
-  type Redactor,
-  redactionProblems,
-  secretsFor,
-  secretsProblems,
-} from './redact.js';
+import { createRedactor, type Redactor, secretsFor, secretsProblems } from './redact.js';
 import { actionsOf, bindTool, prepareTools, type ToolLedger } from './tools.js';
 
 export interface FrameworkOptions {
@@ -63,17 +56,11 @@ export interface FrameworkOptions {
    */
   workspaces?: WorkspaceProvider[];
   /**
-   * Where host tools get credentials (`ToolContext.secrets`): a `SecretResolver` (a vault, a
-   * KMS) or a record of names and values. Every value is redacted from what the model sees,
-   * from stored tool results and from outgoing messages: a record's from the start, a
-   * resolver's once a tool resolved it.
+   * Where host tools get credentials (`ToolContext.secrets`): names and values, e.g. from
+   * environment variables. Every value is redacted from what the model sees, from stored tool
+   * results and from outgoing messages.
    */
-  secrets?: SecretResolver | Record<string, string>;
-  /**
-   * More to redact besides the secrets and the built-in token patterns: `values` (at least 8
-   * characters each) and `patterns` (a named group `keep` stays).
-   */
-  redact?: RedactionOptions;
+  secrets?: Record<string, string>;
   /** Model per role. Omitted: the runtime's default. */
   roles?: { worker?: { model?: ModelRef } };
   /** Application parts of the agents' system prompts (design 04, "Prompt assembly"). */
@@ -154,7 +141,6 @@ export function createFramework(options: FrameworkOptions): Framework {
     ...duplicateSourceIds(options.sources),
     ...sourceReadProblems(options.sources),
     ...secretsProblems(options.secrets),
-    ...redactionProblems(options.redact),
   ];
   if (problems.length > 0) {
     throw new Error(`Invalid Fyllo configuration:\n- ${problems.join('\n- ')}`);
@@ -192,7 +178,7 @@ export function createFramework(options: FrameworkOptions): Framework {
   let stopping = new AbortController();
   const observers = options.observers ?? [];
   const log = options.log ?? silentLogger;
-  const redactor = createRedactor(options.redact, log);
+  const redactor = createRedactor(log);
   const secrets = secretsFor(options.secrets, redactor);
   const clock = options.clock ?? (() => new Date());
   const newId = options.newId ?? (() => ulid(clock().getTime()));

@@ -53,8 +53,7 @@ const fyllo = createFramework({
   },
   scheduler: { slots: 4, reserved: { urgent: 1, human: 1 } },
   observers: [auditLog(), metrics()],
-  secrets: vaultSecrets({ /* … */ }),  // a SecretResolver, or a record { NAME: value }; ToolContext.secrets
-  redact: { values: [/* … */], patterns: [/* … */] },   // more to redact (05, Credentials)
+  secrets: { GITHUB_TOKEN: process.env.GITHUB_TOKEN ?? '' },  // names and values; ToolContext.secrets
 });
 
 await fyllo.start();  // takes the engine lease, starts sources, recovers state

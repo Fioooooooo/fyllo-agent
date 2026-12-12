@@ -23,8 +23,7 @@ const fyllo = createFramework({
   playbooks: [echo],
   tools: [trackerIssueRead],   // optional; ToolDefinition[]: host tools that playbooks name
   workspaces: [scratchWorkspace],   // optional; WorkspaceProvider[]: what a playbook's `workspace` names
-  secrets: { TRACKER_TOKEN: process.env.TRACKER_TOKEN ?? '' },   // optional; a record or a SecretResolver
-  redact: { values: [], patterns: [] },   // optional; more to redact besides secrets and TOKEN_PATTERNS
+  secrets: { TRACKER_TOKEN: process.env.TRACKER_TOKEN ?? '' },   // optional; names and values
   roles: { worker: { model: { provider: 'gateway', id: 'some-model' } } },   // optional
   prompt: { team: '# Team\nWrite in plain English. Link the PR in every result.' },   // optional
   observers: [{ on: (event) => console.log(event.type) }],                   // optional
@@ -44,7 +43,7 @@ await fyllo.stop();    // stops Sources, waits for queued work, releases the lea
 fyllo.lost.then(() => process.exit(1));   // another engine took over: exit and restart
 ```
 
-`createFramework` throws when `validatePlaybooks` reports problems, two Sources share an id, a tool fails its checks (name, duplicates, input conversion; see [Tools](#tools)), a playbook names a tool that isn't in `tools`, a workspace check fails (see [Workspaces](#workspaces)), a `secrets` record holds a value that isn't a string, or a `redact` entry is malformed (a value that isn't a string, a pattern that isn't a `RegExp` or matches the empty string).
+`createFramework` throws when `validatePlaybooks` reports problems, two Sources share an id, a tool fails its checks (name, duplicates, input conversion; see [Tools](#tools)), a playbook names a tool that isn't in `tools`, a workspace check fails (see [Workspaces](#workspaces)), or a `secrets` record holds a value that isn't a string.
 
 **One active engine.** Several processes may run the same application against one store, for example an active engine and a standby. `start()` takes the store's engine lease and waits while another engine holds it, so a standby waits inside `start()`; while it waits, the process stays alive. The active engine renews the lease every `ttlMs / 3`. If it dies, a standby takes over within `ttlMs` (default 15 s).
 
@@ -253,7 +252,7 @@ interface ToolContext {
   secrets: SecretResolver;
   // 'source/<id>/<ref>' with the worker's scope: the same page the worker's `read` gets
   sources: { read(resource: string, page?: PageRequest): Promise<ReadPage> };
-  // the framework's redaction (known secrets, token patterns, redact options), for text the tool
+  // the framework's redaction (known secrets, token patterns), for text the tool
   // publishes; tool arguments are the model's and are not redacted
   redact(text: string): string;
 }
@@ -278,19 +277,14 @@ Guide: [Giving workers tools, Secrets](../giving-workers-tools.md#secrets).
 
 ```ts
 interface SecretResolver {
-  get(name: string): Promise<string>;   // throw when the name isn't configured
-}
-
-interface RedactionOptions {
-  values?: string[];     // at least 8 characters each; shorter ones are skipped with a warning
-  patterns?: RegExp[];   // the whole match is redacted, except a named group `keep`
+  get(name: string): Promise<string>;   // throws when the name isn't configured
 }
 
 const REDACTED: '[REDACTED]';
 const TOKEN_PATTERNS: readonly { name: string; pattern: RegExp }[];
 ```
 
-`createFramework({ secrets })` takes a `SecretResolver` or a `Record<string, string>`. `ToolContext.secrets` wraps it: `get` of a name that isn't configured (or whose value is empty) throws `secret '<name>' is not configured`, and every value it returns joins the redaction set for the life of the process; a record's values join at startup. Known values are matched as they are, URL-encoded and JSON-escaped. Redaction applies to everything handed to a session (prompt sections, cards, Inputs, every tool result and thrown tool error), before any text is cut for a preview, a `read` page or the result cap, to the stored tool call record (`text`, `issues`, `data`), to outgoing messages before `Source.send`, and to what a tool passes to `ToolContext.redact`. It does not apply to raw tool arguments, stored Triggers and Threads, or logs. Redacting text twice gives the same text.
+`createFramework({ secrets })` takes a `Record<string, string>`; its values join the redaction set at startup (values under 8 characters are skipped with a warning). `ToolContext.secrets` is a `SecretResolver` over it: `get` of a name that isn't configured (or whose value is empty) throws `secret '<name>' is not configured`. The built-in token patterns are listed in [Giving workers tools, Secrets](../giving-workers-tools.md#secrets). Known values are matched as they are, URL-encoded and JSON-escaped. Redaction applies to everything handed to a session (prompt sections, cards, Inputs, every tool result and thrown tool error), before any text is cut for a preview, a `read` page or the result cap, to the stored tool call record (`text`, `issues`, `data`), to outgoing messages before `Source.send`, and to what a tool passes to `ToolContext.redact`. It does not apply to raw tool arguments, stored Triggers and Threads, or logs. Redacting text twice gives the same text.
 
 ### Workspaces
 

@@ -72,7 +72,7 @@ const notesPublish: ToolDefinition<{ text: string }> = {
 async function run(
   steps: ModelStep[],
   say: string,
-  options: Partial<Pick<FrameworkOptions, 'secrets' | 'redact' | 'prompt'>> = {},
+  options: Partial<Pick<FrameworkOptions, 'secrets' | 'prompt'>> = {},
 ) {
   const model = scriptedModel(steps);
   const runtime = loopRuntime(model, { model: MODEL });
@@ -144,8 +144,7 @@ describe('constraint: a secret never reaches the model or a message', () => {
         { text: 'Reported.' },
       ],
       '!triage the vault',
-      // A resolver: the value is known only once the tool resolved it.
-      { secrets: { get: async (name) => (name === 'API_KEY' ? API_KEY : '') } },
+      { secrets: { API_KEY } },
     );
 
     expect(toolText(model.requests[1], 0)).toBe(`looked up with key ${REDACTED}`);
@@ -206,37 +205,15 @@ describe('constraint: a secret never reaches the model or a message', () => {
     expect(handedToModel(model.requests)).not.toContain(API_KEY);
   });
 
-  test('redact.values and redact.patterns add to what is redacted', async () => {
-    const { model, cli } = await run(
-      [report('Values: model-key-77 and ACME-1234-5678.'), { text: 'Done.' }],
-      '!triage model-key-77',
-      { redact: { values: ['model-key-77'], patterns: [/(?<keep>ACME-)\d{4}-\d{4}/] } },
-    );
-    expect(model.requests[0]?.messages[0]?.text).toContain(`!triage ${REDACTED}`);
-    expect(cli.sent.map((m) => m.text)).toEqual([`Values: ${REDACTED} and ACME-${REDACTED}.`]);
-  });
-
-  test('ctx.redact: what a tool publishes loses secrets resolved so far and token patterns', async () => {
+  test('ctx.redact: what a tool publishes loses secrets and token patterns', async () => {
     published.length = 0;
-    const note = `key ${API_KEY}, token ${GITHUB_TOKEN}, extra model-key-77`;
+    const note = `key ${API_KEY}, token ${GITHUB_TOKEN}`;
     await run(
-      [
-        { toolCalls: [{ name: 'notes_publish', args: { text: note } }] },
-        { toolCalls: [{ name: 'vault_lookup', args: {} }] },
-        { toolCalls: [{ name: 'notes_publish', args: { text: note } }] },
-        { text: 'Published.' },
-      ],
+      [{ toolCalls: [{ name: 'notes_publish', args: { text: note } }] }, { text: 'Published.' }],
       '!triage the vault',
-      {
-        secrets: { get: async (name) => (name === 'API_KEY' ? API_KEY : '') },
-        redact: { values: ['model-key-77'] },
-      },
+      { secrets: { API_KEY } },
     );
-    expect(published).toEqual([
-      // Before the tool resolved the key, the framework doesn't know it.
-      `key ${API_KEY}, token ${REDACTED}, extra ${REDACTED}`,
-      `key ${REDACTED}, token ${REDACTED}, extra ${REDACTED}`,
-    ]);
+    expect(published).toEqual([`key ${REDACTED}, token ${REDACTED}`]);
   });
 
   test('a tool asking for a secret that is not configured fails, naming the secret', async () => {
@@ -252,7 +229,7 @@ describe('constraint: a secret never reaches the model or a message', () => {
 });
 
 describe('createFramework: secrets checks at startup', () => {
-  test('refuses a redact pattern that matches the empty string, and a secret that is not a string', () => {
+  test('refuses a secret that is not a string', () => {
     expect(() =>
       createFramework({
         store: memoryStore(),
@@ -262,14 +239,7 @@ describe('createFramework: secrets checks at startup', () => {
         playbooks: [triage],
         tools: [vaultLookup, notesPublish],
         secrets: { API_KEY: 42 as unknown as string },
-        redact: { patterns: [/a*/] },
       }),
-    ).toThrow(
-      [
-        'Invalid Fyllo configuration:',
-        "- secret 'API_KEY' is not a string",
-        '- redact.patterns[0] (/a*/) matches the empty string',
-      ].join('\n'),
-    );
+    ).toThrow(['Invalid Fyllo configuration:', "- secret 'API_KEY' is not a string"].join('\n'));
   });
 });

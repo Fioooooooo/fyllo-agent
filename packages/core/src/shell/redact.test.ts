@@ -1,13 +1,12 @@
 import { describe, expect, test } from 'vitest';
 import type { Logger } from '../spi/logger.js';
-import {
-  createRedactor,
-  REDACTED,
-  redactionProblems,
-  secretsFor,
-  secretsProblems,
-  TOKEN_PATTERNS,
-} from './redact.js';
+import { createRedactor, REDACTED, secretsFor, secretsProblems, TOKEN_PATTERNS } from './redact.js';
+
+function withValues(...values: string[]) {
+  const redactor = createRedactor();
+  for (const value of values) redactor.add(value, 'test');
+  return redactor;
+}
 
 // Token-shaped strings are built at runtime, so the repository holds none.
 const fake = {
@@ -97,7 +96,7 @@ describe('known values', () => {
   });
 
   test('a value that contains another is redacted whole', () => {
-    const redactor = createRedactor({ values: ['abcdefgh', 'abcdefgh-ijkl'] });
+    const redactor = withValues('abcdefgh', 'abcdefgh-ijkl');
     expect(redactor.scan('x abcdefgh-ijkl y abcdefgh')).toEqual({
       text: `x ${REDACTED} y ${REDACTED}`,
       matches: 2,
@@ -113,7 +112,7 @@ describe('known values', () => {
 
   test('a value under 8 characters is not matched, and the warning names it once', () => {
     const { seen, log } = warnings();
-    const redactor = createRedactor({}, log);
+    const redactor = createRedactor(log);
     redactor.add('admin', 'ADMIN_USER');
     redactor.add('admin', 'ADMIN_USER');
     expect(redactor.text('admin logged in')).toBe('admin logged in');
@@ -126,30 +125,22 @@ describe('known values', () => {
   });
 
   test('a value inside the marker is ignored, so redaction stays stable', () => {
-    const redactor = createRedactor({ values: ['REDACTED'] });
+    const redactor = withValues('REDACTED');
     expect(redactor.text('REDACTED')).toBe('REDACTED');
   });
 });
 
 describe('redactor', () => {
   test('redacting twice changes nothing and counts nothing', () => {
-    const redactor = createRedactor({ values: ['value-one-1'] });
+    const redactor = withValues('value-one-1');
     const once = redactor.text(
       `value-one-1 ${fake.github} Authorization: Bearer abc123 https://u:pw123@h`,
     );
     expect(redactor.scan(once)).toEqual({ text: once, matches: 0 });
   });
 
-  test('application patterns; a named group keep stays', () => {
-    const redactor = createRedactor({ patterns: [/acme_[a-z0-9]{12}/, /(?<keep>pin=)\d{4}/i] });
-    expect(redactor.text('acme_0123456789ab PIN=1234')).toBe(`${REDACTED} PIN=${REDACTED}`);
-    expect(redactor.text('acme_0123456789ab and acme_ba9876543210')).toBe(
-      `${REDACTED} and ${REDACTED}`,
-    );
-  });
-
   test('deep: strings in arrays and plain objects; other values as they are', () => {
-    const redactor = createRedactor({ values: ['value-one-1'] });
+    const redactor = withValues('value-one-1');
     const at = new Date('2026-12-04T00:00:00Z');
     expect(
       redactor.deep({ a: ['x value-one-1', 3, null, { b: fake.githubApp }], at, ok: true }),
@@ -158,26 +149,10 @@ describe('redactor', () => {
 });
 
 describe('startup checks', () => {
-  test('refuses a pattern that matches the empty string, and non-strings', () => {
-    expect(
-      redactionProblems({
-        values: ['ok-value-1', 3 as unknown as string],
-        patterns: [/x*/g, 'abc' as unknown as RegExp, /fine/],
-      }),
-    ).toEqual([
-      'redact.values[1] is not a string',
-      'redact.patterns[0] (/x*/g) matches the empty string',
-      'redact.patterns[1] is not a RegExp',
-    ]);
-  });
-
-  test('secrets must be a resolver or a record of strings', () => {
+  test('secrets must be a record of strings', () => {
     expect(secretsProblems(undefined)).toEqual([]);
-    expect(secretsProblems({ get: async () => 'x' })).toEqual([]);
     expect(secretsProblems({ A: 'x', B: 2 })).toEqual(["secret 'B' is not a string"]);
-    expect(secretsProblems('x')).toEqual([
-      'secrets must be a SecretResolver ({ get(name) }) or a record of names and values',
-    ]);
+    expect(secretsProblems('x')).toEqual(['secrets must be a record of names and values']);
   });
 });
 
@@ -188,18 +163,6 @@ describe('secretsFor', () => {
     expect(redactor.text('key-value-123')).toBe(REDACTED);
     expect(await secrets.get('API_KEY')).toBe('key-value-123');
     await expect(secrets.get('OTHER')).rejects.toThrow("secret 'OTHER' is not configured");
-  });
-
-  test('a resolver: a value is redacted once a tool resolved it', async () => {
-    const redactor = createRedactor();
-    const secrets = secretsFor(
-      { get: async (name: string) => (name === 'TOKEN' ? 'vault-value-9' : '') },
-      redactor,
-    );
-    expect(redactor.text('vault-value-9')).toBe('vault-value-9');
-    expect(await secrets.get('TOKEN')).toBe('vault-value-9');
-    expect(redactor.text('vault-value-9')).toBe(REDACTED);
-    await expect(secrets.get('MISSING')).rejects.toThrow("secret 'MISSING' is not configured");
   });
 
   test('no secrets: every name is an error', async () => {

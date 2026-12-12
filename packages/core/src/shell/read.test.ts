@@ -258,7 +258,8 @@ function readableSource(
 }
 
 function sourceScope(source: Source, threads: ThreadRef[] = ['chat:general' as ThreadRef]) {
-  const redactor = createRedactor({ values: ['sk-secret-value-1234'] });
+  const redactor = createRedactor();
+  redactor.add('sk-secret-value-1234', 'test');
   const scope: SourceReadScope = {
     sources: new Map<SourceId, Source>([[source.id, source]]),
     threads: async () => threads,

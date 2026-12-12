@@ -75,7 +75,6 @@ export {
   READ_TEXT_MAX,
   textPage,
 } from './shell/read.js';
-export type { RedactionOptions, TokenPattern } from './shell/redact.js';
 export { REDACTED, TOKEN_PATTERNS } from './shell/redact.js';
 export { decodeDocument, documentProblem, encodeDocument } from './spi/codec.js';
 export { Later, LeaseLostError, PermanentError, TransientError } from './spi/errors.js';

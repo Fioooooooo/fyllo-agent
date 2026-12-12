@@ -550,7 +550,7 @@ describe('bindTool: secrets and redaction', () => {
   test('a tool resolves a secret; the value is redacted from the result, its data and the ledger', async () => {
     const { calls, ledger } = recordingLedger();
     const redactor = createRedactor();
-    const secrets = secretsFor({ get: async () => 'vault-value-9' }, redactor);
+    const secrets = secretsFor({ API_KEY: 'vault-value-9' }, redactor);
     const binding = bind(
       echoTool(async ({ say }, ctx) => {
         const key = await ctx.secrets.get('API_KEY');
