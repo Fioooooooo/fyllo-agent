@@ -25,16 +25,14 @@ function setup(
   const gh = fakeGitHub(options.checkPull ? { checkPull: options.checkPull } : {});
   const source = githubSource({
     repos: [REPO, 'acme/lib'],
-    auth: { token: 'test-token' },
+    token: 'test-token',
     fetch: gh.fetch,
-    baseUrl: gh.baseUrl,
-    writeIntervalMs: 0,
   });
   const pushes: string[] = [];
   const workspace: GitHubToolsWorkspace = {
     async checkout() {
       return {
-        url: options.url ?? `https://api.github.test/${REPO}.git`,
+        url: options.url ?? `https://github.com/${REPO}.git`,
         base: 'main',
         branch: BRANCH,
       };
@@ -72,13 +70,11 @@ describe('the GitHub tools', () => {
     expect([...tools.values()].map((t) => [t.name, t.risk])).toEqual([
       ['github_push_branch', 'draft'],
       ['github_open_pr', 'draft'],
-      ['github_update_pr', 'draft'],
-      ['github_search_issues', 'read'],
     ]);
   });
 
   test('a checkout from a repository the Source does not watch is refused, before any request', async () => {
-    for (const url of ['https://api.github.test/acme/other.git', '/srv/repos/app.git']) {
+    for (const url of ['https://github.com/acme/other.git', '/srv/repos/app.git']) {
       const { tools, gh, pushes } = setup({ url });
       const pushed = await call(tools.get('github_push_branch'), {});
       expect(pushed).toMatchObject({ isError: true });
@@ -102,7 +98,7 @@ describe('github_push_branch', () => {
     expect(pushes).toEqual([TEST_TICKET.shortName]);
     expect(result.isError).toBeUndefined();
     expect(result.text).toBe(
-      `Pushed ${BRANCH} at c0ffee0 to ${REPO} (new branch).\nCompare: https://api.github.test/${REPO}/compare/main...${encodeURIComponent(BRANCH)}`,
+      `Pushed ${BRANCH} at c0ffee0 to ${REPO} (new branch).\nCompare: https://github.com/${REPO}/compare/main...${encodeURIComponent(BRANCH)}`,
     );
     expect(await issues(tools.get('github_push_branch'), { branch: 'main' })).toEqual([
       "unknown argument 'branch'",
@@ -189,110 +185,6 @@ describe('github_open_pr', () => {
     expect(await issues(open, { title: 'x' })).toEqual(['expected a string']);
     expect(await issues(open, { title: 'x', body: '', draft: 'yes' })).toEqual([
       'expected true or false',
-    ]);
-  });
-});
-
-describe('github_update_pr', () => {
-  test("changes the ticket's own pull request, redacted", async () => {
-    const { tools, gh } = setup();
-    await call(tools.get('github_open_pr'), { title: 'Fix', body: 'v1' });
-    const ctx = toolContext({ redact: (text) => text.replaceAll('sk-secret', '[REDACTED]') });
-    const result = await call(
-      tools.get('github_update_pr'),
-      { number: 1, body: 'v2 sk-secret', state: 'closed' },
-      ctx,
-    );
-    expect(result.text).toMatch(/^Updated pull request #1 \(body, state\); it is closed: /);
-    expect(gh.pull(REPO, 1)).toMatchObject({
-      title: 'Fix',
-      body: 'v2 [REDACTED]',
-      state: 'closed',
-    });
-  });
-
-  test('another pull request, or one that does not exist, is refused', async () => {
-    const { tools, gh } = setup();
-    const theirs = gh.openPull(REPO, { title: 'A person', head: 'feature', base: 'main' });
-    const issue = gh.openIssue(REPO, { title: 'An issue' });
-    const update = tools.get('github_update_pr');
-    const refused = await call(update, { number: theirs, state: 'closed' });
-    expect(refused).toMatchObject({ isError: true });
-    expect(refused.text).toMatch(`is not this ticket's: its head is ${REPO}:feature`);
-    expect((await call(update, { number: issue, title: 'x' })).text).toBe(
-      `Not updated. There is no pull request #${issue} in ${REPO}.`,
-    );
-    expect((await call(update, { number: 99, title: 'x' })).text).toMatch(/no pull request #99/);
-    expect(gh.pull(REPO, theirs)?.state).toBe('open');
-    expect(gh.requests.filter((r) => r.method === 'PATCH')).toEqual([]);
-  });
-
-  test('a change is required', async () => {
-    const { tools } = setup();
-    expect(await issues(tools.get('github_update_pr'), { number: 1 })).toEqual([
-      'give at least one of title, body, state',
-    ]);
-    expect(await issues(tools.get('github_update_pr'), { number: 0, state: 'merged' })).toEqual([
-      'expected a pull request number (integer ≥ 1)',
-      "expected 'open' or 'closed'",
-    ]);
-  });
-});
-
-describe('github_search_issues', () => {
-  test('searches issues of the watched repositories only', async () => {
-    const { tools, gh } = setup();
-    gh.openIssue(REPO, { title: 'Login crash', body: 'x'.repeat(400), labels: ['bug'] });
-    gh.openIssue(REPO, { title: 'Login crash fix', pullRequest: true });
-    gh.openIssue('acme/lib', { title: 'Login crash in lib' });
-    gh.openIssue('acme/private', { title: 'Login crash elsewhere' });
-    const result = await call(tools.get('github_search_issues'), { query: 'login crash' });
-    expect(gh.requests.at(-1)?.query).toEqual({
-      q: 'login crash is:issue repo:acme/app repo:acme/lib',
-      per_page: '10',
-    });
-    const { total, items } = JSON.parse(result.text);
-    expect(total).toBe(2);
-    expect(items.map((i: { repo: string; title: string }) => [i.repo, i.title]).sort()).toEqual([
-      ['acme/app', 'Login crash'],
-      ['acme/lib', 'Login crash in lib'],
-    ]);
-    const own = items.find((i: { repo: string }) => i.repo === REPO);
-    expect(own).toMatchObject({ number: 1, state: 'open', labels: ['bug'] });
-    expect(own.preview).toBe(`${'x'.repeat(300)}… (400 chars)`);
-  });
-
-  test('pull requests with is:pr; state and limit', async () => {
-    const { tools, gh } = setup();
-    for (let i = 0; i < 3; i++) gh.openIssue(REPO, { title: `fix ${i}`, pullRequest: true });
-    const result = await call(tools.get('github_search_issues'), {
-      query: 'fix is:pr',
-      state: 'open',
-      limit: 2,
-    });
-    expect(gh.requests.at(-1)?.query.q).toBe('fix is:pr is:open repo:acme/app repo:acme/lib');
-    expect(JSON.parse(result.text)).toMatchObject({ total: 3, shown: 2 });
-    expect(JSON.parse(result.text).items[0]).toMatchObject({ pullRequest: true });
-  });
-
-  test('a query may not widen its scope', async () => {
-    const { tools } = setup();
-    const search = tools.get('github_search_issues');
-    for (const query of [
-      'repo:acme/private crash',
-      'crash org:acme',
-      'crash OR user:someone',
-      'crash (owner:acme)',
-      'crash -repo:acme/app',
-      'REPO:acme/private',
-    ]) {
-      expect(await issues(search, { query }), query).toEqual([
-        'leave out repo:, org: and user:; the search covers the watched repositories',
-      ]);
-    }
-    expect(await issues(search, { query: 'crash in:title label:bug repository' })).toEqual([]);
-    expect(await issues(search, { query: 'x', limit: 31 })).toEqual([
-      'expected an integer from 1 to 30',
     ]);
   });
 });

@@ -137,12 +137,10 @@ test('a labelled issue becomes a pull request', async () => {
   });
   const github = githubSource({
     repos: ['acme/app'],
-    auth: { token: 'test-token' },
+    token: 'test-token',
     fetch: gh.fetch,
-    baseUrl: gh.baseUrl,
     clock,
     pollIntervalMs: 3_600_000,   // the test polls with sync()
-    writeIntervalMs: 0,
   });
   const ws = gitWorkspace({ root: join(dir, 'root'), repository: remote, isolation: 'none' });
 

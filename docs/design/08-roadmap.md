@@ -17,7 +17,7 @@ Fyllo v1 is everything [01](01-domain-model.md)–[05](05-safety.md) define, bui
 |---|---|---|
 | M0 | **Walking skeleton** | The functional core: Trigger → Thread → Gate → Match → Ticket → Assignment → Report as `decide(state, command, env)`; a minimal `createFramework`; `@fyllo-agent/testing` with an in-memory store, a fake runtime, a CLI Source, an example playbook and a scenario harness. |
 | M1 | **Durable core and the model loop** | A store on SQLite with the contract suite; the effect queue with retries, backoff, `Later` and parking; the outbox and message ledger; the engine lease with fencing; recovery on start; runtime-error retries; the disposition log; the protocol tools `report`, `ack`, `handback`, `read`; prompt assembly; `ModelClient`, `loopRuntime` and the scripted model; `@fyllo-agent/runtime-ai-sdk`. Crash tests kill a real process. |
-| M2 | **GitHub issues and `observe` mode** | `definePlaybook`; Source state (`SourceContext.state`, `Tx.kv`); the queries `fyllo.decisions` and `fyllo.trigger`; `@fyllo-agent/source-github` for issues (reconcile polling, webhook nudges, idempotent comments, token and GitHub App auth) with a fake GitHub; an example `bugfix` playbook in the usage docs, run against the fake. |
+| M2 | **GitHub issues and `observe` mode** | `definePlaybook`; Source state (`SourceContext.state`, `Tx.kv`); the queries `fyllo.decisions` and `fyllo.trigger`; `@fyllo-agent/source-github` for issues (polling, idempotent comments, token auth) with a fake GitHub; an example `bugfix` playbook in the usage docs, run against the fake. |
 
 One M1 live check is still to run: the model client against a real endpoint.
 

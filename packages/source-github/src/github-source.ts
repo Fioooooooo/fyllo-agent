@@ -1,4 +1,3 @@
-import { createHmac, timingSafeEqual } from 'node:crypto';
 import type {
   OutboundMessage,
   PageRequest,
@@ -9,7 +8,7 @@ import type {
   ToolDefinition,
   TriggerInput,
 } from '@fyllo-agent/core';
-import { createClient, type GitHubAuth, type GitHubClient, GitHubError } from './client.js';
+import { createClient, type GitHubClient, GitHubError } from './client.js';
 import { commentTrigger, eventTrigger, type MapContext, openedTrigger } from './map.js';
 import {
   COMMENTS_PER_PAGE,
@@ -29,60 +28,33 @@ export interface GitHubSourceOptions {
   id?: string;
   /** Repositories to watch, as `owner/repo`. */
   repos: string[];
-  auth: GitHubAuth;
+  /** A fine-grained personal access token, or a bot account's token. */
+  token: string;
   /**
-   * The agent's GitHub identity. `login` defaults to the token's user, or the App's bot user.
+   * The agent's GitHub identity. `login` defaults to the token's user.
    * `mentions` are the handles that address the agent; default `@<login>` without `[bot]`.
    */
   agent?: { login?: string; mentions?: string[] };
   /** How often to poll. Default 60 s. */
   pollIntervalMs?: number;
-  /**
-   * On the very first start, also take issues, comments and events from this time on.
-   * Default: nothing from before the first start.
-   */
-  backfillSince?: Date;
-  /** The webhook secret. Without it, `webhook()` refuses every delivery. */
-  webhookSecret?: string;
-  /** Default `https://api.github.com`. For GitHub Enterprise Server: `https://<host>/api/v3`. */
-  baseUrl?: string;
   /** Default the global `fetch`. Tests pass `fakeGitHub().fetch`. */
   fetch?: typeof fetch;
   /** Default the system clock. */
   clock?: () => Date;
-  /** Minimum time between two writes. Default 1000 ms (GitHub's advice). */
-  writeIntervalMs?: number;
-}
-
-export interface WebhookRequest {
-  /** Header names in any case; Node's `req.headers` fits as is. */
-  headers: Record<string, string | string[] | undefined>;
-  /** The raw body, exactly as received: the signature covers these bytes. */
-  body: string | Uint8Array;
-}
-
-export interface WebhookResponse {
-  status: number;
-  body: string;
 }
 
 export interface GitHubSource extends Source {
-  /**
-   * Handles a webhook delivery: checks `X-Hub-Signature-256`, then schedules a sync of the
-   * issue it names. Respond with the returned status; it never throws.
-   */
-  webhook(request: WebhookRequest): Promise<WebhookResponse>;
   /** Polls every repository now and resolves when done. For tests and operations. */
   sync(): Promise<void>;
   /**
    * Credentials for `gitWorkspace({ credentials })`: for an HTTPS URL of a watched repository on
-   * this Source's GitHub host, the token (or a fresh installation token) as
+   * github.com, the token as
    * `{ username: 'x-access-token', password }`; `undefined` for any other URL.
    */
   gitCredentials(url: string): Promise<{ username: string; password: string } | undefined>;
   /**
-   * The GitHub host tools for workers, on this Source's client: `github_push_branch`,
-   * `github_open_pr`, `github_update_pr`, `github_search_issues`. They act on the ticket's
+   * The GitHub host tools for workers, on this Source's client: `github_push_branch` and
+   * `github_open_pr`. They act on the ticket's
    * branch in `workspace` and the pull request from it, in the watched repository its checkout
    * was cloned from.
    */
@@ -100,8 +72,7 @@ interface RepoState {
 const OVERLAP_MS = 2 * 60_000;
 
 /**
- * A Source for GitHub issues (design 06, "The GitHub Source"). Polls the REST API (the source
- * of truth) and takes webhooks as nudges to sync one issue at once. Posts messages as issue
+ * A Source for GitHub issues (design 06, "The GitHub Source"). Polls the REST API. Posts messages as issue
  * comments with a hidden marker, so a retried send never posts twice. Workers read an issue,
  * its comments and one comment as they are now (`read`, `threadOf`). Pull requests are
  * skipped for now.
@@ -113,14 +84,11 @@ export function githubSource(options: GitHubSourceOptions): GitHubSource {
     if (!/^[\w.-]+\/[\w.-]+$/.test(repo)) throw new Error(`repo '${repo}' must be 'owner/repo'`);
   }
   const clock = options.clock ?? (() => new Date());
-  const gitHost = gitHostOf(options.baseUrl ?? 'https://api.github.com');
   const pollIntervalMs = options.pollIntervalMs ?? 60_000;
   const client: GitHubClient = createClient({
-    auth: options.auth,
-    baseUrl: options.baseUrl ?? 'https://api.github.com',
+    token: options.token,
     fetch: options.fetch ?? globalThis.fetch,
     clock,
-    writeIntervalMs: options.writeIntervalMs ?? 1000,
   });
 
   let ctx: SourceContext | undefined;
@@ -147,12 +115,8 @@ export function githubSource(options: GitHubSourceOptions): GitHubSource {
     let user: GhUser;
     if (options.agent?.login) {
       user = await get<GhUser>(`/users/${encodeURIComponent(options.agent.login)}`);
-    } else if ('token' in options.auth) {
-      user = await get<GhUser>('/user');
     } else {
-      const app = (await client.request<{ slug: string }>('GET', '/app', { jwt: true })).data;
-      if (!app) throw new GitHubError('GET /app returned nothing', 0, true);
-      user = await get<GhUser>(`/users/${encodeURIComponent(`${app.slug}[bot]`)}`);
+      user = await get<GhUser>('/user');
     }
     self = user;
     if (!options.agent?.mentions) mentions = [`@${user.login.replace(/\[bot\]$/, '')}`];
@@ -171,7 +135,7 @@ export function githubSource(options: GitHubSourceOptions): GitHubSource {
     const key = `repo/${repo}`;
     const stored = await c.state.get<RepoState>(key);
     if (stored) return stored;
-    const baseline = options.backfillSince ?? clock();
+    const baseline = clock();
     const fresh = { baseline, cursor: baseline };
     await c.state.set(key, fresh);
     return fresh;
@@ -279,15 +243,6 @@ export function githubSource(options: GitHubSourceOptions): GitHubSource {
     }, delayMs);
   }
 
-  async function nudge(repo: string, number: number): Promise<void> {
-    if (stopped) return;
-    const state = await repoState(repo);
-    const issue = await get<GhIssue>(`/repos/${repo}/issues/${number}`);
-    if (issue.pull_request !== undefined) return;
-    const since = new Date(state.cursor.getTime() - OVERLAP_MS);
-    await receiveAll(await issueTriggers(repo, issue, since, state.baseline));
-  }
-
   /** `Source.read`: the issue, its comments, or one comment now; `null` when gone or foreign. */
   async function readRef(
     ref: string,
@@ -337,7 +292,7 @@ export function githubSource(options: GitHubSourceOptions): GitHubSource {
       return undefined;
     }
     if (u.protocol !== 'https:' || u.username || u.password || u.search || u.hash) return undefined;
-    if (u.host.toLowerCase() !== gitHost) return undefined;
+    if (u.host.toLowerCase() !== 'github.com') return undefined;
     const m = /^\/([\w.-]+)\/([\w.-]+?)(?:\.git)?\/?$/.exec(u.pathname);
     if (!m) return undefined;
     const name = `${m[1]}/${m[2]}`.toLowerCase();
@@ -421,88 +376,23 @@ export function githubSource(options: GitHubSourceOptions): GitHubSource {
 
     async gitCredentials(url) {
       if (!watchedRepoOf(url)) return undefined;
-      return { username: 'x-access-token', password: await client.token() };
+      return { username: 'x-access-token', password: options.token };
     },
 
     tools: (toolOptions) =>
       githubTools(
-        { client, repos, webBase: `https://${gitHost}`, repoOf: watchedRepoOf },
+        { client, repos, webBase: 'https://github.com', repoOf: watchedRepoOf },
         toolOptions,
       ),
 
     threadOf: (ref) => threadOfRef(id, repos, ref),
 
     read: (ref, page, { signal }) => readRef(ref, page, signal),
-
-    async webhook(request) {
-      try {
-        return await handleWebhook(request);
-      } catch (error) {
-        ctx?.log.error('github: webhook failed', { source: id, error: String(error) });
-        return { status: 500, body: 'error' };
-      }
-    },
   };
-
-  async function handleWebhook(request: WebhookRequest): Promise<WebhookResponse> {
-    const secret = options.webhookSecret;
-    if (!secret) return { status: 404, body: 'webhooks are not configured' };
-    const header = (name: string) => {
-      const entry = Object.entries(request.headers).find(([k]) => k.toLowerCase() === name);
-      const value = entry?.[1];
-      return Array.isArray(value) ? value[0] : value;
-    };
-    const raw =
-      typeof request.body === 'string' ? Buffer.from(request.body) : Buffer.from(request.body);
-    if (!verifySignature(secret, raw, header('x-hub-signature-256'))) {
-      return { status: 401, body: 'bad signature' };
-    }
-    const event = header('x-github-event');
-    if (event === 'ping') return { status: 200, body: 'pong' };
-    if (event !== 'issues' && event !== 'issue_comment') return { status: 202, body: 'ignored' };
-    if (stopped || !ctx) return { status: 503, body: 'not started' };
-    const payload = JSON.parse(raw.toString('utf8')) as {
-      repository?: { full_name?: string };
-      issue?: { number?: number; pull_request?: unknown };
-    };
-    const repo = payload.repository?.full_name;
-    const number = payload.issue?.number;
-    if (!repo || typeof number !== 'number') return { status: 400, body: 'no issue in payload' };
-    if (!repos.includes(repo) || payload.issue?.pull_request !== undefined) {
-      return { status: 202, body: 'ignored' };
-    }
-    void serial(() => nudge(repo, number)).catch((error) =>
-      ctx?.log.warn('github: webhook sync failed; the next poll catches up', {
-        source: id,
-        repo,
-        number,
-        error: String(error),
-      }),
-    );
-    return { status: 202, body: 'accepted' };
-  }
-}
-
-/** `X-Hub-Signature-256`: `sha256=` + hex HMAC-SHA256 of the raw body, compared in constant time. */
-export function verifySignature(
-  secret: string,
-  body: Uint8Array,
-  header: string | undefined,
-): boolean {
-  if (!header?.startsWith('sha256=')) return false;
-  const expected = Buffer.from(`sha256=${createHmac('sha256', secret).update(body).digest('hex')}`);
-  const given = Buffer.from(header);
-  return given.length === expected.length && timingSafeEqual(given, expected);
 }
 
 /** Within one instant: opened first, then events, then comments. */
 function order(t: TriggerInput): number {
   if (t.kind === 'issue.opened') return 0;
   return t.kind === 'issue.comment' ? 2 : 1;
-}
-
-/** Where repositories are cloned from: `github.com` for `api.github.com`, else the API's host. */
-export function gitHostOf(baseUrl: string): string {
-  const host = new URL(baseUrl).host.toLowerCase();
-  return host === 'api.github.com' ? 'github.com' : host;
 }

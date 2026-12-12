@@ -9,7 +9,7 @@ This document defines the contracts between the framework and the application. I
 @fyllo-agent/testing           in-memory store, fake runtime, scripted sources, scenario harness
 @fyllo-agent/store-sqlite      Store on node:sqlite (local, single machine)
 @fyllo-agent/runtime-ai-sdk    ModelClient on AI SDK (Claude, OpenAI, DeepSeek, OpenAI-compatible gateways)
-@fyllo-agent/source-github     GitHub issues: reconcile polling + webhook nudges (token or GitHub App); /testing: a fake GitHub
+@fyllo-agent/source-github     GitHub issues: polling with a bot token; /testing: a fake GitHub
 @fyllo-agent/source-alertmanager  Alert webhook receiver
 @fyllo-agent/source-chat-*     Slack / Feishu / DingTalk adapters
 @fyllo-agent/workspace-git     a git checkout per ticket in a container (+ optional docker compose)
@@ -191,8 +191,6 @@ interface KeyValue {
 ```
 
 **Decision (v0.13):** `state` is stored in the Store's `kv` under `source/<sourceId>/<key>`, one transaction per call. It survives restarts and a standby takeover, and two Source instances never share keys.
-
-**Decision (v0.13):** until the framework runs an HTTP server (`http`, M6 in [08](08-roadmap.md)), a Source that takes webhooks exposes a framework-independent handler, such as `githubSource(…).webhook({ headers, body })` returning `{ status }`, and the application mounts it on its own server. A Source must not depend on webhooks for completeness anyway (rule 5).
 
 **Decision (v0.25): reading through a Source.** A worker reads Source content as `source/<sourceId>/<ref>`, with the same `read` tool as everything else ([04](04-engine.md#workers)). What it may read stays its own ticket's world:
 - **Scope by Thread.** A Source with `read` also implements `threadOf(ref)`: the Thread a ref belongs to, worked out from the ref alone (no request). The framework calls `read` only when that Thread is one of the ticket's Threads (an `owner` or `context` Subscription); for any other ref, an unknown Source, or a Source without `read`, the answer is `not_found` and no request is made. `createFramework` refuses a Source that has one of `read` and `threadOf` without the other.

@@ -53,13 +53,6 @@ export interface GhPull {
   updated_at: string;
 }
 
-/** An item of `GET /search/issues`. */
-export interface GhSearchItem extends GhIssue {
-  /** `…/repos/<owner>/<repo>` */
-  repository_url: string;
-  body?: string | null;
-}
-
 export interface GhIssueEvent {
   id: number;
   /** `labeled`, `closed`, `renamed`, … */

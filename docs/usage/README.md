@@ -33,7 +33,7 @@ In reading order. Guides without a link are planned.
 | Concepts | Source, Trigger, Thread, Playbook, Ticket, Stage, Approval: what each means for your application |
 | Connecting a system | Write a Source for a system Fyllo doesn't support yet |
 | [Writing a playbook](writing-a-playbook.md) | Matching, stages, evidence, approvals, hooks, limits; `observe` before `auto` |
-| [Connecting GitHub](connecting-github.md) | `@fyllo-agent/source-github`: identity, configuration, what reaches playbooks, the GitHub tools (push, pull requests, issue search), webhooks, reviewing `observe` mode, an example bug-fix playbook |
+| [Connecting GitHub](connecting-github.md) | `@fyllo-agent/source-github`: identity, configuration, what reaches playbooks, the GitHub tools (push, pull requests), reviewing `observe` mode, an example bug-fix playbook |
 | [Giving workers tools](giving-workers-tools.md) | Host-side tools: defining one, input schemas (Zod, ArkType, Valibot, `toolInput`), risk levels and `actions`, long results, the tool call ledger, secrets and redaction, workspaces (`@fyllo-agent/workspace-git` or your own), naming, testing |
 | [Choosing a model](choosing-a-model.md) | Configure `runtime-ai-sdk` for a provider or an internal gateway; caching; failures; testing without tokens |
 | [Testing your application](testing.md) | Scenario tests with `@fyllo-agent/testing`, without tokens |

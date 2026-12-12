@@ -1,31 +1,15 @@
-// A small GitHub REST client on `fetch` and `node:crypto`: auth (token or GitHub App), one
-// request at a time, a pause between writes, pagination by `link`, ETags, and errors that say
-// whether to retry (design 06, "The GitHub Source").
-import { createSign } from 'node:crypto';
+// A small GitHub REST client on `fetch`: a token, one request at a time, pagination by `link`,
+// ETags, and errors that say whether to retry (design 06, "The GitHub Source").
 
 export const API_VERSION = '2026-03-10';
 
-export type GitHubAuth =
-  /** A fine-grained personal access token, or a bot account's token. */
-  | { token: string }
-  /** A GitHub App installation. `clientId` is recommended for the JWT; `appId` also works. */
-  | {
-      app: {
-        clientId?: string;
-        appId?: string | number;
-        /** The App's private key, PEM. */
-        privateKey: string;
-        installationId: number;
-      };
-    };
+const API_URL = 'https://api.github.com';
 
 export interface GitHubClientOptions {
-  auth: GitHubAuth;
-  baseUrl: string;
+  /** A fine-grained personal access token, or a bot account's token. */
+  token: string;
   fetch: typeof fetch;
   clock: () => Date;
-  /** Minimum time between two writes (POST, PATCH, …). GitHub advises 1 s. */
-  writeIntervalMs: number;
 }
 
 /** A failed request. `retry` says whether trying again later can succeed. */
@@ -64,20 +48,16 @@ export interface GitHubClient {
   request<T>(
     method: string,
     path: string,
-    options?: { query?: Query; body?: unknown; etag?: string; jwt?: boolean; signal?: AbortSignal },
+    options?: { query?: Query; body?: unknown; etag?: string; signal?: AbortSignal },
   ): Promise<GitHubResponse<T>>;
   /** Every page of a list, following `link: rel="next"`. */
   paginate<T>(path: string, query?: Query): Promise<T[]>;
-  /** The token requests use now: the configured one, or a fresh installation token. */
-  token(): Promise<string>;
 }
 
 export function createClient(options: GitHubClientOptions): GitHubClient {
-  const { baseUrl, clock } = options;
+  const { clock } = options;
   const http = options.fetch;
   let tail: Promise<unknown> = Promise.resolve();
-  let lastWriteAt = 0;
-  let installation: { token: string; expiresAt: number } | undefined;
 
   function serial<T>(fn: () => Promise<T>): Promise<T> {
     const result = tail.then(fn);
@@ -88,38 +68,8 @@ export function createClient(options: GitHubClientOptions): GitHubClient {
     return result;
   }
 
-  function jwt(): string {
-    if (!('app' in options.auth)) throw new Error('not a GitHub App');
-    const { app } = options.auth;
-    const iss = app.clientId ?? (app.appId === undefined ? undefined : String(app.appId));
-    if (!iss) throw new GitHubError('GitHub App auth needs clientId or appId', 0, false);
-    const now = Math.floor(clock().getTime() / 1000);
-    const enc = (v: unknown) => Buffer.from(JSON.stringify(v)).toString('base64url');
-    const unsigned = `${enc({ alg: 'RS256', typ: 'JWT' })}.${enc({ iat: now - 60, exp: now + 540, iss })}`;
-    const signature = createSign('RSA-SHA256').update(unsigned).sign(app.privateKey, 'base64url');
-    return `${unsigned}.${signature}`;
-  }
-
-  async function authorization(useJwt: boolean): Promise<string> {
-    if ('token' in options.auth) return `Bearer ${options.auth.token}`;
-    if (useJwt) return `Bearer ${jwt()}`;
-    const now = clock().getTime();
-    if (!installation || installation.expiresAt - 5 * 60_000 <= now) {
-      const id = options.auth.app.installationId;
-      const res = await send<{ token: string; expires_at: string }>(
-        'POST',
-        url(`/app/installations/${id}/access_tokens`),
-        { jwt: true },
-      );
-      if (!res.data)
-        throw new GitHubError('no installation token in the response', res.status, true);
-      installation = { token: res.data.token, expiresAt: Date.parse(res.data.expires_at) };
-    }
-    return `Bearer ${installation.token}`;
-  }
-
   function url(path: string, query: Query = {}): string {
-    const u = new URL(path.startsWith('http') ? path : `${baseUrl.replace(/\/$/, '')}${path}`);
+    const u = new URL(path.startsWith('http') ? path : `${API_URL}${path}`);
     for (const [k, v] of Object.entries(query))
       if (v !== undefined) u.searchParams.set(k, String(v));
     return u.toString();
@@ -128,19 +78,14 @@ export function createClient(options: GitHubClientOptions): GitHubClient {
   async function send<T>(
     method: string,
     target: string,
-    opts: { body?: unknown; etag?: string; jwt?: boolean; signal?: AbortSignal } = {},
+    opts: { body?: unknown; etag?: string; signal?: AbortSignal } = {},
   ): Promise<GitHubResponse<T>> {
     opts.signal?.throwIfAborted();
-    if (method !== 'GET') {
-      const wait = lastWriteAt + options.writeIntervalMs - Date.now();
-      if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
-      lastWriteAt = Date.now();
-    }
     const headers: Record<string, string> = {
       accept: 'application/vnd.github+json',
       'x-github-api-version': API_VERSION,
       'user-agent': 'fyllo-agent',
-      authorization: await authorization(opts.jwt === true),
+      authorization: `Bearer ${options.token}`,
     };
     if (opts.etag) headers['if-none-match'] = opts.etag;
     if (opts.body !== undefined) headers['content-type'] = 'application/json';
@@ -156,7 +101,6 @@ export function createClient(options: GitHubClientOptions): GitHubClient {
       if (opts.signal?.aborted) throw error;
       throw new GitHubError(`network error: ${String(error)}`, 0, true);
     }
-    if (res.status === 401 && installation && !opts.jwt) installation = undefined; // refresh next time
     if (res.status === 304) {
       return withMeta<T>(res, { status: 304, data: undefined });
     }
@@ -169,10 +113,6 @@ export function createClient(options: GitHubClientOptions): GitHubClient {
   return {
     request(method, path, opts = {}) {
       return serial(() => send(method, url(path, opts.query), opts));
-    },
-    async token() {
-      const header = await serial(() => authorization(false));
-      return header.slice('Bearer '.length);
     },
     async paginate<T>(path: string, query: Query = {}) {
       const items: T[] = [];

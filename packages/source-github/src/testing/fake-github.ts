@@ -1,6 +1,5 @@
 // An in-memory GitHub REST API for tests: the endpoints `githubSource` uses, served through a
 // `fetch` function. Pagination (`link`), ETags, auth and injected failures behave like GitHub's.
-import { createVerify, type KeyObject } from 'node:crypto';
 import type { GhComment, GhIssue, GhIssueEvent, GhPull, GhUser } from '../types.js';
 
 export interface FakeGitHubOptions {
@@ -8,9 +7,7 @@ export interface FakeGitHubOptions {
   tokens?: string[];
   /** The login behind each token. Default: `fyllo-bot` (a `User`). */
   tokenUser?: string;
-  /** A GitHub App the fake knows: JWTs must verify with `publicKey` and carry `iss`. */
-  app?: { slug: string; iss: string; publicKey: string | KeyObject; installationId: number };
-  /** The fake's clock: `created_at`, `updated_at` and token expiry. Default: the system clock. */
+  /** The fake's clock: `created_at` and `updated_at`. Default: the system clock. */
   clock?: () => Date;
   /** Page size cap, like GitHub's 100. Tests use small values to exercise pagination. */
   maxPerPage?: number;
@@ -90,7 +87,7 @@ interface RepoData {
 }
 
 export function fakeGitHub(options: FakeGitHubOptions = {}): FakeGitHub {
-  const baseUrl = 'https://api.github.test';
+  const baseUrl = 'https://api.github.com';
   const clock = options.clock ?? (() => new Date());
   const tokens = new Set(options.tokens ?? ['test-token']);
   const maxPerPage = options.maxPerPage ?? 100;
@@ -98,9 +95,7 @@ export function fakeGitHub(options: FakeGitHubOptions = {}): FakeGitHub {
   const repos = new Map<string, RepoData>();
   const requests: FakeRequest[] = [];
   const failures: FakeFailure[] = [];
-  const installationTokens = new Map<string, number>(); // token → expiry ms
   let ids = 1000;
-  let tokenCount = 0;
 
   const iso = () =>
     clock()
@@ -116,7 +111,6 @@ export function fakeGitHub(options: FakeGitHubOptions = {}): FakeGitHub {
     return u;
   }
   const tokenUser = user(options.tokenUser ?? 'fyllo-bot');
-  if (options.app) user(`${options.app.slug}[bot]`, 'Bot');
 
   function repo(name: string): RepoData {
     let r = repos.get(name);
@@ -169,7 +163,7 @@ export function fakeGitHub(options: FakeGitHubOptions = {}): FakeGitHub {
         state_reason: null,
         comments: 0,
         assignees: [],
-        html_url: `https://github.test/${name}/${i.pullRequest ? 'pull' : 'issues'}/${number}`,
+        html_url: `https://github.com/${name}/${i.pullRequest ? 'pull' : 'issues'}/${number}`,
         created_at: iso(),
         updated_at: iso(),
       };
@@ -301,33 +295,9 @@ export function fakeGitHub(options: FakeGitHubOptions = {}): FakeGitHub {
       const bearer = auth.startsWith('Bearer ') ? auth.slice(7) : '';
       const path = u.pathname;
 
-      // ── App endpoints (JWT) ──
-      if (path === '/app' || path.startsWith('/app/')) {
-        if (!options.app || !verifyJwt(bearer, options.app, clock())) {
-          return json(401, { message: 'A JSON web token could not be decoded' });
-        }
-        if (method === 'GET' && path === '/app') {
-          return json(200, { id: 1, slug: options.app.slug, client_id: options.app.iss });
-        }
-        const m = /^\/app\/installations\/(\d+)\/access_tokens$/.exec(path);
-        if (method === 'POST' && m && Number(m[1]) === options.app.installationId) {
-          const token = `ghs_fake_${++tokenCount}`;
-          const expiresAt = clock().getTime() + 3600_000;
-          installationTokens.set(token, expiresAt);
-          return json(201, { token, expires_at: new Date(expiresAt).toISOString() });
-        }
-        return json(404, { message: 'Not Found' });
-      }
-
-      const installationExpiry = installationTokens.get(bearer);
-      const authorized =
-        tokens.has(bearer) ||
-        (installationExpiry !== undefined && installationExpiry > clock().getTime());
-      if (!authorized) return json(401, { message: 'Bad credentials' });
+      if (!tokens.has(bearer)) return json(401, { message: 'Bad credentials' });
 
       if (method === 'GET' && path === '/user') {
-        if (!tokens.has(bearer))
-          return json(403, { message: 'Resource not accessible by integration' });
         return json(200, tokenUser);
       }
       let m = /^\/users\/([^/]+)$/.exec(path);
@@ -371,10 +341,7 @@ export function fakeGitHub(options: FakeGitHubOptions = {}): FakeGitHub {
         }
         if (method === 'POST') {
           if (typeof body?.body !== 'string') return json(422, { message: 'Validation Failed' });
-          const login =
-            installationExpiry !== undefined && options.app
-              ? `${options.app.slug}[bot]`
-              : tokenUser.login;
+          const login = tokenUser.login;
           const id = fake.comment(name, number, login, body.body);
           return json(201, strip(repo(name).comments.get(id) as GhComment & { repo: string }));
         }
@@ -388,15 +355,6 @@ export function fakeGitHub(options: FakeGitHubOptions = {}): FakeGitHub {
           .events.filter((e) => e.number === number)
           .map(({ number: _, ...e }) => e);
         return page(u, list, headers);
-      }
-      if (method === 'GET' && path === '/search/issues') {
-        const items = search(query.q ?? '');
-        const perPage = Math.min(100, Number(query.per_page ?? 30));
-        return json(200, {
-          total_count: items.length,
-          incomplete_results: false,
-          items: items.slice(0, perPage),
-        });
       }
       m = /^\/repos\/([^/]+\/[^/]+)\/pulls$/.exec(path);
       if (m) {
@@ -431,10 +389,7 @@ export function fakeGitHub(options: FakeGitHubOptions = {}): FakeGitHub {
           }
           const refused = options.checkPull?.(name, head, b.base);
           if (refused) return invalid(refused);
-          const login =
-            installationExpiry !== undefined && options.app
-              ? `${options.app.slug}[bot]`
-              : tokenUser.login;
+          const login = tokenUser.login;
           const number = fake.openIssue(name, {
             title: b.title,
             ...(typeof b.body === 'string' ? { body: b.body } : {}),
@@ -443,26 +398,6 @@ export function fakeGitHub(options: FakeGitHubOptions = {}): FakeGitHub {
           });
           r.pulls.set(number, { head, base: b.base, draft: b.draft === true });
           return json(201, pullOf(name, number));
-        }
-      }
-      m = /^\/repos\/([^/]+\/[^/]+)\/pulls\/(\d+)$/.exec(path);
-      if (m) {
-        const name = m[1] as string;
-        const number = Number(m[2]);
-        const found = pullOf(name, number);
-        if (!found) return json(404, { message: 'Not Found' });
-        if (method === 'GET') return json(200, found);
-        if (method === 'PATCH') {
-          const b = (body ?? {}) as Record<string, unknown>;
-          const issue = mustIssue(name, number);
-          if (typeof b.title === 'string') issue.title = b.title;
-          if (typeof b.body === 'string') issue.body = b.body;
-          if (b.state === 'closed' || b.state === 'open') issue.state = b.state;
-          if (typeof b.base === 'string') {
-            (repo(name).pulls.get(number) as { base: string }).base = b.base;
-          }
-          touch(issue);
-          return json(200, pullOf(name, number));
         }
       }
       return json(404, { message: `fake: no route for ${method} ${path}` });
@@ -488,30 +423,6 @@ export function fakeGitHub(options: FakeGitHubOptions = {}): FakeGitHub {
       created_at: issue.created_at,
       updated_at: issue.updated_at,
     };
-  }
-
-  /** `GET /search/issues`: `repo:`, `is:`, `state:` qualifiers; other words must all appear. */
-  function search(q: string): (GhIssue & { repository_url: string })[] {
-    const words = q.split(/\s+/).filter(Boolean);
-    const wanted = words.filter((w) => w.startsWith('repo:')).map((w) => w.slice(5).toLowerCase());
-    const is = new Set(words.filter((w) => w.startsWith('is:')).map((w) => w.slice(3)));
-    const state = words.find((w) => w.startsWith('state:'))?.slice(6);
-    const text = words.filter((w) => !/^[a-z]+:/.test(w)).map((w) => w.toLowerCase());
-    const out: (GhIssue & { repository_url: string })[] = [];
-    for (const [name, r] of repos) {
-      if (wanted.length > 0 && !wanted.includes(name.toLowerCase())) continue;
-      for (const issue of r.issues.values()) {
-        const pr = issue.pull_request !== undefined;
-        if (is.has('issue') && pr) continue;
-        if ((is.has('pr') || is.has('pull-request')) && !pr) continue;
-        const s = state ?? (is.has('open') ? 'open' : is.has('closed') ? 'closed' : undefined);
-        if (s && issue.state !== s) continue;
-        const hay = `${issue.title}\n${issue.body ?? ''}`.toLowerCase();
-        if (!text.every((w) => hay.includes(w))) continue;
-        out.push({ ...issue, repository_url: `${baseUrl}/repos/${name}` });
-      }
-    }
-    return out.sort((a, b) => b.number - a.number);
   }
 
   function page<T>(u: URL, list: T[], headers: Headers): Response {
@@ -560,22 +471,4 @@ function hash(text: string): string {
     h = Math.imul(h, 16777619);
   }
   return (h >>> 0).toString(16);
-}
-
-function verifyJwt(token: string, app: NonNullable<FakeGitHubOptions['app']>, now: Date): boolean {
-  const [header, payload, signature] = token.split('.');
-  if (!header || !payload || !signature) return false;
-  const ok = createVerify('RSA-SHA256')
-    .update(`${header}.${payload}`)
-    .verify(app.publicKey, signature, 'base64url');
-  if (!ok) return false;
-  const claims = JSON.parse(Buffer.from(payload, 'base64url').toString()) as {
-    iat: number;
-    exp: number;
-    iss: string;
-  };
-  const t = now.getTime() / 1000;
-  return (
-    claims.iss === app.iss && claims.iat <= t && claims.exp > t && claims.exp - claims.iat <= 600
-  );
 }

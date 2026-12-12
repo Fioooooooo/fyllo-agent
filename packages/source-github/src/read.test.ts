@@ -24,12 +24,10 @@ function setup() {
   const source = githubSource({
     id: 'gh',
     repos: [REPO],
-    auth: { token: 'test-token' },
+    token: 'test-token',
     fetch: gh.fetch,
-    baseUrl: gh.baseUrl,
     clock,
     pollIntervalMs: 3_600_000,
-    writeIntervalMs: 0,
   });
   const read = (ref: string, page: PageRequest = {}) =>
     (source.read as NonNullable<typeof source.read>)(ref, page, {
@@ -113,7 +111,7 @@ describe('githubSource: read', () => {
       created: '2026-12-01T09:00:00Z',
       updated: '2026-12-01T09:00:00Z',
       comments: 1,
-      url: `https://github.test/${REPO}/issues/${n}`,
+      url: `https://github.com/${REPO}/issues/${n}`,
       read: { comments: `source/gh/${REPO}#${n}/comments` },
     });
     expect(body).toBe('Steps: open /login, press enter.');
@@ -206,12 +204,10 @@ describe('a worker reads its issue through the GitHub Source', () => {
     const gh = fakeGitHub({ clock });
     const github = githubSource({
       repos: [REPO],
-      auth: { token: 'test-token' },
+      token: 'test-token',
       fetch: gh.fetch,
-      baseUrl: gh.baseUrl,
       clock,
       pollIntervalMs: 3_600_000,
-      writeIntervalMs: 0,
     });
     const elsewhere = gh.openIssue(REPO, { title: 'Unrelated', body: 'private', author: 'bob' });
     const model = scriptedModel([

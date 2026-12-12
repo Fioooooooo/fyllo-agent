@@ -1,4 +1,3 @@
-import { createHmac, generateKeyPairSync } from 'node:crypto';
 import {
   allowlistGate,
   createFramework,
@@ -10,7 +9,7 @@ import {
 } from '@fyllo-agent/core';
 import { fakeRuntime, memoryStore } from '@fyllo-agent/testing';
 import { describe, expect, test } from 'vitest';
-import { type GitHubSourceOptions, githubSource, verifySignature } from './github-source.js';
+import { type GitHubSourceOptions, githubSource } from './github-source.js';
 import { type FakeGitHub, type FakeGitHubOptions, fakeGitHub } from './testing/index.js';
 
 const REPO = 'acme/app';
@@ -54,12 +53,10 @@ function setup(
   const source = githubSource({
     id: 'gh',
     repos: [REPO],
-    auth: { token: 'test-token' },
+    token: 'test-token',
     fetch: gh.fetch,
-    baseUrl: gh.baseUrl,
     clock: clock.now,
     pollIntervalMs: 3_600_000, // tests call sync() themselves
-    writeIntervalMs: 0,
     ...overrides,
   });
   return { gh, source, clock, ...stubContext() };
@@ -182,9 +179,8 @@ describe('githubSource: polling', () => {
     const again = githubSource({
       id: 'gh',
       repos: [REPO],
-      auth: { token: 'test-token' },
+      token: 'test-token',
       fetch: first.gh.fetch,
-      baseUrl: first.gh.baseUrl,
       clock: clock.now,
       pollIntervalMs: 3_600_000,
     });
@@ -194,18 +190,6 @@ describe('githubSource: polling', () => {
     expect(second.received.map((t) => t.id)).toContain(`gh:${REPO}#2`);
     expect(first.state.get(`repo/${REPO}`)).toMatchObject({ baseline: T0 });
     await again.stop();
-  });
-
-  test('backfillSince takes earlier activity on the first start', async () => {
-    const { gh, source, ctx, received, clock } = setup({
-      backfillSince: new Date(T0.getTime() - 3600_000),
-    });
-    gh.openIssue(REPO, { title: 'Earlier' });
-    clock.advance(10);
-    await source.start(ctx);
-    await source.sync();
-    expect(received.map((t) => t.kind)).toEqual(['issue.opened']);
-    await source.stop();
   });
 
   test('pagination follows link headers', async () => {
@@ -240,9 +224,9 @@ describe('githubSource: polling', () => {
   });
 
   test('bad credentials fail the start; repos must be owner/repo', async () => {
-    const { source, ctx } = setup({ auth: { token: 'wrong' } });
+    const { source, ctx } = setup({ token: 'wrong' });
     await expect(source.start(ctx)).rejects.toThrow(/github source 'gh': GitHub 401/);
-    expect(() => githubSource({ repos: ['nope'], auth: { token: 'x' } })).toThrow('owner/repo');
+    expect(() => githubSource({ repos: ['nope'], token: 'x' })).toThrow('owner/repo');
   });
 });
 
@@ -313,134 +297,6 @@ describe('githubSource: send', () => {
   });
 });
 
-describe('githubSource: webhooks', () => {
-  const secret = 'It’s a Secret to Everybody';
-  const sign = (body: string, key = secret) =>
-    `sha256=${createHmac('sha256', key).update(body).digest('hex')}`;
-
-  test("the signature check matches GitHub's documented test vector", () => {
-    expect(
-      verifySignature(
-        "It's a Secret to Everybody",
-        Buffer.from('Hello, World!'),
-        'sha256=757107ea0eb2509fc211221cce984b8a37570b6d7586c22c46f4379c8b043e17',
-      ),
-    ).toBe(true);
-    expect(verifySignature('other', Buffer.from('Hello, World!'), 'sha256=00')).toBe(false);
-    expect(verifySignature('x', Buffer.from('a'), undefined)).toBe(false);
-  });
-
-  test('a signed delivery nudges a sync of that issue at once', async () => {
-    const { gh, source, ctx, received, clock } = setup({ webhookSecret: secret });
-    await source.start(ctx);
-    await source.sync();
-    clock.advance(10);
-    const n = gh.openIssue(REPO, { title: 'Bug', labels: ['bug'] });
-    const body = JSON.stringify({
-      action: 'opened',
-      repository: { full_name: REPO },
-      issue: { number: n },
-    });
-    const before = listCalls(gh);
-    const res = await source.webhook({
-      headers: { 'X-GitHub-Event': 'issues', 'X-Hub-Signature-256': sign(body) },
-      body,
-    });
-    expect(res.status).toBe(202);
-    await source.stop(); // waits for the nudge
-    expect(received.map((t) => t.kind)).toEqual(['issue.opened', 'issue.labeled']);
-    expect(received[0]?.id).toBe(`gh:${REPO}#1`);
-    expect(listCalls(gh)).toBe(before); // no repository poll: only the one issue
-  });
-
-  test('refusals: no secret, bad signature; ping; other events and repos are ignored', async () => {
-    const plain = setup();
-    await plain.source.start(plain.ctx);
-    expect((await plain.source.webhook({ headers: {}, body: '{}' })).status).toBe(404);
-    await plain.source.stop();
-
-    const { source, ctx } = setup({ webhookSecret: secret });
-    await source.start(ctx);
-    const hook = (event: string, payload: unknown, signature?: string) => {
-      const body = JSON.stringify(payload);
-      return source.webhook({
-        headers: { 'x-github-event': event, 'x-hub-signature-256': signature ?? sign(body) },
-        body: Buffer.from(body),
-      });
-    };
-    expect((await hook('issues', {}, sign('{}', 'wrong'))).status).toBe(401);
-    expect((await hook('issues', {}, 'sha1=abc')).status).toBe(401);
-    expect((await hook('ping', { zen: 'hi' })).status).toBe(200);
-    expect((await hook('push', {})).status).toBe(202);
-    expect(
-      (await hook('issues', { repository: { full_name: 'other/repo' }, issue: { number: 1 } }))
-        .body,
-    ).toBe('ignored');
-    expect(
-      (
-        await hook('issue_comment', {
-          repository: { full_name: REPO },
-          issue: { number: 1, pull_request: {} },
-        })
-      ).body,
-    ).toBe('ignored');
-    expect((await hook('issues', { repository: { full_name: REPO } })).status).toBe(400);
-    await source.stop();
-    expect(
-      (await hook('issues', { repository: { full_name: REPO }, issue: { number: 1 } })).status,
-    ).toBe(503);
-  });
-});
-
-describe('githubSource: GitHub App', () => {
-  test('signs a JWT, uses an installation token, and acts as the bot user', async () => {
-    const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
-    const clock = clockAt();
-    const gh = fakeGitHub({
-      clock: clock.now,
-      app: { slug: 'fyllo', iss: 'Iv23client', publicKey, installationId: 42 },
-    });
-    const source = githubSource({
-      id: 'gh',
-      repos: [REPO],
-      auth: {
-        app: {
-          clientId: 'Iv23client',
-          privateKey: privateKey.export({ type: 'pkcs1', format: 'pem' }).toString(),
-          installationId: 42,
-        },
-      },
-      fetch: gh.fetch,
-      baseUrl: gh.baseUrl,
-      clock: clock.now,
-      pollIntervalMs: 3_600_000,
-      writeIntervalMs: 0,
-    });
-    const { ctx, received } = stubContext();
-    await source.start(ctx);
-    clock.advance(10);
-    const n = gh.openIssue(REPO, { title: 'Bug' });
-    gh.comment(REPO, n, 'dev', '@fyllo look');
-    expect(
-      await source.send({ id: 'm1', to: { source: 'gh', target: `${REPO}#${n}` }, text: 'On it' }),
-    ).toMatchObject({ ok: true });
-    await source.sync();
-    expect(gh.comments(REPO, n).map((c) => c.user?.login)).toEqual(['dev', 'fyllo[bot]']);
-    // The bot's own comment is dropped; '@fyllo' addresses it.
-    expect(received.map((t) => [t.kind, t.addressed])).toEqual([
-      ['issue.opened', null],
-      ['issue.comment', 'mention'],
-    ]);
-    expect(gh.requests.filter((r) => r.path.endsWith('/access_tokens'))).toHaveLength(1);
-
-    // The installation token is refreshed before it expires.
-    clock.advance(56 * 60);
-    await source.sync();
-    expect(gh.requests.filter((r) => r.path.endsWith('/access_tokens'))).toHaveLength(2);
-    await source.stop();
-  });
-});
-
 describe('githubSource in a framework', () => {
   test('a labelled issue becomes a would_accept decision in observe mode', async () => {
     const clock = clockAt();
@@ -448,9 +304,8 @@ describe('githubSource in a framework', () => {
     const source = githubSource({
       id: 'gh',
       repos: [REPO],
-      auth: { token: 'test-token' },
+      token: 'test-token',
       fetch: gh.fetch,
-      baseUrl: gh.baseUrl,
       clock: clock.now,
       pollIntervalMs: 3_600_000,
     });

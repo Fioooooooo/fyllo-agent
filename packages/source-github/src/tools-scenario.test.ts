@@ -42,7 +42,7 @@ const fixer: Playbook = {
   priority: 'normal',
   instructions: 'Fix the bug, commit, push the branch, open a pull request, then report.',
   workspace: 'git',
-  tools: ['github_push_branch', 'github_open_pr', 'github_update_pr', 'github_search_issues'],
+  tools: ['github_push_branch', 'github_open_pr'],
   initialStage: 'fixing',
   stages: {
     fixing: { description: 'Fix it', next: ['pr_open'] },
@@ -92,12 +92,10 @@ test('an issue becomes a pushed branch and a pull request, through the tools', a
   });
   const github = githubSource({
     repos: [REPO],
-    auth: { token: 'test-token' },
+    token: 'test-token',
     fetch: gh.fetch,
-    baseUrl: gh.baseUrl,
     clock,
     pollIntervalMs: 3_600_000,
-    writeIntervalMs: 0,
   });
   const ws = gitWorkspace({ root: join(dir, 'root'), repository: remote, isolation: 'none' });
 
@@ -157,12 +155,12 @@ test('an issue becomes a pushed branch and a pull request, through the tools', a
   const commit = git(remote, 'rev-parse', `refs/heads/${branch}`);
   expect(git(remote, 'log', '-1', '--format=%s', commit)).toBe('Fix the greeting');
   expect(results[3]?.text).toBe(
-    `Pushed ${branch} at ${commit.slice(0, 7)} to ${REPO} (new branch).\nCompare: https://api.github.test/${REPO}/compare/trunk...${encodeURIComponent(branch)}`,
+    `Pushed ${branch} at ${commit.slice(0, 7)} to ${REPO} (new branch).\nCompare: https://github.com/${REPO}/compare/trunk...${encodeURIComponent(branch)}`,
   );
 
   const number = issue + 1;
   expect(results[4]?.text).toBe(
-    `Opened pull request #${number}: https://github.test/${REPO}/pull/${number}`,
+    `Opened pull request #${number}: https://github.com/${REPO}/pull/${number}`,
   );
   expect(gh.pull(REPO, number)).toMatchObject({
     title: 'Fix the greeting',

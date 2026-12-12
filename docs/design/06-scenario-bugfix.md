@@ -6,10 +6,10 @@ A tester opens a GitHub issue labelled `bug`. The system checks whether it is a 
 
 | Part | Implementation |
 |---|---|
-| Source | `@fyllo-agent/source-github`: a reconcile poll of the REST API, with webhooks as a nudge to poll one issue at once; see [The GitHub Source](#the-github-source). Issues in M2; pull requests, reviews and checks in M5 ([08](08-roadmap.md)) |
+| Source | `@fyllo-agent/source-github`: a poll of the REST API; see [The GitHub Source](#the-github-source). Issues in M2; pull requests, reviews and checks in M5 ([08](08-roadmap.md)) |
 | Gate | Allowlist: QA and dev accounts are `explicit` when they mention the agent, `inferred` otherwise; `dependabot[bot]` is `inferred`; everyone else `none` |
 | Workspace | `git` from `@fyllo-agent/workspace-git`: a checkout (a clone of a host-side mirror) on branch `fyllo/<short-name>` in a container per ticket, plus a docker compose project (one per ticket, on the container's network) to run the app and tests. No secrets. |
-| Host tools | `github_push_branch` (built on `GitWorkspace.push`, v0.26), `github_open_pr`, `github_update_pr`, `github_search_issues`; see [The GitHub tools](#the-github-tools). People are answered with `report` and `ack`, not a comment tool (v0.27). |
+| Host tools | `github_push_branch` (built on `GitWorkspace.push`, v0.26) and `github_open_pr`; see [The GitHub tools](#the-github-tools). People are answered with `report` and `ack`, not a comment tool (v0.27). |
 | Workspace tools | `workspace_list_files`, `workspace_read_file`, `workspace_search`, `workspace_write_file`, `workspace_edit_file`, `workspace_exec` (in the ticket's container; `git push`, `ssh`, `kubectl`, cloud CLIs blocked) |
 
 ## Threads and triggers
@@ -30,7 +30,7 @@ GitHub records no event when an issue's body is edited, so the Source has no `is
 
 Checked against GitHub's REST API documentation on 2026-12-03 (API version `2026-03-10`). M2 covers issues; pull requests are skipped until M5 ([08](08-roadmap.md)).
 
-**Decision (v0.13): polling is the source of truth; webhooks only nudge.** GitHub's `issues` webhook carries no id of the issue event it reports, so a Trigger id built from a webhook can't match one built from the REST API, and a label change would arrive twice. The Source therefore builds Triggers from REST objects only. A webhook delivery for an issue only schedules an immediate sync of that issue; the periodic poll catches everything a webhook missed. A deployment without a public address runs on polling alone.
+**Decision: polling only.** The Source builds Triggers from REST objects, found by a periodic poll. Webhooks are not used in v0.1.0: GitHub's `issues` webhook carries no id of the issue event it reports, so they could only nudge a poll, and polling alone is complete.
 
 | Trigger | Id | From | Text | `data` beyond the common fields |
 |---|---|---|---|---|
@@ -43,15 +43,14 @@ Checked against GitHub's REST API documentation on 2026-12-03 (API version `2026
 - **Common `data`:** `repo` (`owner/repo`), `number`, `title`, `url`, `state`, `labels` (the issue's labels when the Source fetched it), `author` (login).
 - **Thread** `<src>:<owner>/<repo>#<n>`; **replyTo** `{ source: <src>, target: '<owner>/<repo>#<n>' }`.
 - **Actor:** `{ id: login, kind: 'bot' | 'human', name: login }`, `bot` when GitHub's `user.type` is `Bot`. Gate allowlists list logins.
-- **The agent's own identity** is recognized by GitHub user id, not login (not every bot login ends in `[bot]`). It is resolved on start: `GET /user` for a token; for a GitHub App, `GET /app` gives the slug and `GET /users/<slug>[bot]` the bot user. Its Triggers are dropped (Source rule 2).
-- **`addressed: 'mention'`** when the text mentions one of the agent's handles (default `@<login>` without `[bot]`; configurable, since people can't type a GitHub App's bot login as a mention).
-- **Cursor:** per repository in `ctx.state`: `baseline` (the first start, or a configured backfill date; nothing created before it becomes a Trigger) and `cursor` (the newest `updated_at` seen). A poll lists issues with `state=all&sort=updated&direction=asc&since=<cursor − 2 min>`, then per changed issue its comments (`since`) and its events. The first page carries an ETag, so an idle poll costs no rate limit (a `304` is free when authorized). Overlap and refetches are harmless: Trigger ids dedup.
+- **The agent's own identity** is recognized by GitHub user id, not login (not every bot login ends in `[bot]`). It is resolved on start with `GET /user`. Its Triggers are dropped (Source rule 2).
+- **`addressed: 'mention'`** when the text mentions one of the agent's handles (default `@<login>`; configurable).
+- **Cursor:** per repository in `ctx.state`: `baseline` (the first start; nothing created before it becomes a Trigger) and `cursor` (the newest `updated_at` seen). A poll lists issues with `state=all&sort=updated&direction=asc&since=<cursor − 2 min>`, then per changed issue its comments (`since`) and its events. The first page carries an ETag, so an idle poll costs no rate limit (a `304` is free when authorized). Overlap and refetches are harmless: Trigger ids dedup.
 - **Order:** per issue, `issue.opened` first, then comments and events by `created_at`.
 - **Sending:** one comment per message, with a hidden marker `<!-- fyllo:message:<id> -->`. Before posting, the Source looks for a comment by the agent with that marker, so a retry after a crash never posts twice (GitHub keeps HTML comments in the body). `404`/`410`: `gone`. `401`, `422`, and a `403` that isn't a rate limit: permanent. `429`, a rate-limited `403`, `5xx` and network errors: retry.
-- **Rate limits:** requests run one at a time, with at least 1 s between writes (GitHub's advice for secondary limits). On a rate limit the Source waits for `retry-after`, else for `x-ratelimit-reset`, else at least a minute.
-- **Auth:** a token (fine-grained PAT, or a bot account's token), or a GitHub App: an RS256 JWT (`iss` = client id or app id, `iat` 60 s in the past, `exp` within 10 min) exchanged for an installation token (1 hour, refreshed 5 min before `expires_at`). No SDK: `fetch` and `node:crypto`.
-- **Git credentials (v0.26):** `gitCredentials(url)` for `gitWorkspace({ credentials })`: for an HTTPS URL of a watched repository on the Source's GitHub host (`github.com` for `api.github.com`, the same host for GitHub Enterprise Server's `/api/v3`), `{ username: 'x-access-token', password }` with the token, or a fresh installation token for a GitHub App; `undefined` for anything else. Pushing needs the token or App to have `contents: write`.
-- **Webhooks:** `webhook({ headers, body })` checks `X-Hub-Signature-256` (HMAC-SHA256 of the raw body, compared in constant time) and nudges a sync for `issues` and `issue_comment` deliveries of configured repositories. Unsigned deliveries are refused when a secret is configured; with no secret configured, webhooks are refused.
+- **Rate limits:** requests run one at a time. On a rate limit the Source waits for `retry-after`, else for `x-ratelimit-reset`, else at least a minute.
+- **Auth:** a bot account's token (a fine-grained PAT). No SDK: `fetch` only.
+- **Git credentials (v0.26):** `gitCredentials(url)` for `gitWorkspace({ credentials })`: for an HTTPS URL of a watched repository on github.com, `{ username: 'x-access-token', password }` with the token; `undefined` for anything else. Pushing needs the token to have `contents: write`.
 
 **Decision (v0.25): resources.** The Source implements `read` and `threadOf` ([02](02-spi.md#source)) for an issue of a configured repository; every ref belongs to the Thread `<src>:<owner>/<repo>#<n>`:
 
@@ -67,14 +66,12 @@ They show the issue as it is now: GitHub records no event for an edited body or 
 
 ## The GitHub tools
 
-**Decision (v0.27).** `githubSource(…).tools({ workspace, repoOf? })` returns them; they use the Source's client (its one-request-at-a-time queue, the pause between writes, the agent's identity). `workspace` is what the ticket's git workspace offers (`checkout(ticket)`, `push(ticket, { signal })`, as `GitWorkspace` has them, [02](02-spi.md#workspace)); the GitHub package doesn't depend on the workspace package. The repository is the workspace's, `repoOf(checkout.url)`, by default the watched repository its HTTPS URL names; a URL that names none makes the tools refuse. They act only on what the ticket's work created, its branch and the pull request whose head is that branch, so they need no list of the ticket's threads.
+**Decision (v0.27).** `githubSource(…).tools({ workspace, repoOf? })` returns them; they use the Source's client (its one-request-at-a-time queue, the agent's identity). `workspace` is what the ticket's git workspace offers (`checkout(ticket)`, `push(ticket, { signal })`, as `GitWorkspace` has them, [02](02-spi.md#workspace)); the GitHub package doesn't depend on the workspace package. The repository is the workspace's, `repoOf(checkout.url)`, by default the watched repository its HTTPS URL names; a URL that names none makes the tools refuse. They act only on what the ticket's work created, its branch and the pull request whose head is that branch, so they need no list of the ticket's threads.
 
 | Tool | Risk | Arguments | Does |
 |---|---|---|---|
 | `github_push_branch` | `draft` | none | `workspace.push`: the ticket's branch, fast-forward only. The result names the commit and a compare link; a `GitPushError` becomes a tool error with its reason. |
 | `github_open_pr` | `draft` | `title`, `body`, `base?`, `draft?` | A pull request from the ticket's branch into `base` (default: the branch the work started from). If one is already open for that head, it is returned instead, so a call repeated after a crash opens nothing twice. Title and body go through `ctx.redact`. GitHub's validation errors (no commits between the branches, the branch not pushed) come back as tool errors with GitHub's messages. |
-| `github_update_pr` | `draft` | `number`, `title?`, `body?`, `state?` (`open`, `closed`) | Only the ticket's own pull request (its head is the ticket's branch in the workspace's repository); any other is refused. Closing is `draft`: a closed pull request can be reopened. |
-| `github_search_issues` | `read` | `query`, `state?`, `limit?` (default 10, at most 30) | GitHub's issue search within the watched repositories: the tool adds their `repo:` qualifiers, refuses a query with its own `repo:`, `org:`, `user:` or `owner:` (several `repo:` qualifiers are ORed, so one more would widen the search), and drops any result from another repository. Without an `is:` or `type:` qualifier it adds `is:issue`. Each result: number, repository, title, state, labels, url, the body's first 300 characters. |
 
 The pull request opened by the agent becomes the ticket's thread only in M5, when the Source reads pull requests and the work's own threads become `owner` Subscriptions ([08](08-roadmap.md)). Until then the worker reports the number, and the walkthrough stops at `pr_open`.
 
@@ -96,7 +93,7 @@ export const bugfix: Playbook = {
 
   instructions: file('playbooks/bugfix.md'),
   workspace: 'git',                      // brings the workspace_* tools
-  tools: ['github_push_branch', 'github_open_pr', 'github_update_pr', 'github_search_issues'],
+  tools: ['github_push_branch', 'github_open_pr'],
 
   initialStage: 'triage',
   stages: {
@@ -146,7 +143,7 @@ export const bugfix: Playbook = {
 ## Instructions (`playbooks/bugfix.md`, outline)
 
 1. Read the issue and attachments. Restate the expected vs actual behaviour to yourself.
-2. Search open tickets and issues for duplicates (`read tickets`, `github_search_issues`). If one exists, report `duplicate` with `duplicate_of`.
+2. If the issue repeats an earlier one, report `duplicate` with `duplicate_of`.
 3. Start the app with the workspace's compose commands. Reproduce with the smallest possible failing test, or a script if a test is impractical. Capture the output.
 4. If the expected behaviour is unclear or the fix would change a product decision, report `blocked`, stage `needs_decision`, with one question.
 5. Fix the root cause, not the symptom. Keep the change focused. Run the failing test and the relevant suite.

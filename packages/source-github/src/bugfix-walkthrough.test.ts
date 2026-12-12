@@ -117,12 +117,10 @@ async function run(options: {
   options.before?.(gh);
   const github = githubSource({
     repos: [REPO],
-    auth: { token: 'test-token' },
+    token: 'test-token',
     fetch: gh.fetch,
-    baseUrl: gh.baseUrl,
     clock,
     pollIntervalMs: 3_600_000,
-    writeIntervalMs: 0,
     agent: { mentions: ['@fyllo'] },
   });
   const dir = mkdtempSync(join(tmpdir(), 'fyllo-walkthrough-root-'));
@@ -187,7 +185,6 @@ describe('the 06 walkthrough, accept to pr_open', () => {
           system = JSON.stringify(request.system);
           return call('read', { resource: JSON.parse(card).threads[0].source });
         },
-        call('github_search_issues', { query: 'greeting misspelled' }),
         call('workspace_exec', { command: 'sh test.sh' }),
         // 3. Reproduced: a stage with evidence, no message.
         call('report', {
@@ -256,7 +253,6 @@ describe('the 06 walkthrough, accept to pr_open', () => {
     const results = toolResults(r.model.requests.at(-1));
     expect(results.map((x) => x.tool)).toEqual([
       'read',
-      'github_search_issues',
       'workspace_exec',
       'report',
       'workspace_edit_file',
@@ -269,11 +265,7 @@ describe('the 06 walkthrough, accept to pr_open', () => {
     expect(JSON.parse(results[0]?.text ?? '').text).toMatch(
       /\n\ngreet\("Ann"\) says "Helo, Ann!"\.$/,
     );
-    expect(JSON.parse(results[1]?.text ?? '')).toMatchObject({
-      total: 1,
-      items: [{ number: 1, title: 'Greeting is misspelled' }],
-    });
-    expect(results[2]?.text).toMatch(/^Exit code 1 after .*FAIL greet: expected Hello/s);
+    expect(results[1]?.text).toMatch(/^Exit code 1 after .*FAIL greet: expected Hello/s);
 
     // 3. The stages and their evidence.
     expect(r.ticket.evidence.map((e) => e.name)).toEqual([
@@ -302,28 +294,25 @@ describe('the 06 walkthrough, accept to pr_open', () => {
     ]);
   });
 
-  test('a duplicate is found with the search and dropped; its checkout is destroyed', async () => {
+  test('a duplicate is reported and dropped; its checkout is destroyed', async () => {
     const r = await run({
       before: (gh) => {
         gh.openIssue(REPO, { title: 'Greeting says Helo', author: 'lead1' });
       },
       issue: { title: 'Misspelled greeting: Helo' },
       steps: () => [
-        call('github_search_issues', { query: 'helo' }),
         call('report', {
           state: 'ready',
           stage: 'duplicate',
           summary: 'Same as #1',
           evidence: [
-            { name: 'duplicate_of', kind: 'url', value: 'https://github.test/acme/app/issues/1' },
+            { name: 'duplicate_of', kind: 'url', value: 'https://github.com/acme/app/issues/1' },
           ],
           message: 'This is the same bug as #1.',
         }),
         { text: 'Done.' },
       ],
     });
-    const found = JSON.parse(toolResults(r.model.requests.at(-1))[0]?.text ?? '');
-    expect(found.items.map((i: { number: number }) => i.number)).toEqual([r.number, 1]);
     expect(r.ticket).toMatchObject({
       status: 'ended',
       outcome: 'dropped',
@@ -359,14 +348,13 @@ function throughStages(): ModelStep[] {
 }
 
 describe('constraint: a secret never reaches the model or a message (GitHub)', () => {
-  test('a token pasted into an issue: redacted in the card, a read, a search, the pull request and the message', async () => {
+  test('a token pasted into an issue: redacted in the card, a read, the pull request and the message', async () => {
     const body = `Steps: run greet. Debug: GITHUB_TOKEN=${PASTED_TOKEN} was set.`;
     const r = await run({
       issue: { title: 'Greeting is misspelled', body },
       steps: () => [
         (request) =>
           call('read', { resource: JSON.parse(request.messages[0]?.text ?? '').threads[0].source }),
-        call('github_search_issues', { query: 'greeting' }),
         call('workspace_edit_file', { path: 'greet.js', oldText: 'Helo,', newText: 'Hello,' }),
         call('workspace_exec', { command: 'git commit -qam "Fix the greeting"' }),
         call('github_push_branch', {}),
@@ -384,9 +372,6 @@ describe('constraint: a secret never reaches the model or a message (GitHub)', (
     });
     const results = toolResults(r.model.requests.at(-1));
     expect(results[0]?.text).toContain(`GITHUB_TOKEN=${REDACTED}`);
-    expect(JSON.parse(results[1]?.text ?? '').items[0].preview).toContain(
-      `GITHUB_TOKEN=${REDACTED}`,
-    );
     expect(handedToModel(r.model.requests)).not.toContain(PASTED_TOKEN);
     expect(r.gh.pull(REPO, 2)?.body).toBe(`Fixes #1. Reported with ${REDACTED}.`);
     expect(r.gh.comments(REPO, 1).map((c) => shown(c.body))).toEqual([

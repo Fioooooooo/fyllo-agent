@@ -28,7 +28,7 @@ export default definePlaybook({
 
   instructions: [
     'Read the issue and its comments. Restate the expected and the actual behaviour.',
-    'Look for duplicates with github_search_issues. If one exists, report `duplicate` with `duplicate_of`.',
+    'If it repeats an earlier issue, report `duplicate` with `duplicate_of`.',
     'Reproduce the bug with the smallest failing test, or a script if a test is impractical.',
     'If the expected behaviour is unclear, report `blocked` at `needs_decision` with one question.',
     'Fix the root cause, keep the change focused, and run the failing test and the related suite.',
@@ -38,7 +38,7 @@ export default definePlaybook({
   ].join('\n'),
 
   workspace: 'git', // brings the workspace_* tools
-  tools: ['github_push_branch', 'github_open_pr', 'github_update_pr', 'github_search_issues'],
+  tools: ['github_push_branch', 'github_open_pr'],
 
   initialStage: 'triage',
   stages: {

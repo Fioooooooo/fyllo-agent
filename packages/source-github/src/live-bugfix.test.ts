@@ -13,7 +13,7 @@
 //
 // Each run starts from a new branch `fyllo-live-<time>` holding a small app with a bug; the
 // repository's default branch is never written. The pull request stays open for inspection.
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createOpenAICompatible } from '@ai-sdk/openai-compatible';
@@ -29,7 +29,7 @@ import { cliSource, memoryStore } from '@fyllo-agent/testing';
 import { gitWorkspace } from '@fyllo-agent/workspace-git';
 import { expect, test } from 'vitest';
 import bugfix from './__tests__/bugfix-playbook.js';
-import { createClient, type GitHubAuth, type GitHubClient } from './client.js';
+import { createClient, type GitHubClient } from './client.js';
 import { githubSource } from './github-source.js';
 import type { GhPull } from './types.js';
 
@@ -42,31 +42,9 @@ const model = {
 const REPO = env.FYLLO_GITHUB_LIVE_REPO;
 const IMAGE = env.FYLLO_DOCKER_GIT_IMAGE;
 
-/** The agent's identity: the App, or a bot account's token; `undefined` when neither is set. */
-function auth(): GitHubAuth | undefined {
-  if (env.FYLLO_GITHUB_APP_CLIENT_ID && env.FYLLO_GITHUB_APP_KEY_FILE) {
-    return {
-      app: {
-        clientId: env.FYLLO_GITHUB_APP_CLIENT_ID,
-        privateKey: readFileSync(env.FYLLO_GITHUB_APP_KEY_FILE, 'utf8'),
-        installationId: Number(env.FYLLO_GITHUB_APP_INSTALLATION_ID),
-      },
-    };
-  }
-  if (env.FYLLO_GITHUB_BOT_TOKEN) return { token: env.FYLLO_GITHUB_BOT_TOKEN };
-  return undefined;
-}
+const TOKEN = env.FYLLO_GITHUB_BOT_TOKEN;
 
-const configured =
-  model.baseURL &&
-  model.apiKey &&
-  model.id &&
-  REPO &&
-  IMAGE &&
-  (env.FYLLO_GITHUB_BOT_TOKEN ||
-    (env.FYLLO_GITHUB_APP_CLIENT_ID &&
-      env.FYLLO_GITHUB_APP_KEY_FILE &&
-      env.FYLLO_GITHUB_APP_INSTALLATION_ID));
+const configured = model.baseURL && model.apiKey && model.id && REPO && IMAGE && TOKEN;
 
 /** The app with the bug, and the test that shows it. */
 const APP: Record<string, string> = {
@@ -116,21 +94,19 @@ test.skipIf(!configured)(
   'live: a real model fixes a bug in a container and opens a pull request on GitHub',
   async () => {
     const repo = REPO as string;
-    const identity = auth() as GitHubAuth;
+    const token = TOKEN as string;
     const base = `fyllo-live-${new Date().toISOString().replace(/[-:]/g, '').slice(0, 15).toLowerCase()}`;
     const setup = createClient({
-      auth: identity,
-      baseUrl: 'https://api.github.com',
+      token,
       fetch: globalThis.fetch,
       clock: () => new Date(),
-      writeIntervalMs: 1000,
     });
     await seedBranch(setup, repo, base);
     console.log(`base branch: https://github.com/${repo}/tree/${base}`);
 
     // The GitHub Source isn't started: the Trigger comes from the CLI, since the Source drops
     // what its own identity does on GitHub. Its client serves the tools and the credentials.
-    const github = githubSource({ repos: [repo], auth: identity });
+    const github = githubSource({ repos: [repo], token });
     const root = mkdtempSync(join(tmpdir(), 'fyllo-live-'));
     const ws = gitWorkspace({
       root,

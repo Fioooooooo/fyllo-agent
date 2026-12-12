@@ -25,9 +25,8 @@ test('the example playbook on GitHub Triggers: labelled issues in observe mode, 
   const gh = fakeGitHub({ clock });
   const github = githubSource({
     repos: [REPO],
-    auth: { token: 'test-token' },
+    token: 'test-token',
     fetch: gh.fetch,
-    baseUrl: gh.baseUrl,
     clock,
     pollIntervalMs: 3_600_000,
     agent: { mentions: ['@fyllo'] },
