@@ -1,7 +1,7 @@
 import type { Effect } from '../core/effects.js';
 import type { Disposable, ThreadRef, TicketId, TriggerId } from '../domain/common.js';
 import type { DispositionRecord } from '../domain/events.js';
-import type { Decision, DecisionKind, Ticket } from '../domain/ticket.js';
+import type { Decision, Ticket } from '../domain/ticket.js';
 import type { ToolCall } from '../domain/tool-call.js';
 import type { Thread, Trigger } from '../domain/trigger.js';
 

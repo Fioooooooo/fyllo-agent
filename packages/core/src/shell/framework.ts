@@ -22,7 +22,6 @@ import type {
   ToolGuard,
   ToolResult,
 } from '../spi/runtime.js';
-import type { SecretResolver } from '../spi/secrets.js';
 import type { Source } from '../spi/source.js';
 import type { DecisionQuery, KeyValue, Lease, Store, StoredEffect } from '../spi/store.js';
 import type { ToolDefinition } from '../spi/tools.js';
