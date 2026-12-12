@@ -185,7 +185,3 @@ test('a labelled issue becomes a pull request', async () => {
 - **What the model saw:** `model.requests[i].messages` holds the card, the Inputs and every tool result; `model.requests[i].system` the system prompt with the `# Workspace` section.
 - **Messages to people:** `gh.comments(repo, number)` shows them, each ending in the Source's hidden marker (`<!-- fyllo:message:<id> -->`).
 - **No Docker needed:** with `isolation: 'none'` the worker's commands run on the test machine, in the checkout, with a clean environment. Keep that for tests and trials.
-
-## Trying it by hand
-
-From the Fyllo repository, `pnpm demo` starts the echo playbook on your terminal with a scripted worker: type `!echo hello`, see the reply, type anything to finish the ticket.

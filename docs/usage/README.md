@@ -37,7 +37,6 @@ In reading order. Guides without a link are planned.
 | [Giving workers tools](giving-workers-tools.md) | Host-side tools: defining one, input schemas (Zod, ArkType, Valibot, `toolInput`), risk levels and `actions`, long results, the tool call ledger, secrets and redaction, workspaces (`@fyllo-agent/workspace-git` or your own), naming, testing |
 | [Choosing a model](choosing-a-model.md) | Configure `runtime-ai-sdk` for a provider or an internal gateway; caching; failures; testing without tokens |
 | [Testing your application](testing.md) | Scenario tests with `@fyllo-agent/testing`, without tokens |
-| [Installing a build](installing-a-build.md) | Install a pinned build of Fyllo from tarballs, without a registry; update it |
 | Running in production | Store, deployment, pause and stop, monitoring |
 
 ## API reference
