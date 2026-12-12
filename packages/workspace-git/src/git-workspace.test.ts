@@ -110,12 +110,7 @@ describe('prepare', () => {
     expect(existsSync(join(handle.cwd as string, 'src/app.js'))).toBe(true);
   });
 
-  test('refuses a URL with a password, and a base the repository lacks, as permanent', async () => {
-    const withPassword = setup({ repository: 'https://bot:s3cret-token@example.com/a/b.git' });
-    await expect(withPassword.ws.prepare(ticket('a'), signal())).rejects.toBeInstanceOf(
-      PermanentError,
-    );
-
+  test('a base the repository lacks is permanent', async () => {
     const { dir, remote } = setup();
     const noBase = gitWorkspace({
       root: join(dir, 'root-nobase'),
@@ -135,15 +130,6 @@ describe('release', () => {
     await ws.release(t, 'destroy');
     expect(existsSync(join(root, 'tickets', t.shortName))).toBe(false);
     expect(readdirSync(join(root, 'mirrors'))).toHaveLength(1);
-  });
-
-  test('destroy also removes directories a command made read-only', async () => {
-    const { ws, root } = setup();
-    const t = ticket('a');
-    const handle = await ws.prepare(t, signal());
-    sh('sh', ['-c', 'mkdir -p locked/in && touch locked/in/f && chmod -R a-w locked'], handle.cwd);
-    await ws.release(t, 'destroy');
-    expect(existsSync(join(root, 'tickets', t.shortName))).toBe(false);
   });
 
   test('keep keeps the work, commits included, for a person to look at', async () => {

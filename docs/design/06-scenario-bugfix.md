@@ -10,7 +10,7 @@ A tester opens a GitHub issue labelled `bug`. The system checks whether it is a 
 | Gate | Allowlist: QA and dev accounts are `explicit` when they mention the agent, `inferred` otherwise; `dependabot[bot]` is `inferred`; everyone else `none` |
 | Workspace | `git` from `@fyllo-agent/workspace-git`: a checkout (a clone of a host-side mirror) on branch `fyllo/<short-name>`; commands run on the host, in the checkout. No secrets. |
 | Host tools | `github_push_branch` (built on `GitWorkspace.push`, v0.26) and `github_open_pr`; see [The GitHub tools](#the-github-tools). People are answered with `report` and `ack`, not a comment tool (v0.27). |
-| Workspace tools | `workspace_list_files`, `workspace_read_file`, `workspace_search`, `workspace_write_file`, `workspace_edit_file`, `workspace_exec` (in the checkout; `git push`, `ssh`, `kubectl`, cloud CLIs blocked) |
+| Workspace tools | `workspace_read_file`, `workspace_search`, `workspace_write_file`, `workspace_edit_file`, `workspace_exec` (in the checkout; no credentials, so it can't push) |
 
 ## Threads and triggers
 
@@ -45,7 +45,7 @@ Checked against GitHub's REST API documentation on 2026-12-03 (API version `2026
 - **Actor:** `{ id: login, kind: 'bot' | 'human', name: login }`, `bot` when GitHub's `user.type` is `Bot`. Gate allowlists list logins.
 - **The agent's own identity** is recognized by GitHub user id, not login (not every bot login ends in `[bot]`). It is resolved on start with `GET /user`. Its Triggers are dropped (Source rule 2).
 - **`addressed: 'mention'`** when the text mentions one of the agent's handles (default `@<login>`; configurable).
-- **Cursor:** per repository in `ctx.state`: `baseline` (the first start; nothing created before it becomes a Trigger) and `cursor` (the newest `updated_at` seen). A poll lists issues with `state=all&sort=updated&direction=asc&since=<cursor − 2 min>`, then per changed issue its comments (`since`) and its events. The first page carries an ETag, so an idle poll costs no rate limit (a `304` is free when authorized). Overlap and refetches are harmless: Trigger ids dedup.
+- **Cursor:** per repository in `ctx.state`: `baseline` (the first start; nothing created before it becomes a Trigger) and `cursor` (the newest `updated_at` seen). A poll lists issues with `state=all&sort=updated&direction=asc&since=<cursor − 2 min>`, then per changed issue its comments (`since`) and its events. Overlap and refetches are harmless: Trigger ids dedup.
 - **Order:** per issue, `issue.opened` first, then comments and events by `created_at`.
 - **Sending:** one comment per message, with a hidden marker `<!-- fyllo:message:<id> -->`. Before posting, the Source looks for a comment by the agent with that marker, so a retry after a crash never posts twice (GitHub keeps HTML comments in the body). `404`/`410`: `gone`. `401`, `422`, and a `403` that isn't a rate limit: permanent. `429`, a rate-limited `403`, `5xx` and network errors: retry.
 - **Rate limits:** requests run one at a time. On a rate limit the Source waits for `retry-after`, else for `x-ratelimit-reset`, else at least a minute.

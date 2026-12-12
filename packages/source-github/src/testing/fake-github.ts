@@ -1,5 +1,5 @@
 // An in-memory GitHub REST API for tests: the endpoints `githubSource` uses, served through a
-// `fetch` function. Pagination (`link`), ETags, auth and injected failures behave like GitHub's.
+// `fetch` function. Pagination (`link`), auth and injected failures behave like GitHub's.
 import type { GhComment, GhIssue, GhIssueEvent, GhPull, GhUser } from '../types.js';
 
 export interface FakeGitHubOptions {
@@ -425,7 +425,7 @@ export function fakeGitHub(options: FakeGitHubOptions = {}): FakeGitHub {
     };
   }
 
-  function page<T>(u: URL, list: T[], headers: Headers): Response {
+  function page<T>(u: URL, list: T[], _headers: Headers): Response {
     const perPage = Math.min(maxPerPage, Number(u.searchParams.get('per_page') ?? 30));
     const pageNo = Number(u.searchParams.get('page') ?? 1);
     const items = list.slice((pageNo - 1) * perPage, pageNo * perPage);
@@ -436,12 +436,9 @@ export function fakeGitHub(options: FakeGitHubOptions = {}): FakeGitHub {
       extra.link = `<${next}>; rel="next"`;
     }
     const text = JSON.stringify(items);
-    const etag = `"${hash(`${u}\u0000${text}`)}"`;
-    if (headers.get('if-none-match') === etag)
-      return new Response(null, { status: 304, headers: { etag } });
     return new Response(text, {
       status: 200,
-      headers: { 'content-type': 'application/json', etag, ...extra },
+      headers: { 'content-type': 'application/json', ...extra },
     });
   }
 
@@ -462,13 +459,4 @@ function json(status: number, body: unknown, headers: Record<string, string> = {
 
 function cmp(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0;
-}
-
-function hash(text: string): string {
-  let h = 2166136261;
-  for (let i = 0; i < text.length; i++) {
-    h ^= text.charCodeAt(i);
-    h = Math.imul(h, 16777619);
-  }
-  return (h >>> 0).toString(16);
 }

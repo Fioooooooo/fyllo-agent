@@ -1,10 +1,8 @@
-import { mkdir, readdir, readlink, stat } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import type { ToolContext, ToolDefinition, ToolResult } from '@fyllo-agent/core';
-import { blockedBy } from './blocked.js';
 import type { ExecResult, ExecRun } from './exec.js';
 import { objectInput } from './input.js';
-import { locate, openInside, PathRefused } from './paths.js';
 
 /** A ticket's checkout and the home directory its commands get. */
 export interface Checkout {
@@ -16,19 +14,11 @@ export interface Checkout {
 export interface ToolsEnv {
   /** The checkout of the calling ticket, from `ctx.workspace`; throws when there is none. */
   checkout(ctx: ToolContext): Checkout;
-  /** Runs `sh -c command` where the ticket's commands run, in the checkout. */
+  /** Runs `sh -c command` in the checkout. */
   run(checkout: Checkout, command: string, run: ExecRun): Promise<ExecResult>;
-  blockedCommands: readonly string[];
 }
 
-/** Directories `workspace_list_files` names but doesn't list, and search skips. */
-const NOT_LISTED = new Set(['.git', 'node_modules']);
-const LIST_MAX = 1000;
-const READ_MAX_BYTES = 1_000_000;
-const SEARCH_MAX_LINES = 200;
-const SEARCH_LINE_MAX = 300;
 const SEARCH_TIMEOUT_MS = 30_000;
-const SEARCH_OUTPUT_MAX = 2_000_000;
 export const EXEC_DEFAULT_TIMEOUT_S = 120;
 export const EXEC_MAX_TIMEOUT_S = 600;
 /** The end of a command's output the model gets first, inside the framework's inline limit. */
@@ -38,29 +28,7 @@ export const EXEC_OUTPUT_MAX = 200_000;
 
 /** The tools `gitWorkspace` brings; each acts on the calling ticket's checkout. */
 export function workspaceTools(env: ToolsEnv): ToolDefinition[] {
-  const listFiles: ToolDefinition<{ dir?: string }> = {
-    name: 'workspace_list_files',
-    description: `List the files in the checkout, or under a directory of it, recursively. .git and node_modules are named but not listed; at most ${LIST_MAX} entries.`,
-    input: objectInput({
-      dir: {
-        type: 'string',
-        description: 'A directory relative to the checkout, e.g. src. Default: all of it.',
-        path: true,
-      },
-    }),
-    risk: 'read',
-    invoke: guarded(async ({ dir }, ctx) => {
-      const { repo } = env.checkout(ctx);
-      const at = await locate(repo, dir ?? '.');
-      if (!(await stat(at.abs)).isDirectory())
-        return fail(`'${at.rel}' is a file, not a directory.`);
-      const out: string[] = [];
-      const complete = await walk(at.abs, at.rel === '.' ? '' : at.rel, out);
-      if (out.length === 0) return { text: '(no files)' };
-      if (!complete) out.push(`… more files; list a directory to see them.`);
-      return { text: out.join('\n') };
-    }),
-  };
+  const fileIn = (ctx: ToolContext, path: string) => join(env.checkout(ctx).repo, path);
 
   const readFileTool: ToolDefinition<{ path: string }> = {
     name: 'workspace_read_file',
@@ -70,26 +38,13 @@ export function workspaceTools(env: ToolsEnv): ToolDefinition[] {
         type: 'string',
         description: 'Relative to the checkout, e.g. src/app.ts.',
         required: true,
-        path: true,
       },
     }),
     risk: 'read',
-    invoke: guarded(async ({ path }, ctx) => {
-      const at = await locate(env.checkout(ctx).repo, path);
-      const info = await stat(at.abs);
-      if (info.isDirectory()) return fail(`'${at.rel}' is a directory; use workspace_list_files.`);
-      if (info.size > READ_MAX_BYTES) {
-        return fail(
-          `'${at.rel}' has ${info.size} bytes, more than ${READ_MAX_BYTES}; use workspace_search, or a command such as sed -n.`,
-        );
-      }
-      const file = await openInside(at, 'read');
-      const bytes = await file.readFile().finally(() => file.close());
-      if (bytes.subarray(0, 8000).includes(0))
-        return fail(`'${at.rel}' is a binary file (${info.size} bytes).`);
-      const text = bytes.toString('utf8');
+    async invoke({ path }, ctx) {
+      const text = await readFile(fileIn(ctx, path), 'utf8');
       return { text: text === '' ? '(empty file)' : text };
-    }),
+    },
   };
 
   const search: ToolDefinition<{
@@ -99,53 +54,36 @@ export function workspaceTools(env: ToolsEnv): ToolDefinition[] {
     ignoreCase?: boolean;
   }> = {
     name: 'workspace_search',
-    description: `Search the checkout's text files for a pattern (an extended regular expression, as grep -E takes it). Returns path:line:text, at most ${SEARCH_MAX_LINES} lines. Skips .git and node_modules.`,
+    description:
+      "Search the checkout's text files for a pattern (an extended regular expression, as grep -E takes it). Returns path:line:text. Skips .git and node_modules.",
     input: objectInput({
       pattern: {
         type: 'string',
         description: 'An extended regular expression, e.g. handleLogin|login_handler.',
         required: true,
-        nonEmpty: true,
       },
       dir: {
         type: 'string',
         description: 'Search only under this directory, relative to the checkout.',
-        path: true,
       },
       glob: { type: 'string', description: 'Search only files whose name matches, e.g. *.ts.' },
       ignoreCase: { type: 'boolean', description: 'Match regardless of case.' },
     }),
     risk: 'read',
-    invoke: guarded(async ({ pattern, dir, glob, ignoreCase }, ctx) => {
-      const { repo } = env.checkout(ctx);
-      const at = await locate(repo, dir ?? '.');
-      const args = ['-rnIEs', '--color=never'];
-      for (const d of NOT_LISTED) args.push(`--exclude-dir=${d}`);
+    async invoke({ pattern, dir, glob, ignoreCase }, ctx) {
+      const args = ['-rnIE', '--color=never', '--exclude-dir=.git', '--exclude-dir=node_modules'];
       if (ignoreCase) args.push('-i');
       if (glob) args.push(`--include=${glob}`);
-      args.push('-e', pattern, '--', at.rel);
-      const r = await env.run(
-        env.checkout(ctx),
-        `LC_ALL=C.UTF-8 grep ${args.map(quote).join(' ')} 2>&1`,
-        { timeoutMs: SEARCH_TIMEOUT_MS, signal: ctx.signal, maxChars: SEARCH_OUTPUT_MAX },
-      );
-      if (r.stopped === 'timeout')
-        return fail('The search took too long; narrow the pattern, dir or glob.');
-      if (r.stopped) return fail('The search was interrupted.');
-      if (r.exitCode === 1) return { text: 'No matches.' };
-      if (r.exitCode !== 0)
-        return fail(`Search failed: ${r.output.trim() || `grep exited with ${r.exitCode}`}`);
-      const truncated = r.totalChars > r.output.length;
-      const lines = r.output.split('\n').filter((l) => l !== '');
-      const shown = lines.slice(0, SEARCH_MAX_LINES).map((l) => {
-        const line = l.startsWith('./') ? l.slice(2) : l;
-        return line.length > SEARCH_LINE_MAX ? `${line.slice(0, SEARCH_LINE_MAX)} …` : line;
+      args.push('-e', pattern, '--', dir ?? '.');
+      const r = await env.run(env.checkout(ctx), `grep ${args.map(quote).join(' ')} 2>&1`, {
+        timeoutMs: SEARCH_TIMEOUT_MS,
+        signal: ctx.signal,
+        maxChars: EXEC_OUTPUT_MAX,
       });
-      if (lines.length > SEARCH_MAX_LINES || truncated) {
-        shown.push(`… more matches; narrow the pattern, dir or glob.`);
-      }
-      return { text: shown.join('\n') };
-    }),
+      if (r.exitCode === 1) return { text: 'No matches.' };
+      if (r.exitCode !== 0) return fail(`Search failed: ${r.output.trim()}`);
+      return { text: r.output.replaceAll(/^\.\//gm, '').trimEnd() };
+    },
   };
 
   const writeFileTool: ToolDefinition<{ path: string; content: string }> = {
@@ -157,25 +95,16 @@ export function workspaceTools(env: ToolsEnv): ToolDefinition[] {
         type: 'string',
         description: 'Relative to the checkout, e.g. src/app.ts.',
         required: true,
-        path: true,
       },
       content: { type: 'string', description: 'The whole new content.', required: true },
     }),
     risk: 'draft',
-    invoke: guarded(async ({ path, content }, ctx) => {
-      const at = await locate(env.checkout(ctx).repo, path, true);
-      if (at.rel === '.') return fail('Name a file, not the checkout.');
-      if (await isDirectory(at.abs)) return fail(`'${at.rel}' is a directory.`);
-      await mkdir(dirname(at.abs), { recursive: true });
-      const file = await openInside(at, 'write');
-      try {
-        await file.truncate(0);
-        await file.writeFile(content);
-      } finally {
-        await file.close();
-      }
-      return { text: `Wrote ${at.rel} (${content.length} chars).` };
-    }),
+    async invoke({ path, content }, ctx) {
+      const file = fileIn(ctx, path);
+      await mkdir(dirname(file), { recursive: true });
+      await writeFile(file, content);
+      return { text: `Wrote ${path} (${content.length} chars).` };
+    },
   };
 
   const editFile: ToolDefinition<{
@@ -192,14 +121,8 @@ export function workspaceTools(env: ToolsEnv): ToolDefinition[] {
         type: 'string',
         description: 'Relative to the checkout, e.g. src/app.ts.',
         required: true,
-        path: true,
       },
-      oldText: {
-        type: 'string',
-        description: 'The exact text to replace.',
-        required: true,
-        nonEmpty: true,
-      },
+      oldText: { type: 'string', description: 'The exact text to replace.', required: true },
       newText: {
         type: 'string',
         description: 'What to put in its place; empty deletes it.',
@@ -208,43 +131,23 @@ export function workspaceTools(env: ToolsEnv): ToolDefinition[] {
       all: { type: 'boolean', description: 'Replace every occurrence, not just one.' },
     }),
     risk: 'draft',
-    invoke: guarded(async ({ path, oldText, newText, all }, ctx) => {
-      const at = await locate(env.checkout(ctx).repo, path, true);
-      let file: Awaited<ReturnType<typeof openInside>>;
-      try {
-        file = await openInside(at, 'edit');
-      } catch (e) {
-        if ((e as NodeJS.ErrnoException).code === 'ENOENT') return fail(`No file '${at.rel}'.`);
-        throw e;
-      }
-      let text: string;
-      try {
-        text = await file.readFile('utf8');
-      } catch (e) {
-        await file.close();
-        throw e;
-      }
-      const parts = text.split(oldText);
+    async invoke({ path, oldText, newText, all }, ctx) {
+      const file = fileIn(ctx, path);
+      const parts = (await readFile(file, 'utf8')).split(oldText);
       const count = parts.length - 1;
-      if (count === 0 || (count > 1 && !all)) await file.close();
       if (count === 0) {
         return fail(
-          `oldText was not found in ${at.rel}. Read the file and copy the text exactly, with its whitespace.`,
+          `oldText was not found in ${path}. Read the file and copy the text exactly, with its whitespace.`,
         );
       }
       if (count > 1 && !all) {
         return fail(
-          `oldText occurs ${count} times in ${at.rel}. Include more surrounding text to make it unique, or set all.`,
+          `oldText occurs ${count} times in ${path}. Include more surrounding text to make it unique, or set all.`,
         );
       }
-      try {
-        await file.truncate(0);
-        await file.write(parts.join(newText), 0);
-      } finally {
-        await file.close();
-      }
-      return { text: `Edited ${at.rel}: replaced ${count} occurrence${count === 1 ? '' : 's'}.` };
-    }),
+      await writeFile(file, parts.join(newText));
+      return { text: `Edited ${path}: replaced ${count} occurrence${count === 1 ? '' : 's'}.` };
+    },
   };
 
   const exec: ToolDefinition<{ command: string; timeoutSeconds?: number }> = {
@@ -252,31 +155,19 @@ export function workspaceTools(env: ToolsEnv): ToolDefinition[] {
     description:
       `Run a shell command (sh -c) in the checkout: build, test, run scripts, git (commit, diff, log). ` +
       `Time limit ${EXEC_DEFAULT_TIMEOUT_S} s unless you set timeoutSeconds (at most ${EXEC_MAX_TIMEOUT_S}). ` +
-      `The result starts with the exit code and the end of the output. The workspace has no credentials; pushing and remote commands are refused.`,
+      `The result starts with the exit code and the end of the output. The workspace has no credentials: a host tool pushes the branch.`,
     input: objectInput({
       command: {
         type: 'string',
         description: 'The command line, e.g. npm test -- login.',
         required: true,
-        nonEmpty: true,
       },
-      timeoutSeconds: {
-        type: 'integer',
-        description: 'The time limit in seconds.',
-        minimum: 1,
-        maximum: EXEC_MAX_TIMEOUT_S,
-      },
+      timeoutSeconds: { type: 'integer', description: 'The time limit in seconds.' },
     }),
     risk: 'draft',
-    invoke: guarded(async ({ command, timeoutSeconds }, ctx) => {
-      const blocked = blockedBy(command, env.blockedCommands);
-      if (blocked) {
-        return fail(
-          `Refused: '${blocked}' is blocked in this workspace. It has no credentials for it; pushing is done by a host tool, not from a command.`,
-        );
-      }
+    async invoke({ command, timeoutSeconds }, ctx) {
       const checkout = env.checkout(ctx);
-      const limit = timeoutSeconds ?? EXEC_DEFAULT_TIMEOUT_S;
+      const limit = Math.min(timeoutSeconds ?? EXEC_DEFAULT_TIMEOUT_S, EXEC_MAX_TIMEOUT_S);
       const r = await env.run(checkout, command, {
         timeoutMs: limit * 1000,
         signal: ctx.signal,
@@ -307,24 +198,10 @@ export function workspaceTools(env: ToolsEnv): ToolDefinition[] {
           `--- the whole output ---\n${r.output}`;
       }
       return { text, data, ...(r.stopped ? { isError: true } : {}) };
-    }),
+    },
   };
 
-  return [listFiles, readFileTool, search, writeFileTool, editFile, exec];
-}
-
-/** A refused path is a tool error the model can act on, not a failure. */
-function guarded<A>(
-  invoke: (args: A, ctx: ToolContext) => Promise<ToolResult>,
-): (args: A, ctx: ToolContext) => Promise<ToolResult> {
-  return async (args, ctx) => {
-    try {
-      return await invoke(args, ctx);
-    } catch (e) {
-      if (e instanceof PathRefused) return fail(e.message);
-      throw e;
-    }
-  };
+  return [readFileTool, search, writeFileTool, editFile, exec];
 }
 
 function fail(text: string): ToolResult {
@@ -333,31 +210,6 @@ function fail(text: string): ToolResult {
 
 function seconds(ms: number): string {
   return `${(ms / 1000).toFixed(1)} s`;
-}
-
-async function isDirectory(path: string): Promise<boolean> {
-  try {
-    return (await stat(path)).isDirectory();
-  } catch {
-    return false;
-  }
-}
-
-/** Lists `abs` into `out`; `false` when it stopped at the limit. Doesn't follow symlinks. */
-async function walk(abs: string, rel: string, out: string[]): Promise<boolean> {
-  const entries = (await readdir(abs, { withFileTypes: true })).sort((a, b) =>
-    a.name < b.name ? -1 : 1,
-  );
-  for (const e of entries) {
-    if (out.length >= LIST_MAX) return false;
-    const path = rel ? `${rel}/${e.name}` : e.name;
-    if (e.isSymbolicLink()) out.push(`${path} -> ${await readlink(join(abs, e.name))}`);
-    else if (e.isDirectory()) {
-      if (NOT_LISTED.has(e.name)) out.push(`${path}/ (not listed)`);
-      else if (!(await walk(join(abs, e.name), path, out))) return false;
-    } else out.push(path);
-  }
-  return true;
 }
 
 /** A word for `sh`, quoted so nothing in it is special. */

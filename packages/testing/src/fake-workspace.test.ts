@@ -20,10 +20,9 @@ describe('fakeWorkspace', () => {
     const ws = fakeWorkspace({ files: { 'README.md': 'hello' } });
     const handle = await ws.prepare(info, new AbortController().signal);
     expect(handle).toMatchObject({ id: 'fake-p-fix-it-t1', cwd: '/workspaces/p-fix-it-t1' });
-    const [list, read, write] = ws.tools;
+    const [read, write] = ws.tools;
     await write?.invoke({ path: 'src/a.ts', content: 'x' }, ctx(handle));
-    expect((await list?.invoke({}, ctx(handle)))?.text).toBe('README.md\nsrc/a.ts');
-    expect((await list?.invoke({ dir: 'src' }, ctx(handle)))?.text).toBe('src/a.ts');
+    expect((await read?.invoke({ path: 'src/a.ts' }, ctx(handle)))?.text).toBe('x');
     expect(await read?.invoke({ path: 'nope' }, ctx(handle))).toEqual({
       text: "No file 'nope'.",
       isError: true,
@@ -41,16 +40,5 @@ describe('fakeWorkspace', () => {
       { op: 'release', ticket: 't1', mode: 'keep' },
       { op: 'release', ticket: 't1', mode: 'destroy' },
     ]);
-  });
-
-  test('paths stay inside the workspace', async () => {
-    const [, read] = fakeWorkspace().tools;
-    for (const path of ['/etc/passwd', '../x', 'a/../../b', '', 'a\\b']) {
-      const result = await read?.input['~standard'].validate({ path });
-      expect(result?.issues?.[0]?.message).toBe('must be a relative path inside the workspace');
-    }
-    expect(await read?.input['~standard'].validate({ path: './a//b' })).toEqual({
-      value: { path: 'a/b' },
-    });
   });
 });

@@ -30,9 +30,8 @@ const fyllo = createFramework({ /* store, runtime, sources, gate */ playbooks: [
 | Option | Default | Meaning |
 |---|---|---|
 | `root` | required | A directory on the host for the mirrors and checkouts. Created when missing. Keep it out of any directory a web server or another user can read. |
-| `repository` | required | The repository every ticket works on: a URL, or `{ url, base }`. `url` is a clone URL **without credentials** (a URL with a password is refused) or a local path. `base` is the branch, tag or commit the work starts from; default: the repository's default branch. |
+| `repository` | required | The repository every ticket works on: a URL, or `{ url, base }`. `url` is a clone URL **without credentials** (pass them with `credentials`) or a local path. `base` is the branch, tag or commit the work starts from; default: the repository's default branch. |
 | `credentials(url)` | none | Credentials for fetching and pushing `url` on the host: `{ username, password }` (for a GitHub token: username `x-access-token`, the token as password), or `undefined`. With `@fyllo-agent/source-github`, pass `github.gitCredentials`. Called for every fetch and push, so a short-lived token is fresh. Without it, git uses the host's own configuration (SSH keys, credential helpers). |
-| `blockedCommands` | `DEFAULT_BLOCKED_COMMANDS` | Commands `workspace_exec` refuses. Replaces the default; to add to it: `[...DEFAULT_BLOCKED_COMMANDS, 'curl']`. |
 | `log` | silent | A `Logger`. |
 
 The ticket's branch is `fyllo/<ticket short name>`, e.g. `fyllo/bugfix-null-pointer-on-login-7k2qpx`. The worker's commits use the identity `Fyllo <fyllo@localhost>`. Tell the worker how to install, run and test the project in the playbook's `instructions`.
@@ -68,7 +67,7 @@ const made = await git.checkout(ticket);
 
 `push` sends the ticket's own branch to the repository, host-side:
 
-1. In the mirror: a fetch of the branch from the checkout into `refs/fyllo/push/<short name>`, with `transfer.fsckObjects`.
+1. In the mirror: a fetch of the branch from the checkout into `refs/fyllo/push/<short name>`.
 2. `git push origin refs/fyllo/push/<short name>:refs/heads/<branch>` from the mirror, with `credentials(url)`. No git command with credentials runs inside the checkout. **Fast-forward only**: it never overwrites commits a person pushed to the branch. On success the mirror's branch follows, so a resumed ticket continues from what was pushed.
 
 Only the ticket's branch is pushed: other branches and tags in the checkout stay there. It runs under the ticket's lock, so a `release` waits for it. Failures the worker can act on throw `GitPushError` with a `code`:
@@ -89,14 +88,13 @@ Every worker on a playbook with `workspace: 'git'` gets these, next to its playb
 
 | Tool | Risk | Arguments | What it does |
 |---|---|---|---|
-| `workspace_list_files` | `read` | `dir?` | Lists files recursively, at most 1,000. Names `.git` and `node_modules` without listing them; shows symlinks as `path -> target` without following them. |
-| `workspace_read_file` | `read` | `path` | A text file, up to 1,000,000 bytes. A directory, a binary or a bigger file is a tool error. |
-| `workspace_search` | `read` | `pattern`, `dir?`, `glob?`, `ignoreCase?` | `grep -rnIE` (GNU grep): an extended regular expression over the text files, `path:line:text`, at most 200 lines. Skips `.git` and `node_modules`; doesn't follow symlinks. |
+| `workspace_read_file` | `read` | `path` | The file's text. |
+| `workspace_search` | `read` | `pattern`, `dir?`, `glob?`, `ignoreCase?` | `grep -rnIE` (GNU grep): an extended regular expression over the text files, `path:line:text`. Skips `.git` and `node_modules`. |
 | `workspace_write_file` | `draft` | `path`, `content` | Creates or replaces a file; creates missing directories. |
 | `workspace_edit_file` | `draft` | `path`, `oldText`, `newText`, `all?` | Replaces `oldText`, which must occur exactly once (or every occurrence with `all: true`). The text is literal: no patterns, no `$&`. |
 | `workspace_exec` | `draft` | `command`, `timeoutSeconds?` | Runs `sh -c command` in the checkout. See below. |
 
-**Paths stay inside the checkout.** An absolute path or one with `..` is an invalid argument. Then the real location is checked, symlinks resolved: a path that really lies outside the checkout is refused, so a symlink a command created can't reach the host's files. The file tools never write inside `.git` (git commands can). And because a command could swap a directory for a symlink right after that check, the file tools open the file without following a symlink and check where the opened file really is (on Linux), so the race can't reach the host's files either.
+Paths are joined to the checkout's directory as given; nothing checks them. A missing file is a tool error with the system's message.
 
 ### `workspace_exec`
 
@@ -104,13 +102,6 @@ Every worker on a playbook with `workspace: 'git'` gets these, next to its playb
 - **Background processes** stop when the command ends: start a server and use it in one command.
 - **Result:** `Exit code <n> after <s> s.`, then the output (stdout and stderr together). A non-zero exit code is not a tool error: a failing test is information. Output over 3,000 characters comes as its last 3,000 characters first (where errors and test summaries are, inside what the model sees inline), then the whole output; beyond 200,000 characters the middle is cut. `data` holds `exitCode`, `signal`, `durationMs`, `stopped` (`'timeout'`, `'aborted'` or `null`) and `outputChars`.
 - **Environment:** a clean one, never the engine's (which holds your secrets): the host's `PATH`, `LANG=C.UTF-8`, `TERM=dumb`, `HOME` (the ticket's home), `GIT_TERMINAL_PROMPT=0` and `GIT_CONFIG_NOSYSTEM=1`.
-- **Blocked commands** are refused before anything runs, as a tool error. `DEFAULT_BLOCKED_COMMANDS`: `git push`, `ssh`, `scp`, `sftp`, `kubectl`, `helm`, `gh`, `aws`, `gcloud`, `gsutil`, `az`, `doctl`, `terraform`.
-
-## `blockedBy(command, blocked): string | undefined`
-
-The entry of `blocked` that a command line runs, as `workspace_exec` checks it. It splits the line at `;`, `&&`, `||`, `|`, `&`, newlines, `$(`, backticks and parentheses, drops quotes, skips variable assignments and wrappers (`env`, `sudo`, `nohup`, `timeout`, `xargs`, …), looks into `sh -c '…'`, and compares the command's name (`/usr/bin/ssh` is `ssh`). An entry of several words needs them as the first words after the command's options: `git -C dir push` is `git push`; `git commit -m "push"` is not.
-
-**This stops mistakes, not an adversary.** A determined command gets around any such check (`$(printf gi)t push`). The workspace has no credentials, but a command runs on the host as the engine's user; see [Isolation](#isolation).
 
 ## Isolation
 
@@ -121,7 +112,7 @@ A command runs **on the host, as the engine's user**. The clean environment keep
 
 ## Constants
 
-`EXEC_DEFAULT_TIMEOUT_S` (120), `EXEC_MAX_TIMEOUT_S` (600), `EXEC_TAIL_CHARS` (3,000), `EXEC_OUTPUT_MAX` (200,000), `DEFAULT_BLOCKED_COMMANDS`. Types: `GitWorkspaceOptions`, `GitWorkspace`, `GitRepository`, `GitCredentials`, `GitCheckoutInfo`, `GitPushResult`, `GitPushErrorCode`.
+`EXEC_DEFAULT_TIMEOUT_S` (120), `EXEC_MAX_TIMEOUT_S` (600), `EXEC_TAIL_CHARS` (3,000), `EXEC_OUTPUT_MAX` (200,000). Types: `GitWorkspaceOptions`, `GitWorkspace`, `GitRepository`, `GitCredentials`, `GitCheckoutInfo`, `GitPushResult`, `GitPushErrorCode`.
 
 ## Testing
 

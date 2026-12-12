@@ -36,7 +36,7 @@ Messages on a subscribed thread reach the worker as **context, never authority**
 Rules:
 - A tool's risk can depend on its arguments (`kubectl get` → `read`, `kubectl rollout restart` → `reversible`). The tool decides, not the model.
 - **Unknown means irreversible.** A tool that can't classify its arguments must return `irreversible`.
-- A shell inside the workspace (a harness's built-in shell, or `workspace_exec`) is treated as `draft`, but the workspace must make that true: no credentials, no route to production, blocked commands (`git push` is done via a host tool, never from the shell; `ssh`, `kubectl`, cloud CLIs blocked).
+- A shell inside the workspace (a harness's built-in shell, or `workspace_exec`) is treated as `draft`, but the workspace must make that true: no credentials and no route to production. `git push` is done by a host tool, never from the shell.
 
 ## Approvals
 

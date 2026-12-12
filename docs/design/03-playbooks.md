@@ -176,7 +176,7 @@ Every host-side tool has a risk level ([02](02-spi.md), [05](05-safety.md)). Whe
 
 The framework executes the approved call itself, rather than letting the worker call again, so that **what runs is exactly what was approved**. The worker keeps working while approval is pending. It can investigate further, but it can't take the action.
 
-Built-in runtime tools (shell, file edit) are guarded too, and so are a workspace's tools: `workspace_exec` refuses the workspace's `blockedCommands` ([02](02-spi.md#workspace), [05](05-safety.md)).
+A workspace's tools are guarded like any other tool ([02](02-spi.md#workspace)).
 
 **Decision (v0.17):** without `actions`, a playbook gets `read: 'auto', draft: 'auto', reversible: 'deny', irreversible: 'deny'`: it may create what a person reviews, and nothing that changes live state. `approve` needs the Approval lifecycle (M7 in [08](08-roadmap.md)); until then a playbook that uses it is refused at startup.
 

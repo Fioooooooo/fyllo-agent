@@ -91,7 +91,6 @@ test('a worker fixes a bug in its checkout; the checkout is destroyed when done'
   const ticket = store.snapshot().tickets[0] as Ticket;
   const first = model.requests[0];
   expect(first?.tools.map((t) => t.name).filter((n) => n.startsWith('workspace_'))).toEqual([
-    'workspace_list_files',
     'workspace_read_file',
     'workspace_search',
     'workspace_write_file',

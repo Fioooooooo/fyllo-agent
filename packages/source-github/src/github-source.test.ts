@@ -63,7 +63,7 @@ function setup(
 }
 
 const ids = (ts: TriggerInput[]) => ts.map((t) => `${t.kind} ${t.id}`);
-const listCalls = (gh: FakeGitHub) =>
+const _listCalls = (gh: FakeGitHub) =>
   gh.requests.filter((r) => r.path === `/repos/${REPO}/issues`).length;
 
 describe('githubSource: polling', () => {
@@ -110,22 +110,6 @@ describe('githubSource: polling', () => {
     await source.sync();
     expect(received.slice(6).map((t) => t.kind)).toEqual(['issue.comment']);
     expect(new Set(received.map((t) => t.id)).size).toBe(received.length);
-    await source.stop();
-  });
-
-  test('an idle poll is one conditional request answered 304', async () => {
-    const { gh, source, ctx, clock } = setup();
-    await source.start(ctx);
-    clock.advance(10);
-    gh.openIssue(REPO, { title: 'A bug' });
-    await source.sync(); // moves the cursor
-    await source.sync(); // same listing again: remembers its ETag
-    const before = gh.requests.length;
-    await source.sync();
-    expect(gh.requests.slice(before).map((r) => `${r.method} ${r.path}`)).toEqual([
-      `GET /repos/${REPO}/issues`,
-    ]);
-    expect(listCalls(gh)).toBeGreaterThan(1);
     await source.stop();
   });
 

@@ -98,8 +98,6 @@ export function githubSource(options: GitHubSourceOptions): GitHubSource {
   let stopped = true;
   /** Work runs one piece at a time: polls and nudges never overlap. */
   let work: Promise<unknown> = Promise.resolve();
-  /** Per repository: the ETag of the last fully processed listing, and the `since` it was for. */
-  const etags = new Map<string, { since: string; etag: string }>();
 
   function serial<T>(fn: () => Promise<T>): Promise<T> {
     const result = work.then(fn);
@@ -196,13 +194,7 @@ export function githubSource(options: GitHubSourceOptions): GitHubSource {
       since: since.toISOString(),
       per_page: 100,
     };
-    const known = etags.get(repo);
-    const etag = known?.since === since.toISOString() ? known.etag : undefined;
-    const first = await client.request<GhIssue[]>('GET', path, {
-      query,
-      ...(etag ? { etag } : {}),
-    });
-    if (first.status === 304) return; // nothing changed, and free of rate limit
+    const first = await client.request<GhIssue[]>('GET', path, { query });
     const issues = [...(first.data ?? [])];
     if (first.next) issues.push(...(await client.paginate<GhIssue>(first.next)));
 
@@ -215,11 +207,6 @@ export function githubSource(options: GitHubSourceOptions): GitHubSource {
     }
     if (cursor > state.cursor) {
       await (ctx as SourceContext).state.set(`repo/${repo}`, { ...state, cursor });
-    }
-    // Only now: a 304 must never hide issues that a failed poll didn't finish.
-    etags.delete(repo);
-    if (first.etag && cursor.getTime() === state.cursor.getTime()) {
-      etags.set(repo, { since: since.toISOString(), etag: first.etag });
     }
   }
 

@@ -187,7 +187,7 @@ ws.files(ticketId);  // { 'src/app.ts': '…' }, or undefined once destroyed (or
 ws.state(ticketId);  // 'prepared' | 'kept' | undefined
 ```
 
-Its tools, with the names and risk levels of `@fyllo-agent/workspace-git`'s file tools: `workspace_list_files` (`{ dir? }`, `read`), `workspace_read_file` (`{ path }`, `read`; a missing file is a tool error) and `workspace_write_file` (`{ path, content }`, `draft`). Paths are relative; an absolute path or one with `..` is invalid. The handle is `{ id: '<kind>-<shortName>', cwd: '/workspaces/<shortName>', env: {}, describe }`. `release(…, 'destroy')` removes the files; `'keep'` keeps them, and a later `prepare` returns them.
+Its tools, with the names and risk levels of `@fyllo-agent/workspace-git`'s file tools: `workspace_read_file` (`{ path }`, `read`; a missing file is a tool error) and `workspace_write_file` (`{ path, content }`, `draft`). The handle is `{ id: '<kind>-<shortName>', cwd: '/workspaces/<shortName>', env: {}, describe }`. `release(…, 'destroy')` removes the files; `'keep'` keeps them, and a later `prepare` returns them.
 
 ## `toolContext(overrides?): ToolContext` and `TEST_TICKET`
 

@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto';
-import { chmod, mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
 import {
   type Logger,
@@ -11,7 +11,6 @@ import {
   type WorkspaceHandle,
   type WorkspaceProvider,
 } from '@fyllo-agent/core';
-import { DEFAULT_BLOCKED_COMMANDS } from './blocked.js';
 import { execOnHost } from './exec.js';
 import { type GitCredentials, GitError, git, writeAskpass } from './git.js';
 import { GitPushError, type GitPushResult, porcelainOutcome } from './push.js';
@@ -42,8 +41,6 @@ export interface GitWorkspaceOptions {
    * every fetch and push, so a short-lived token is fresh. They never reach a workspace.
    */
   credentials?(url: string): GitCredentials | undefined | Promise<GitCredentials | undefined>;
-  /** Commands `workspace_exec` refuses. Default `DEFAULT_BLOCKED_COMMANDS`; spread it to add to it. */
-  blockedCommands?: readonly string[];
   log?: Logger;
 }
 
@@ -118,19 +115,8 @@ export function gitWorkspace(options: GitWorkspaceOptions): GitWorkspace {
     return askpass;
   };
 
-  const repositoryOf = async (ticket: TicketInfo): Promise<GitRepository> => {
-    const r = options.repository;
-    const repo = typeof r === 'string' ? { url: r } : r;
-    if (!repo || typeof repo.url !== 'string' || repo.url === '') {
-      throw new PermanentError(`gitWorkspace: no repository URL for ticket ${ticket.id}`);
-    }
-    if (hasPassword(repo.url)) {
-      throw new PermanentError(
-        'gitWorkspace: the repository URL carries a password; pass credentials() instead',
-      );
-    }
-    return repo;
-  };
+  const repository: GitRepository =
+    typeof options.repository === 'string' ? { url: options.repository } : options.repository;
 
   /** Creates the repository's mirror when missing, fetches it, and resolves `base`. */
   const fetchMirror = (url: string, base: string | undefined, signal: AbortSignal) =>
@@ -179,9 +165,9 @@ export function gitWorkspace(options: GitWorkspaceOptions): GitWorkspace {
     const describe = [
       `A git checkout of ${made.url} on the branch \`${made.branch}\`. ${start} Paths in the workspace tools are relative to the checkout.`,
       '',
-      '- Read with workspace_list_files, workspace_read_file and workspace_search; change files with workspace_write_file and workspace_edit_file.',
+      '- Read with workspace_read_file and workspace_search; change files with workspace_write_file and workspace_edit_file.',
       '- workspace_exec runs a shell command, with a time limit, in the checkout. Anything it starts in the background stops when the command ends, so start a server and use it in the same command.',
-      "- Commit with git as usual. The workspace has no credentials: it can't push, and pushing from a command is refused.",
+      '- Commit with git as usual. The workspace has no credentials: a host tool pushes the branch.',
     ].join('\n');
     return {
       id: `${KIND}-${ticket.shortName}`,
@@ -192,7 +178,6 @@ export function gitWorkspace(options: GitWorkspaceOptions): GitWorkspace {
   };
 
   const tools = workspaceTools({
-    blockedCommands: options.blockedCommands ?? DEFAULT_BLOCKED_COMMANDS,
     checkout(ctx: ToolContext): Checkout {
       const repo = ctx.workspace?.cwd;
       // The handle is the framework's record of what `prepare` returned; check it anyway.
@@ -251,9 +236,8 @@ export function gitWorkspace(options: GitWorkspaceOptions): GitWorkspace {
         }
         await removeLeftovers(ticket.shortName);
         // A directory without its record isn't ours to keep: it was never completed.
-        await removeTree(dir);
+        await rm(dir, { recursive: true, force: true });
 
-        const repository = await repositoryOf(ticket);
         const { mirror, base, baseCommit } = await fetchMirror(
           repository.url,
           repository.base,
@@ -300,7 +284,7 @@ export function gitWorkspace(options: GitWorkspaceOptions): GitWorkspace {
       return lock(`ticket:${ticket.shortName}`, async () => {
         // Nothing runs between commands, so 'keep' has nothing to stop.
         if (mode === 'destroy') {
-          await removeTree(ticketDir(ticket));
+          await rm(ticketDir(ticket), { recursive: true, force: true });
           await removeLeftovers(ticket.shortName);
         }
       });
@@ -329,10 +313,6 @@ export function gitWorkspace(options: GitWorkspaceOptions): GitWorkspace {
     try {
       await git(
         [
-          '-c',
-          'transfer.fsckObjects=true',
-          '-c',
-          'fetch.fsckObjects=true',
           'fetch',
           '--quiet',
           '--no-tags',
@@ -403,7 +383,8 @@ export function gitWorkspace(options: GitWorkspaceOptions): GitWorkspace {
       return;
     }
     for (const n of names) {
-      if (n.startsWith(`.tmp-${shortName}-`)) await removeTree(join(tickets, n));
+      if (n.startsWith(`.tmp-${shortName}-`))
+        await rm(join(tickets, n), { recursive: true, force: true });
     }
   }
 }
@@ -432,49 +413,12 @@ export function mirrorKey(url: string): string {
   return `${readable || 'repo'}-${hash}`;
 }
 
-function hasPassword(url: string): boolean {
-  if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(url)) return false;
-  try {
-    return new URL(url).password !== '';
-  } catch {
-    return false;
-  }
-}
-
 async function exists(path: string): Promise<boolean> {
   try {
     await stat(path);
     return true;
   } catch {
     return false;
-  }
-}
-
-/** `rm -rf`, also when a command left directories without write permission. */
-async function removeTree(path: string): Promise<void> {
-  try {
-    await rm(path, { recursive: true, force: true });
-  } catch (e) {
-    if ((e as NodeJS.ErrnoException).code !== 'EACCES') throw e;
-    await makeWritable(path);
-    await rm(path, { recursive: true, force: true });
-  }
-}
-
-async function makeWritable(path: string): Promise<void> {
-  try {
-    await chmod(path, 0o700);
-  } catch {
-    return;
-  }
-  let entries: import('node:fs').Dirent[];
-  try {
-    entries = await readdir(path, { withFileTypes: true });
-  } catch {
-    return;
-  }
-  for (const e of entries) {
-    if (e.isDirectory()) await makeWritable(join(path, e.name));
   }
 }
 

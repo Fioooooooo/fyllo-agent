@@ -1,4 +1,3 @@
-export { blockedBy, DEFAULT_BLOCKED_COMMANDS } from './blocked.js';
 export type { GitCredentials } from './git.js';
 export type {
   GitCheckoutInfo,

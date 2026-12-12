@@ -41,7 +41,7 @@ interface GitHubToolsWorkspace {
 
 **Identity.** With `agent.login`: `GET /users/<login>`. Otherwise: `GET /user`. The agent is recognized by user id; everything it does is dropped.
 
-**Polling.** Per repository: `GET /repos/<repo>/issues?state=all&sort=updated&direction=asc&since=<cursor − 2 min>`, with the last ETag when the cursor hasn't moved (a `304` costs no rate limit). Per changed issue: its comments (`since`) and its events. Triggers are handed to `ctx.receive` in time order per issue; refetched ones are duplicates and change nothing. The cursor advances to the newest `updated_at` seen, after every issue was handed over.
+**Polling.** Per repository: `GET /repos/<repo>/issues?state=all&sort=updated&direction=asc&since=<cursor − 2 min>`. Per changed issue: its comments (`since`) and its events. Triggers are handed to `ctx.receive` in time order per issue; refetched ones are duplicates and change nothing. The cursor advances to the newest `updated_at` seen, after every issue was handed over.
 
 **Triggers.** See [Connecting GitHub](../connecting-github.md#3-what-reaches-your-playbooks).
 
@@ -80,7 +80,7 @@ Thrown by `sync()` and logged by the poll loop: `{ status, retry, waitMs?, gone 
 
 ### `fakeGitHub(options?): FakeGitHub`
 
-An in-memory GitHub REST API that serves the endpoints the Source uses, with `link` pagination, ETags and `304`, token auth, and injected failures.
+An in-memory GitHub REST API that serves the endpoints the Source uses, with `link` pagination, token auth, and injected failures.
 
 ```ts
 interface FakeGitHubOptions {

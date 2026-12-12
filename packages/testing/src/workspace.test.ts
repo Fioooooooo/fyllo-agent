@@ -92,14 +92,13 @@ describe('a ticket with a workspace', () => {
     const first = model.requests[0];
     expect(first?.system.map((s) => s.name)).toEqual(['base', 'playbook', 'workspace']);
     expect(first?.system.at(-1)?.text).toBe(
-      `# Workspace\n\nA fake workspace for ${ticket.shortName}. Use workspace_list_files, workspace_read_file and workspace_write_file.`,
+      `# Workspace\n\nA fake workspace for ${ticket.shortName}. Use workspace_read_file and workspace_write_file.`,
     );
     expect(first?.tools.map((t) => t.name)).toEqual([
       'report',
       'ack',
       'handback',
       'read',
-      'workspace_list_files',
       'workspace_read_file',
       'workspace_write_file',
     ]);
@@ -206,7 +205,7 @@ describe('createFramework: workspace checks at startup', () => {
 
   test('a workspace tool may not take the name of an application tool', () => {
     const ws = fakeWorkspace();
-    const appTool = { ...(ws.tools[1] as (typeof ws.tools)[number]) };
+    const appTool = { ...(ws.tools[0] as (typeof ws.tools)[number]) };
     expect(() =>
       createFramework({ ...base(), playbooks: [fixer], workspaces: [ws], tools: [appTool] }),
     ).toThrow(

@@ -1,5 +1,5 @@
 // A small GitHub REST client on `fetch`: a token, one request at a time, pagination by `link`,
-// ETags, and errors that say whether to retry (design 06, "The GitHub Source").
+// and errors that say whether to retry (design 06, "The GitHub Source").
 
 export const API_VERSION = '2026-03-10';
 
@@ -35,9 +35,7 @@ export class GitHubError extends Error {
 
 export interface GitHubResponse<T> {
   status: number;
-  /** `undefined` for `304 Not Modified`. */
   data: T | undefined;
-  etag?: string;
   /** The `link` header's `rel="next"` URL. */
   next?: string;
 }
@@ -48,7 +46,7 @@ export interface GitHubClient {
   request<T>(
     method: string,
     path: string,
-    options?: { query?: Query; body?: unknown; etag?: string; signal?: AbortSignal },
+    options?: { query?: Query; body?: unknown; signal?: AbortSignal },
   ): Promise<GitHubResponse<T>>;
   /** Every page of a list, following `link: rel="next"`. */
   paginate<T>(path: string, query?: Query): Promise<T[]>;
@@ -78,7 +76,7 @@ export function createClient(options: GitHubClientOptions): GitHubClient {
   async function send<T>(
     method: string,
     target: string,
-    opts: { body?: unknown; etag?: string; signal?: AbortSignal } = {},
+    opts: { body?: unknown; signal?: AbortSignal } = {},
   ): Promise<GitHubResponse<T>> {
     opts.signal?.throwIfAborted();
     const headers: Record<string, string> = {
@@ -87,7 +85,6 @@ export function createClient(options: GitHubClientOptions): GitHubClient {
       'user-agent': 'fyllo-agent',
       authorization: `Bearer ${options.token}`,
     };
-    if (opts.etag) headers['if-none-match'] = opts.etag;
     if (opts.body !== undefined) headers['content-type'] = 'application/json';
     let res: Response;
     try {
@@ -100,9 +97,6 @@ export function createClient(options: GitHubClientOptions): GitHubClient {
     } catch (error) {
       if (opts.signal?.aborted) throw error;
       throw new GitHubError(`network error: ${String(error)}`, 0, true);
-    }
-    if (res.status === 304) {
-      return withMeta<T>(res, { status: 304, data: undefined });
     }
     const text = await res.text();
     if (!res.ok) throw errorOf(res, text, clock());
@@ -129,8 +123,6 @@ export function createClient(options: GitHubClientOptions): GitHubClient {
 }
 
 function withMeta<T>(res: Response, out: GitHubResponse<T>): GitHubResponse<T> {
-  const etag = res.headers.get('etag');
-  if (etag) out.etag = etag;
   const next = nextLink(res.headers.get('link'));
   if (next) out.next = next;
   return out;

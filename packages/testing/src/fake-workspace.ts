@@ -48,9 +48,8 @@ interface Space {
 
 /**
  * A workspace provider that keeps each ticket's files in memory. Its tools have the names and
- * risk levels of `@fyllo-agent/workspace-git`'s file tools: `workspace_list_files` and
- * `workspace_read_file` (`read`), `workspace_write_file` (`draft`). Paths are relative and stay
- * inside the workspace.
+ * risk levels of `@fyllo-agent/workspace-git`'s file tools: `workspace_read_file` (`read`) and
+ * `workspace_write_file` (`draft`).
  */
 export function fakeWorkspace(options: FakeWorkspaceOptions = {}): FakeWorkspace {
   const kind = options.kind ?? 'fake';
@@ -63,38 +62,12 @@ export function fakeWorkspace(options: FakeWorkspaceOptions = {}): FakeWorkspace
     typeof options.describe === 'function'
       ? options.describe(ticket)
       : (options.describe ??
-        `A fake workspace for ${ticket.shortName}. Use workspace_list_files, workspace_read_file and workspace_write_file.`);
+        `A fake workspace for ${ticket.shortName}. Use workspace_read_file and workspace_write_file.`);
 
   const spaceOf = (ctx: ToolContext): Space => {
     const space = ctx.workspace && byHandle.get(ctx.workspace.id);
     if (!space) throw new Error('no workspace is prepared for this ticket');
     return space;
-  };
-
-  const listFiles: ToolDefinition<{ dir?: string }> = {
-    name: 'workspace_list_files',
-    description: 'List the files in the workspace, optionally under a directory.',
-    input: toolInput<{ dir?: string }>({
-      jsonSchema: {
-        type: 'object',
-        properties: { dir: { type: 'string', description: 'A relative directory.' } },
-        additionalProperties: false,
-      },
-      validate(value) {
-        const dir = (value as { dir?: unknown } | null)?.dir;
-        if (dir === undefined) return { value: {} };
-        const path = typeof dir === 'string' ? confine(dir) : undefined;
-        return path === undefined
-          ? { issues: [{ message: 'must be a relative path inside the workspace', path: ['dir'] }] }
-          : { value: { dir: path } };
-      },
-    }),
-    risk: 'read',
-    async invoke({ dir }, ctx) {
-      const prefix = dir ? `${dir}/` : '';
-      const paths = [...spaceOf(ctx).files.keys()].filter((p) => p.startsWith(prefix)).sort();
-      return { text: paths.length > 0 ? paths.join('\n') : '(no files)' };
-    },
   };
 
   const readFile: ToolDefinition<{ path: string }> = {
@@ -116,21 +89,8 @@ export function fakeWorkspace(options: FakeWorkspaceOptions = {}): FakeWorkspace
         type: 'object',
         properties: { path: { type: 'string' }, content: { type: 'string' } },
         required: ['path', 'content'],
-        additionalProperties: false,
       },
-      validate(value) {
-        const v = (value ?? {}) as { path?: unknown; content?: unknown };
-        const path = typeof v.path === 'string' ? confine(v.path) : undefined;
-        if (path === undefined) {
-          return {
-            issues: [{ message: 'must be a relative path inside the workspace', path: ['path'] }],
-          };
-        }
-        if (typeof v.content !== 'string') {
-          return { issues: [{ message: 'must be a string', path: ['content'] }] };
-        }
-        return { value: { path, content: v.content } };
-      },
+      validate: (value) => ({ value: value as { path: string; content: string } }),
     }),
     risk: 'draft',
     async invoke({ path, content }, ctx) {
@@ -141,7 +101,7 @@ export function fakeWorkspace(options: FakeWorkspaceOptions = {}): FakeWorkspace
 
   return {
     kind,
-    tools: [listFiles, readFile, writeFile],
+    tools: [readFile, writeFile],
     calls,
 
     async prepare(ticket) {
@@ -193,26 +153,7 @@ function pathInput() {
       type: 'object',
       properties: { path: { type: 'string', description: 'A relative path, e.g. src/app.ts.' } },
       required: ['path'],
-      additionalProperties: false,
     },
-    validate(value) {
-      const raw = (value as { path?: unknown } | null)?.path;
-      const path = typeof raw === 'string' ? confine(raw) : undefined;
-      return path === undefined
-        ? { issues: [{ message: 'must be a relative path inside the workspace', path: ['path'] }] }
-        : { value: { path } };
-    },
+    validate: (value) => ({ value: value as { path: string } }),
   });
-}
-
-/** `a/./b` → `a/b`; `undefined` for an absolute path or one that leaves the workspace. */
-function confine(path: string): string | undefined {
-  if (path.startsWith('/') || path.includes('\\')) return undefined;
-  const parts: string[] = [];
-  for (const part of path.split('/')) {
-    if (part === '' || part === '.') continue;
-    if (part === '..') return undefined;
-    parts.push(part);
-  }
-  return parts.length > 0 ? parts.join('/') : undefined;
 }
