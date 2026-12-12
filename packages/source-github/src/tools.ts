@@ -142,7 +142,7 @@ export function githubTools(env: GitHubToolsEnv, options: GitHubToolsOptions): T
       const existing = open.data?.[0];
       if (existing) {
         return {
-          text: `Pull request #${existing.number} from ${t.branch} is already open: ${existing.html_url}\nChange it with github_update_pr.`,
+          text: `Pull request #${existing.number} from ${t.branch} is already open: ${existing.html_url}\nPushing the branch again updates it.`,
           data: { number: existing.number, url: existing.html_url, existing: true },
         };
       }

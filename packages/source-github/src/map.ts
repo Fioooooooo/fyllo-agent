@@ -1,5 +1,5 @@
 // REST objects → Triggers. Pure: everything the Source emits is built here, from REST objects
-// only, so polling and webhook nudges produce the same ids (design 06, "The GitHub Source").
+// only, so a refetch produces the same ids (design 06, "The GitHub Source").
 import type { Actor, ThreadRef, TriggerId, TriggerInput } from '@fyllo-agent/core';
 import type { GhComment, GhIssue, GhIssueEvent, GhUser } from './types.js';
 
