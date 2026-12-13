@@ -401,7 +401,7 @@ async function commitOf(mirror: string, rev: string): Promise<string | undefined
 }
 
 /** `github.com-acme-shop-1a2b3c4d`: readable, and unique per URL. */
-export function mirrorKey(url: string): string {
+function mirrorKey(url: string): string {
   const readable = url
     .replace(/^[a-z][a-z0-9+.-]*:\/\//i, '')
     .replace(/^[^@/]*@/, '')

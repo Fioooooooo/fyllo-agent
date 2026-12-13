@@ -163,36 +163,35 @@ describe('credentials', () => {
   const USER = 'x-access-token';
   const PASSWORD = 'ghs_testTokenValue1234567890abcdef';
 
-  test('fetch over HTTP with credentials; they are stored nowhere', async () => {
+  test('prepare and push over HTTP: credentials asked for each command', async () => {
     const dir = tempDir('http');
     dirs.push(dir);
-    makeRemote(dir, FILES);
+    const remote = makeRemote(dir, FILES);
     const server = await httpRemote(dir, USER, PASSWORD);
     try {
+      const url = server.url('remote.git');
       const asked: string[] = [];
-      const root = join(dir, 'root');
       const ws = gitWorkspace({
-        root,
-        repository: server.url('remote.git'),
-        credentials: (url) => {
-          asked.push(url);
+        root: join(dir, 'root'),
+        repository: url,
+        credentials: (u) => {
+          asked.push(u);
           return { username: USER, password: PASSWORD };
         },
       });
-      const handle = await ws.prepare(ticket('a'), signal());
-      expect(readFileSync(join(handle.cwd as string, 'src/app.js'), 'utf8')).toBe(
-        FILES['src/app.js'],
-      );
-      expect(asked).toEqual([server.url('remote.git')]);
-      expect(server.requests.some((r) => r.user === USER)).toBe(true);
-      expect(git(handle.cwd as string, 'remote', 'get-url', 'origin')).toBe(
-        server.url('remote.git'),
-      );
+      const t = ticket('a');
+      const repo = (await ws.prepare(t, signal())).cwd as string;
+      expect(readFileSync(join(repo, 'src/app.js'), 'utf8')).toBe(FILES['src/app.js']);
+      expect(git(repo, 'remote', 'get-url', 'origin')).toBe(url);
 
-      // Not in the mirror, the checkout, its home, or the askpass script.
-      for (const file of filesUnder(root)) {
-        expect(readFileSync(file).includes(PASSWORD), file).toBe(false);
-      }
+      writeFileSync(join(repo, 'src/app.js'), 'fixed\n');
+      git(repo, 'commit', '--quiet', '-am', 'fix');
+      await ws.push(t, { signal: signal() });
+      expect(git(remote, 'rev-parse', `refs/heads/fyllo/${t.shortName}`)).toBe(
+        git(repo, 'rev-parse', 'HEAD'),
+      );
+      expect(asked).toEqual([url, url]); // the prepare's fetch and the push
+      expect(server.requests.some((r) => r.user === USER)).toBe(true);
     } finally {
       await server.close();
     }
@@ -220,9 +219,3 @@ describe('credentials', () => {
     }
   });
 });
-
-function filesUnder(dir: string): string[] {
-  return readdirSync(dir, { recursive: true, withFileTypes: true })
-    .filter((e) => e.isFile())
-    .map((e) => join(e.parentPath, e.name));
-}

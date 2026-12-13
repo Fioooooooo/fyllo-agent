@@ -19,7 +19,7 @@ export class GitError extends Error {
   }
 }
 
-export interface GitRun {
+interface GitRun {
   cwd?: string;
   signal?: AbortSignal;
   /** For commands that reach the remote: given to git through `GIT_ASKPASS`, for this command only. */

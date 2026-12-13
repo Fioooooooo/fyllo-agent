@@ -11,7 +11,7 @@ export interface Checkout {
   shortName: string;
 }
 
-export interface ToolsEnv {
+interface ToolsEnv {
   /** The checkout of the calling ticket, from `ctx.workspace`; throws when there is none. */
   checkout(ctx: ToolContext): Checkout;
   /** Runs `sh -c command` in the checkout. */

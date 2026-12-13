@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, test } from 'vitest';
 import { type GitWorkspaceOptions, gitWorkspace } from '../src/git-workspace.js';
 import { GitPushError } from '../src/push.js';
-import { httpRemote, makeRemote, sh, tempDir, ticket } from './helpers/repos.js';
+import { makeRemote, sh, tempDir, ticket } from './helpers/repos.js';
 
 const signal = () => new AbortController().signal;
 const git = (cwd: string, ...args: string[]) => sh('git', args, cwd).trim();
@@ -141,35 +141,5 @@ describe('push', () => {
     // Rewritten history is refused the same way.
     git(repo, 'commit', '--quiet', '--amend', '-m', 'rewritten');
     expect((await pushError(ws.push(t, { signal: signal() }))).code).toBe('not_fast_forward');
-  });
-
-  test('credentials reach git for the push, for one command only', async () => {
-    const dir = tempDir('push-http');
-    dirs.push(dir);
-    makeRemote(join(dir, 'srv'), { 'app.js': 'v1\n' });
-    const server = await httpRemote(join(dir, 'srv'), 'bot', 'tok-123456789');
-    try {
-      const url = server.url('remote.git');
-      const asked: string[] = [];
-      const ws = gitWorkspace({
-        root: join(dir, 'root'),
-        repository: url,
-        credentials: (u) => {
-          asked.push(u);
-          return { username: 'bot', password: 'tok-123456789' };
-        },
-      });
-      const t = ticket('f');
-      const repo = (await ws.prepare(t, signal())).cwd as string;
-      const c = commit(repo, 'app.js', 'v2\n');
-      await ws.push(t, { signal: signal() });
-      expect(
-        git(join(dir, 'srv', 'remote.git'), 'rev-parse', `refs/heads/fyllo/${t.shortName}`),
-      ).toBe(c);
-      expect(asked).toEqual([url, url]); // the prepare's fetch and the push
-      expect(server.requests.some((r) => r.user === 'bot')).toBe(true);
-    } finally {
-      await server.close();
-    }
   });
 });

@@ -1,7 +1,7 @@
 import { type ToolInput, type ToolInputIssue, toolInput } from '@fyllo-agent/core';
 
 /** One field of a tool's input object. */
-export interface Field {
+interface Field {
   type: 'string' | 'integer' | 'boolean';
   description: string;
   required?: boolean;
