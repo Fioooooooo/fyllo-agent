@@ -17,10 +17,18 @@ storeContract('sqliteStore', async () => {
   };
 });
 
-test('an older database is upgraded in place and keeps its data', async () => {
+/** Runs `fn` with the path of a new database file in a temporary directory, removed after. */
+async function withDatabase(fn: (path: string) => Promise<void>): Promise<void> {
   const dir = mkdtempSync(join(tmpdir(), 'fyllo-sqlite-'));
-  const path = join(dir, 'fyllo.db');
   try {
+    await fn(join(dir, 'fyllo.db'));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+test('an older database is upgraded in place and keeps its data', () =>
+  withDatabase(async (path) => {
     const raw = new DatabaseSync(path);
     raw.exec(migrations[0] as string);
     raw.exec('pragma user_version = 1');
@@ -42,22 +50,14 @@ test('an older database is upgraded in place and keeps its data', async () => {
     ]);
     expect(await store.transaction((tx) => tx.dispositions.get('cli:1'))).toBeUndefined();
     await store.close();
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
-});
+  }));
 
-test('opening applies migrations once', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'fyllo-sqlite-'));
-  const path = join(dir, 'fyllo.db');
-  try {
+test('opening applies migrations once', () =>
+  withDatabase(async (path) => {
     await sqliteStore({ path }).close();
     await sqliteStore({ path }).close(); // reopening runs nothing again
     const raw = new DatabaseSync(path);
     expect(raw.prepare('pragma user_version').get()).toEqual({ user_version: migrations.length });
     expect(raw.prepare('pragma journal_mode').get()).toEqual({ journal_mode: 'wal' });
     raw.close();
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
-});
+  }));
