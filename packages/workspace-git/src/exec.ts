@@ -1,4 +1,4 @@
-import { type ChildProcess, spawn } from 'node:child_process';
+import { spawn } from 'node:child_process';
 
 export interface ExecResult {
   /** `null` when a signal ended it. */
@@ -7,7 +7,7 @@ export interface ExecResult {
   durationMs: number;
   /** `timeout` at the time limit, `aborted` when the turn was interrupted. */
   stopped?: 'timeout' | 'aborted';
-  /** stdout and stderr interleaved, cut in the middle beyond `maxChars`. */
+  /** stdout and stderr interleaved, cut in the middle beyond `EXEC_OUTPUT_MAX`. */
   output: string;
   /** The output's whole length, also the part that was cut. */
   totalChars: number;
@@ -16,9 +16,10 @@ export interface ExecResult {
 export interface ExecRun {
   timeoutMs: number;
   signal: AbortSignal;
-  /** Output kept: half from the start, half from the end. */
-  maxChars: number;
 }
+
+/** A command's output kept in the result; beyond it, the middle is cut. */
+export const EXEC_OUTPUT_MAX = 200_000;
 
 /** After SIGTERM at the time limit, how long before SIGKILL. */
 const KILL_GRACE_MS = 2000;
@@ -47,32 +48,19 @@ export function execOnHost(
       // The group is gone.
     }
   };
-  return supervise(child, run, {
-    stop: killGroup,
-    // Background processes keep the pipes open: end them with the command.
-    exited: () => killGroup('SIGKILL'),
-  });
-}
 
-interface Supervision {
-  /** Stops the command and its children. */
-  stop(sig: NodeJS.Signals): void;
-  /** After the main process exited. */
-  exited?(): void;
-}
-
-/** Collects a child's output, enforces the time limit and the abort, and reports how it ended. */
-function supervise(child: ChildProcess, run: ExecRun, how: Supervision): Promise<ExecResult> {
+  // Collect the output, enforce the time limit and the abort, and report how it ended.
+  // Output kept: half from the start, half from the end.
   const started = Date.now();
-  const output = new BoundedText(run.maxChars);
+  const output = new BoundedText(EXEC_OUTPUT_MAX);
   return new Promise((resolve) => {
     let stopped: ExecResult['stopped'];
     let killTimer: NodeJS.Timeout | undefined;
     const stop = (why: 'timeout' | 'aborted') => {
       if (stopped) return;
       stopped = why;
-      how.stop('SIGTERM');
-      killTimer = setTimeout(() => how.stop('SIGKILL'), KILL_GRACE_MS);
+      killGroup('SIGTERM');
+      killTimer = setTimeout(() => killGroup('SIGKILL'), KILL_GRACE_MS);
     };
     const timer = setTimeout(() => stop('timeout'), run.timeoutMs);
     const onAbort = () => stop('aborted');
@@ -89,7 +77,8 @@ function supervise(child: ChildProcess, run: ExecRun, how: Supervision): Promise
       clearTimeout(timer);
       if (killTimer) clearTimeout(killTimer);
       run.signal.removeEventListener('abort', onAbort);
-      how.exited?.();
+      // Background processes keep the pipes open: end them with the command.
+      killGroup('SIGKILL');
       child.stdout?.destroy();
       child.stderr?.destroy();
       resolve({

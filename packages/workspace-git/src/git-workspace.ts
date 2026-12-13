@@ -11,7 +11,6 @@ import {
   type WorkspaceHandle,
   type WorkspaceProvider,
 } from '@fyllo-agent/core';
-import { execOnHost } from './exec.js';
 import { type GitCredentials, GitError, git, writeAskpass } from './git.js';
 import { GitPushError, type GitPushResult, porcelainOutcome } from './push.js';
 import { type Checkout, workspaceTools } from './tools.js';
@@ -77,13 +76,7 @@ export interface GitCheckoutInfo {
 }
 
 /** What `prepare` records next to a checkout, so later calls need no network. */
-interface Made {
-  url: string;
-  base: string;
-  baseCommit: string;
-  branch: string;
-  /** `branch` when the repository already had the ticket's branch and the checkout continues it. */
-  startedFrom: 'base' | 'branch';
+interface Made extends GitCheckoutInfo {
   createdAt: string;
 }
 
@@ -105,6 +98,9 @@ export function gitWorkspace(options: GitWorkspaceOptions): GitWorkspace {
 
   const ticketDir = (t: Pick<TicketInfo, 'shortName'>) => join(tickets, t.shortName);
   const branchName = (t: Pick<TicketInfo, 'shortName'>) => `${BRANCH_PREFIX}${t.shortName}`;
+  const checkoutPath = (t: Pick<TicketInfo, 'shortName'>) => join(ticketDir(t), 'repo');
+  const mirrorPath = (url: string) => join(mirrors, `${mirrorKey(url)}.git`);
+  const credentialsFor = async (url: string) => (await options.credentials?.(url)) ?? undefined;
 
   const setup = async () => {
     askpass ??= (async () => {
@@ -122,7 +118,7 @@ export function gitWorkspace(options: GitWorkspaceOptions): GitWorkspace {
   const fetchMirror = (url: string, base: string | undefined, signal: AbortSignal) =>
     lock(`mirror:${url}`, async () => {
       const ap = await setup();
-      const mirror = join(mirrors, `${mirrorKey(url)}.git`);
+      const mirror = mirrorPath(url);
       if (!(await exists(join(mirror, 'HEAD')))) {
         const tmp = `${mirror}.tmp-${randomBytes(4).toString('hex')}`;
         await git(['init', '--bare', '--quiet', tmp], { signal });
@@ -134,7 +130,7 @@ export function gitWorkspace(options: GitWorkspaceOptions): GitWorkspace {
         await rm(mirror, { recursive: true, force: true });
         await rename(tmp, mirror);
       }
-      const credentials = (await options.credentials?.(url)) ?? undefined;
+      const credentials = await credentialsFor(url);
       const remote = { cwd: mirror, signal, credentials, askpass: ap };
       await git(['fetch', '--prune', '--quiet', 'origin'], remote);
       let resolvedBase = base;
@@ -171,7 +167,7 @@ export function gitWorkspace(options: GitWorkspaceOptions): GitWorkspace {
     ].join('\n');
     return {
       id: `${KIND}-${ticket.shortName}`,
-      cwd: join(ticketDir(ticket), 'repo'),
+      cwd: checkoutPath(ticket),
       env: {},
       describe,
     };
@@ -186,24 +182,12 @@ export function gitWorkspace(options: GitWorkspaceOptions): GitWorkspace {
       }
       return { repo, home: join(dirname(repo), 'home'), shortName: basename(dirname(repo)) };
     },
-    run: (checkout, command, run) =>
-      execOnHost(command, { cwd: checkout.repo, env: hostEnv(checkout) }, run),
-  });
-
-  /** A command's environment on the host: never this process's (it holds the secrets). */
-  const hostEnv = (checkout: Checkout): Record<string, string> => ({
-    PATH: process.env.PATH ?? '/usr/local/bin:/usr/bin:/bin',
-    LANG: 'C.UTF-8',
-    TERM: 'dumb',
-    HOME: checkout.home,
-    GIT_TERMINAL_PROMPT: '0',
-    GIT_CONFIG_NOSYSTEM: '1',
   });
 
   return {
     kind: KIND,
     tools,
-    checkoutPath: (t) => join(ticketDir(t), 'repo'),
+    checkoutPath,
     branchName,
 
     async checkout(ticket) {
@@ -221,7 +205,7 @@ export function gitWorkspace(options: GitWorkspaceOptions): GitWorkspace {
           throw new GitPushError('no_checkout', `ticket ${ticket.id} has no checkout to push`);
         }
         return lock(`mirror:${made.url}`, () =>
-          pushFromCheckout(made, ticket.shortName, join(ticketDir(ticket), 'repo'), signal),
+          pushFromCheckout(made, ticket.shortName, checkoutPath(ticket), signal),
         );
       });
     },
@@ -308,7 +292,7 @@ export function gitWorkspace(options: GitWorkspaceOptions): GitWorkspace {
     signal: AbortSignal,
   ): Promise<GitPushResult> {
     const ap = await setup();
-    const mirror = join(mirrors, `${mirrorKey(made.url)}.git`);
+    const mirror = mirrorPath(made.url);
     const ref = `refs/fyllo/push/${shortName}`;
     try {
       await git(
@@ -341,7 +325,7 @@ export function gitWorkspace(options: GitWorkspaceOptions): GitWorkspace {
         `the branch ${made.branch} has no commits beyond ${made.base}; commit the changes first`,
       );
     }
-    const credentials = (await options.credentials?.(made.url)) ?? undefined;
+    const credentials = await credentialsFor(made.url);
     let out: string;
     try {
       out = await git(['push', '--porcelain', 'origin', `${ref}:refs/heads/${made.branch}`], {
