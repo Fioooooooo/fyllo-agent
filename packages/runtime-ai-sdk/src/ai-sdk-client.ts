@@ -194,7 +194,7 @@ function toAiTools(request: ModelRequest): ToolSet {
   );
 }
 
-export function toFinish(reason: FinishReason): ModelResponse['finish'] {
+function toFinish(reason: FinishReason): ModelResponse['finish'] {
   switch (reason) {
     case 'tool-calls':
       return 'tool_calls';

@@ -25,7 +25,7 @@ export type ChatReply =
   | { status: number; error: string }
   | { hang: true };
 
-export interface FakeChatServer {
+interface FakeChatServer {
   /** Base URL for `createOpenAICompatible({ baseURL })`. */
   url: string;
   /** Every request body, in order. */

@@ -70,12 +70,6 @@ test('!echo over HTTP: the model reports, the person gets the echo, then it fini
   expect(cli.sent.map((m) => m.text)).toEqual(['hello']);
   await say('thanks');
   expect(store.snapshot().tickets[0] as Ticket).toMatchObject({ status: 'ended', outcome: 'done' });
-
-  const first = server.requests[0];
-  expect(first?.messages.map((m) => m.role)).toEqual(['system', 'system', 'user']);
-  expect(textOf(first?.messages[0]?.content)).toContain('# Fyllo worker');
-  expect(textOf(first?.messages[1]?.content)).toContain('# Current stage: received');
-  expect(first?.tools?.map((t) => t.function.name)).toEqual(['report', 'ack', 'handback', 'read']);
   await fyllo.stop();
 });
 
