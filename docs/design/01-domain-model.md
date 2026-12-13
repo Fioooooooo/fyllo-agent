@@ -23,15 +23,28 @@ A Trigger always lands in its Threads first. If a live Ticket subscribes to a Th
 
 ## Concepts
 
+The concepts come in two levels. An application builds the first: each is an SPI interface or a definition it hands to `createFramework`. Fyllo creates and keeps the second while it runs; an application sees them but never implements them.
+
+### What an application builds
+
 | Concept | Definition | Rules it keeps |
 |---|---|---|
 | **Source** | An implementation of the `Source` interface: a stream of events plus a way to write back | Holds its own read position. Drops its own bot's messages. Decides which Threads a Trigger belongs to and which Channel addresses replies go to. Gives each event a stable id. |
+| **Gate** | A deterministic function: does this Trigger's actor have authority, and how much? | Pure code. No LLM. Output: `explicit`, `inferred` or `none` with a reason. |
+| **Playbook** | An application-defined kind of work: what starts it, instructions, tools, stages, approvals, limits | Versioned. The engine enforces everything in it except the free-text instructions. See [03](03-playbooks.md). |
+| **Tool** | An action a worker can take: a `ToolDefinition` with an input schema and a risk level (`read`, `draft`, `reversible`, `irreversible`) | Runs host-side, in the framework process, so credentials stay out of the model's context. Every call goes through the same binding: argument validation, risk and action policy, the tool call ledger, redaction. The protocol tools (`report`, `ack`, `handback`, `read`) belong to core and are never replaced. See [02](02-spi.md#tools). |
+| **Workspace** | Where a Ticket's worker works: a repository checkout, read-only access to logs. Made by the `WorkspaceProvider` that the playbook's `workspace` names | One per Ticket. Prepared before the worker starts; released when the Ticket ends (destroyed on `done`, `dropped`, `closed`; kept on `failed`, `stopped`). Brings its own tools. Never holds credentials. See [02](02-spi.md#workspace). |
+| **AgentRuntime** | Runs agent sessions on a model. Core's `loopRuntime` is one, built on a `ModelClient` (`@fyllo-agent/runtime-ai-sdk`) | A small required core plus optional capabilities. Delivering a message is idempotent on its id. Its events become engine commands. See [02](02-spi.md#agentruntime). |
+| **Store** | Where Fyllo keeps its state (`@fyllo-agent/store-sqlite`) | Domain changes and their Effects commit in one transaction. One active engine per store, held by a lease. See [02](02-spi.md#store). |
+
+### What Fyllo creates
+
+| Concept | Definition | Rules it keeps |
+|---|---|---|
 | **Trigger** | One immutable event: kind, actor, text, structured data, threads, reply addresses | Its id is unique within its Source. Receiving the same id twice is a no-op. Never edited after it is stored. |
 | **Actor** | Who caused a Trigger: `human`, `bot` or `system` (e.g. monitoring) | Identities are per Source and never mapped across Sources by the framework. Cross-source identity is prompt or skill text. |
 | **Thread** | Triggers in time order that belong together, as the Source defines | At most one routing decision runs on a Thread at a time. Triggers arriving meanwhile join the next batch. Holds its Subscriptions. |
 | **Channel** | The write side of a Thread (comment on the issue, reply in the chat topic) | Messages to one Channel for one Ticket go out in order. |
-| **Gate** | A deterministic function: does this Trigger's actor have authority, and how much? | Pure code. No LLM. Output: `explicit`, `inferred` or `none` with a reason. |
-| **Playbook** | An application-defined kind of work: what starts it, instructions, tools, stages, approvals, limits | Versioned. The engine enforces everything in it except the free-text instructions. See [03](03-playbooks.md). |
 | **Match** | A playbook's decision for an admitted Trigger: `start`, `candidate` or `no` | `start` creates a Ticket without the Router. `candidate` asks the Router. |
 | **Router** | One long-lived LLM session that routes candidates and handed-back messages | Only routes. Never does technical work. Has no shell. Its decisions are validated by the engine. |
 | **Decision** | The recorded outcome for a Trigger batch: `accept`, `attach`, `ignore`, `stop`, `unavailable`, `would_accept` (observe mode) | Every Trigger that is not fanned out ends with exactly one Decision. |
@@ -39,7 +52,6 @@ A Trigger always lands in its Threads first. If a live Ticket subscribes to a Th
 | **Ticket** | One unit of authorized work following one playbook | Created only by an accept. Holds its Mandate, Subscriptions' targets, Inputs, Reports, Evidence, Approvals, current Stage, and parent/child links. |
 | **Stage** | A playbook milestone the Ticket is in | Changes only through a validated Report: an allowed transition, with required evidence. |
 | **Assignment** | The binding of a Ticket to one worker session | `pending → running → ended`. A Ticket has several over time (retry, restart). |
-| **Workspace** | Where a Ticket's worker works: a repository checkout, read-only access to logs. Made by the `WorkspaceProvider` that the playbook's `workspace` names | One per Ticket. Prepared before the worker starts; released when the Ticket ends (destroyed on `done`, `dropped`, `closed`; kept on `failed`, `stopped`). Brings its own tools. Never holds credentials. See [02](02-spi.md#workspace). |
 | **Input** | Something delivered to a worker: a fanned-out Trigger, an approval result, an action result, a note, a recovery note | Stored before delivery. Marked consumed when the runtime reports it. Never delivered twice to the same Assignment. |
 | **Report** | A worker's structured statement: `progress`, `ready`, `blocked`, `failed`, `dropped`, plus stage, evidence, an optional message to people, an optional question | The only way a worker changes its Ticket's state. `ready` means the work waits for a person (review, merge, a decision on a result); work that needs no person reports `progress` or moves to a terminal stage. |
 | **Evidence** | A named artifact attached to a Ticket (repro log, test result, query output, root cause) | Required evidence names come from the stage spec. Stored or linked, never only in a transcript. |

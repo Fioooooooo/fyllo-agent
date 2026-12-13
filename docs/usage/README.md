@@ -30,7 +30,7 @@ In reading order. Guides without a link are planned.
 | Guide | Covers |
 |---|---|
 | Getting started | Install the packages, configure a model, run a minimal application |
-| Concepts | Source, Trigger, Thread, Playbook, Ticket, Stage, Approval: what each means for your application |
+| [Concepts](concepts.md) | The two levels: the parts you build (Source, Gate, Playbook, Tool, Workspace, Runtime, Store) and what Fyllo creates from them (Trigger, Thread, Ticket, Stage, Report, …) |
 | Connecting a system | Write a Source for a system Fyllo doesn't support yet |
 | [Writing a playbook](writing-a-playbook.md) | Matching, stages, evidence, approvals, hooks, limits; `observe` before `auto` |
 | [Connecting GitHub](connecting-github.md) | `@fyllo-agent/source-github`: identity, configuration, what reaches playbooks, the GitHub tools (push, pull requests), reviewing `observe` mode, an example bug-fix playbook |
