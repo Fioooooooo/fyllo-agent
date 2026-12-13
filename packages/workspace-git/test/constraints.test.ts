@@ -64,96 +64,88 @@ function filesContaining(dir: string, needle: string): string[] {
   return found;
 }
 
-async function holdsNoSecrets(push: boolean) {
-  const dir = tempDir('constraint');
-  dirs.push(dir);
-  makeRemote(join(dir, 'srv'), { 'app.js': 'v1\n' });
-  const server = await httpRemote(join(dir, 'srv'), USER, PASSWORD);
-  try {
-    const ws = gitWorkspace({
-      root: join(dir, 'root'),
-      repository: server.url('remote.git'),
-      credentials: () => ({ username: USER, password: PASSWORD }),
-    });
-    // Pushing is a host tool, as `github_push_branch` is.
-    const testPush: ToolDefinition<Record<string, never>> = {
-      name: 'test_push',
-      description: "Push the ticket's branch.",
-      input: toolInput({ jsonSchema: { type: 'object' }, validate: () => ({ value: {} }) }),
-      risk: 'draft',
-      async invoke(_args, ctx) {
-        const pushed = await ws.push(ctx.ticket, { signal: ctx.signal });
-        return { text: `pushed ${pushed.commit}` };
-      },
-    };
-    const steps: ModelStep[] = [
-      call('workspace_exec', { command: 'env | sort' }),
-      call('workspace_read_file', { path: '.git/config' }),
-      call('workspace_exec', {
-        command:
-          'ls -la "$HOME"; cat "$HOME/.gitconfig" "$HOME/.git-credentials" 2>/dev/null; true',
-      }),
-    ];
-    if (push) {
-      steps.push(
+describe('constraint: a workspace holds no secrets', () => {
+  test('the environment, git config and files, also after a push', async () => {
+    const dir = tempDir('constraint');
+    dirs.push(dir);
+    makeRemote(join(dir, 'srv'), { 'app.js': 'v1\n' });
+    const server = await httpRemote(join(dir, 'srv'), USER, PASSWORD);
+    try {
+      const ws = gitWorkspace({
+        root: join(dir, 'root'),
+        repository: server.url('remote.git'),
+        credentials: () => ({ username: USER, password: PASSWORD }),
+      });
+      // Pushing is a host tool, as `github_push_branch` is.
+      const testPush: ToolDefinition<Record<string, never>> = {
+        name: 'test_push',
+        description: "Push the ticket's branch.",
+        input: toolInput({ jsonSchema: { type: 'object' }, validate: () => ({ value: {} }) }),
+        risk: 'draft',
+        async invoke(_args, ctx) {
+          const pushed = await ws.push(ctx.ticket, { signal: ctx.signal });
+          return { text: `pushed ${pushed.commit}` };
+        },
+      };
+      const steps: ModelStep[] = [
+        call('workspace_exec', { command: 'env | sort' }),
+        call('workspace_read_file', { path: '.git/config' }),
+        call('workspace_exec', {
+          command:
+            'ls -la "$HOME"; cat "$HOME/.gitconfig" "$HOME/.git-credentials" 2>/dev/null; true',
+        }),
         call('workspace_exec', {
           command:
             'echo v2 > app.js && git -c user.name=W -c user.email=w@example.com commit -qam change',
         }),
         call('test_push', {}),
         call('workspace_exec', { command: 'env | sort; cat .git/config' }),
+        { text: 'Done.' },
+      ];
+      const model = scriptedModel(steps);
+      const runtime = loopRuntime(model, { model: { provider: 'test', id: 'm' } });
+      const cli = cliSource();
+      const store = memoryStore();
+      const fyllo = createFramework({
+        store,
+        runtime,
+        sources: [cli],
+        gate: allowlistGate({ cli: { humans: ['me'] } }),
+        playbooks: [fixer],
+        workspaces: [ws],
+        tools: [testPush],
+        secrets: { GIT_PASSWORD: PASSWORD, API_KEY },
+      });
+      await fyllo.start();
+      await cli.say('!fix it');
+      for (let i = 0; i < 100; i++) {
+        await fyllo.settle();
+        if (!runtime.busy()) break;
+        await runtime.idle();
+      }
+      await fyllo.stop();
+
+      const results = (model.requests.at(-1)?.messages ?? []).flatMap((m: ModelMessage) =>
+        m.role === 'tool' ? [m.text] : [],
       );
+      expect(results).toHaveLength(6);
+      expect(results[0]).toMatch(/^Exit code 0 .*HOME=/s); // the commands ran
+      expect(results[4]).toMatch(/^pushed [0-9a-f]{40}$/);
+      for (const text of results) {
+        expect(text).not.toContain(REDACTED);
+        expect(text).not.toContain(PASSWORD);
+        expect(text).not.toContain(API_KEY);
+      }
+      // Nothing under the workspace root holds the password: no checkout, home or
+      // mirror config.
+      expect(filesContaining(join(dir, 'root'), PASSWORD)).toEqual([]);
+      expect(filesContaining(join(dir, 'root'), API_KEY)).toEqual([]);
+      expect(server.requests.some((r) => r.user === USER)).toBe(true);
+      // The ticket never ends here; destroy its checkout.
+      const ticket = store.snapshot().tickets[0];
+      if (ticket) await ws.release(ticketInfo(ticket), 'destroy');
+    } finally {
+      await server.close();
     }
-    steps.push({ text: 'Done.' });
-    const model = scriptedModel(steps);
-    const runtime = loopRuntime(model, { model: { provider: 'test', id: 'm' } });
-    const cli = cliSource();
-    const store = memoryStore();
-    const fyllo = createFramework({
-      store,
-      runtime,
-      sources: [cli],
-      gate: allowlistGate({ cli: { humans: ['me'] } }),
-      playbooks: [fixer],
-      workspaces: [ws],
-      tools: [testPush],
-      secrets: { GIT_PASSWORD: PASSWORD, API_KEY },
-    });
-    await fyllo.start();
-    await cli.say('!fix it');
-    for (let i = 0; i < 100; i++) {
-      await fyllo.settle();
-      if (!runtime.busy()) break;
-      await runtime.idle();
-    }
-    await fyllo.stop();
-
-    const results = (model.requests.at(-1)?.messages ?? []).flatMap((m: ModelMessage) =>
-      m.role === 'tool' ? [m.text] : [],
-    );
-    expect(results).toHaveLength(push ? 6 : 3);
-    expect(results[0]).toMatch(/^Exit code 0 .*HOME=/s); // the commands ran
-    if (push) expect(results[4]).toMatch(/^pushed [0-9a-f]{40}$/);
-    for (const text of results) {
-      expect(text).not.toContain(REDACTED);
-      expect(text).not.toContain(PASSWORD);
-      expect(text).not.toContain(API_KEY);
-    }
-    // Nothing under the workspace root holds the password: no checkout, home or
-    // mirror config.
-    expect(filesContaining(join(dir, 'root'), PASSWORD)).toEqual([]);
-    expect(filesContaining(join(dir, 'root'), API_KEY)).toEqual([]);
-    expect(server.requests.some((r) => r.user === USER)).toBe(true);
-    // The ticket never ends here; destroy its checkout.
-    const ticket = store.snapshot().tickets[0];
-    if (ticket) await ws.release(ticketInfo(ticket), 'destroy');
-  } finally {
-    await server.close();
-  }
-}
-
-describe('constraint: a workspace holds no secrets', () => {
-  test('the environment, git config and files, also after a push', async () => {
-    await holdsNoSecrets(true);
   });
 });

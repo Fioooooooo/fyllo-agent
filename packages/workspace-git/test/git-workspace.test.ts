@@ -11,20 +11,10 @@ import { join } from 'node:path';
 import { PermanentError } from '@fyllo-agent/core';
 import { afterEach, describe, expect, test } from 'vitest';
 import { type GitWorkspaceOptions, gitWorkspace } from '../src/git-workspace.js';
-import { workspaceLifecycle } from './helpers/lifecycle.js';
 import { httpRemote, makeRemote, pushBranch, sh, tempDir, ticket } from './helpers/repos.js';
 
 const signal = () => new AbortController().signal;
 const FILES = { 'src/app.js': 'export const greet = () => "helo";\n', 'README.md': '# app\n' };
-
-workspaceLifecycle('gitWorkspace', async () => {
-  const dir = tempDir('contract');
-  const remote = makeRemote(dir, FILES);
-  return {
-    provider: gitWorkspace({ root: join(dir, 'root'), repository: remote }),
-    cleanup: async () => rmSync(dir, { recursive: true, force: true }),
-  };
-});
 
 let dirs: string[] = [];
 afterEach(() => {
@@ -142,6 +132,30 @@ describe('release', () => {
     await ws.release(t, 'keep');
     expect(git(repo, 'log', '-1', '--format=%s')).toBe('fix');
     expect((await ws.prepare(t, signal())).cwd).toBe(repo);
+  });
+
+  test('of a workspace that was never prepared succeeds', async () => {
+    const { ws } = setup();
+    await ws.release(ticket('never'), 'destroy');
+    await ws.release(ticket('never'), 'keep');
+  });
+
+  test('twice, in both modes, succeeds', async () => {
+    const { ws } = setup();
+    const t = ticket('a');
+    await ws.prepare(t, signal());
+    await ws.release(t, 'keep');
+    await ws.release(t, 'keep');
+    await ws.release(t, 'destroy');
+    await ws.release(t, 'destroy');
+  });
+
+  test('of one ticket leaves another alone', async () => {
+    const { ws } = setup();
+    const b = await ws.prepare(ticket('b'), signal());
+    await ws.prepare(ticket('a'), signal());
+    await ws.release(ticket('a'), 'destroy');
+    expect((await ws.prepare(ticket('b'), signal())).id).toBe(b.id);
   });
 });
 
