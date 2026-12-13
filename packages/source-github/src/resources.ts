@@ -1,5 +1,6 @@
 // What a worker reads through the GitHub Source (design 06, "Resources"): an issue as it is
 // now, its comments, one comment. Pure: refs parsed here, pages built from REST objects.
+import type { ThreadRef } from '@fyllo-agent/core';
 import {
   type ItemsPage,
   itemPreview,
@@ -8,9 +9,8 @@ import {
   READ_ITEMS_MAX,
   type ResourceItem,
   type TextPage,
-  type ThreadRef,
   textPage,
-} from '@fyllo-agent/core';
+} from '@fyllo-agent/core/spi';
 import { actorOf, labelsOf, threadOf } from './map.js';
 import type { GhComment, GhIssue, GhUser } from './types.js';
 

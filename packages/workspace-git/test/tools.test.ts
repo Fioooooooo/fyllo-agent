@@ -5,8 +5,8 @@ import {
   silentLogger,
   type ToolDefinition,
   type ToolResult,
-  type WorkspaceHandle,
 } from '@fyllo-agent/core';
+import type { WorkspaceHandle } from '@fyllo-agent/core/spi';
 import { toolContext } from '@fyllo-agent/testing';
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
 import { type GitWorkspace, gitWorkspace } from '../src/git-workspace.js';

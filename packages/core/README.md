@@ -16,6 +16,13 @@ Every Fyllo application depends on this package.
 - `docs/design/02-spi.md`: the interfaces in `src/spi/`.
 - `docs/design/04-engine.md`: `decide`, effects, recovery.
 
+## Entry points
+
+- `@fyllo-agent/core`: for applications. Assembly, playbooks, the Gate, tools, domain types, errors.
+- `@fyllo-agent/core/spi`: for adapter authors. The Source, Store, AgentRuntime, ModelClient and WorkspaceProvider interfaces.
+
+Each name is exported from one entry only.
+
 ## Source layout
 
 ```
@@ -23,10 +30,10 @@ src/
   domain/   domain types: Trigger, Ticket, Playbook, Gate, actions and risks; definePlaybook
   core/     the pure engine: decide() and one file per command it handles
   shell/    I/O around the core: createFramework, effect dispatcher, prompts, protocol tools, redaction
-  spi/      interfaces for adapters: Store, Source, AgentRuntime, ModelClient, WorkspaceProvider, tools
+  spi/      interfaces, tool types, errors; spi/index.ts is the @fyllo-agent/core/spi entry
   loop/     loopRuntime: an AgentRuntime that runs the model loop on a ModelClient
   gates/    allowlistGate
-  index.ts  the public API
+  index.ts  the @fyllo-agent/core entry
 ```
 
 ## Docs

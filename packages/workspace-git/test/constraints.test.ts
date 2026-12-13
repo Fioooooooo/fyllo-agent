@@ -9,13 +9,13 @@ import {
   allowlistGate,
   createFramework,
   loopRuntime,
-  type ModelMessage,
   type Playbook,
   REDACTED,
   type ToolDefinition,
   ticketInfo,
   toolInput,
 } from '@fyllo-agent/core';
+import type { ModelMessage } from '@fyllo-agent/core/spi';
 import { cliSource, type ModelStep, memoryStore, scriptedModel } from '@fyllo-agent/testing';
 import { afterEach, describe, expect, test } from 'vitest';
 import { gitWorkspace } from '../src/git-workspace.js';

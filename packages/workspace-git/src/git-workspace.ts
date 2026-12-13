@@ -8,9 +8,8 @@ import {
   type TicketInfo,
   type ToolContext,
   type ToolDefinition,
-  type WorkspaceHandle,
-  type WorkspaceProvider,
 } from '@fyllo-agent/core';
+import type { WorkspaceHandle, WorkspaceProvider } from '@fyllo-agent/core/spi';
 import { type GitCredentials, GitError, git, writeAskpass } from './git.js';
 import { GitPushError, type GitPushResult, porcelainOutcome } from './push.js';
 import { type Checkout, workspaceTools } from './tools.js';

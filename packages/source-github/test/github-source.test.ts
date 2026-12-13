@@ -1,9 +1,5 @@
-import {
-  type KeyValue,
-  type SourceContext,
-  silentLogger,
-  type TriggerInput,
-} from '@fyllo-agent/core';
+import { silentLogger, type TriggerInput } from '@fyllo-agent/core';
+import type { KeyValue, SourceContext } from '@fyllo-agent/core/spi';
 import { describe, expect, test } from 'vitest';
 import { type GitHubSourceOptions, githubSource } from '../src/github-source.js';
 import { type FakeGitHubOptions, fakeGitHub } from '../src/testing/index.js';

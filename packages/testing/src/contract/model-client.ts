@@ -1,4 +1,5 @@
-import { type ModelClient, type ModelRequest, PermanentError } from '@fyllo-agent/core';
+import { PermanentError } from '@fyllo-agent/core';
+import type { ModelClient, ModelRequest } from '@fyllo-agent/core/spi';
 import { describe, expect, test } from 'vitest';
 
 /**

@@ -1,14 +1,7 @@
 // Reading through a Source end to end (design 02, v0.25): the card's `source` pointer, the
 // worker's scope, a host tool's `ToolContext.sources`, redaction, and the startup check.
-import {
-  type PageRequest,
-  type ResourcePage,
-  type Source,
-  type ThreadRef,
-  type ToolDefinition,
-  textPage,
-  toolInput,
-} from '@fyllo-agent/core';
+import { type ThreadRef, type ToolDefinition, toolInput } from '@fyllo-agent/core';
+import { type PageRequest, type ResourcePage, type Source, textPage } from '@fyllo-agent/core/spi';
 import { describe, expect, test } from 'vitest';
 import type { CliSource } from '../src/cli-source.js';
 import type { ModelStep } from '../src/scripted-model.js';

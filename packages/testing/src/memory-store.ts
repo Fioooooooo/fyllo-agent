@@ -1,10 +1,16 @@
+import type {
+  Decision,
+  DispositionRecord,
+  Effect,
+  Thread,
+  Ticket,
+  ToolCall,
+  Trigger,
+} from '@fyllo-agent/core';
 import {
   checkFence,
-  type Decision,
   type DecisionRepo,
-  type DispositionRecord,
   decodeDocument,
-  type Effect,
   encodeDocument,
   type HeldLease,
   holdLease,
@@ -12,13 +18,9 @@ import {
   type Repo,
   type Store,
   type StoredEffect,
-  type Thread,
-  type Ticket,
   type TicketRepo,
-  type ToolCall,
-  type Trigger,
   type Tx,
-} from '@fyllo-agent/core';
+} from '@fyllo-agent/core/spi';
 
 /** Encoded documents by id. */
 type Docs = Map<string, string>;

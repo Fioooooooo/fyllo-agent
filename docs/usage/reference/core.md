@@ -6,6 +6,20 @@ pnpm add @fyllo-agent/core
 
 Core has no runtime dependencies. All exports are listed here; types are exported with `import type`.
 
+Core has two entry points:
+
+| Import from | For | Exports |
+|---|---|---|
+| `@fyllo-agent/core` | Applications | Everything except the list below: `createFramework`, `loopRuntime`, `definePlaybook`, the Gate, tools, domain types, errors, `Observer`, `Logger`, the engine core |
+| `@fyllo-agent/core/spi` | Writing a Source, Store, AgentRuntime, ModelClient or WorkspaceProvider | The interfaces in [Interfaces you implement](#interfaces-you-implement) and [Workspaces](#workspaces), with their types and helpers: `textPage`, `itemPreview`, `READ_ITEMS_LIMIT`, `READ_ITEMS_MAX`, `renderSections`, `holdLease`, `checkFence`, `encodeDocument`, `decodeDocument` |
+
+Each name is exported from one entry only. An adapter often imports from both:
+
+```ts
+import { PermanentError, type TicketInfo } from '@fyllo-agent/core';
+import type { WorkspaceHandle, WorkspaceProvider } from '@fyllo-agent/core/spi';
+```
+
 > **Status (M2):** the durable engine with the model loop. The API may change until v1 (`0.1.0`).
 
 ## `createFramework(options)`
@@ -285,6 +299,8 @@ const REDACTED: '[REDACTED]';
 
 Guide: [Giving workers tools, Workspaces](../giving-workers-tools.md#workspaces).
 
+Import `WorkspaceProvider`, `WorkspaceHandle` and `WorkspaceReleaseMode` from `@fyllo-agent/core/spi`.
+
 ```ts
 interface WorkspaceProvider {
   readonly kind: string;                    // what a playbook's `workspace` names; unique
@@ -306,6 +322,8 @@ interface WorkspaceHandle {
 `prepare` runs as the effect `prepare_workspace` when a ticket is accepted, and again in every `launch`. `release` runs as `release_workspace` when the ticket ends, after its last turn: `destroy` for `done`, `dropped` and `closed`, `keep` for `failed` and `stopped`. `createFramework` refuses duplicate kinds, an unknown `workspace` in a playbook, a workspace tool whose name is taken, and a playbook listing a workspace tool in its `tools`. `SessionSpec.workspace` carries the handle to the runtime.
 
 ## Interfaces you implement
+
+Import `Source`, `AgentRuntime`, `ModelClient`, `Store` and their types from `@fyllo-agent/core/spi`. `Observer`, `Logger` and the errors come from `@fyllo-agent/core`.
 
 ### `Source`
 
@@ -370,7 +388,8 @@ Rules:
 - The framework redacts the page, then caps it at 20,000 characters, 50 items and 300 characters per item (a text `itemPreview` cut is kept as it is). `offset`, `total` and `next` stay your numbers.
 
 ```ts
-import { textPage, type ResourcePage, type Source, type ThreadRef } from '@fyllo-agent/core';
+import type { ThreadRef } from '@fyllo-agent/core';
+import { textPage, type ResourcePage, type Source } from '@fyllo-agent/core/spi';
 
 // Inside your Source object: refs are '<room>' (the room's topic now) and '<room>/<message id>'.
 const reading: Pick<Source, 'read' | 'threadOf'> = {
@@ -427,7 +446,8 @@ You rarely implement `AgentRuntime` yourself: `loopRuntime` builds one from a `M
 A `ModelClient` makes **one** model request. It never runs tools and never loops. `loopRuntime` turns it into an `AgentRuntime` and does everything between requests: the guard, tool calls, steering, events and limits. Use a packaged client ([`@fyllo-agent/runtime-ai-sdk`](runtime-ai-sdk.md)) or write one for your model API.
 
 ```ts
-import { loopRuntime, type ModelClient } from '@fyllo-agent/core';
+import { loopRuntime } from '@fyllo-agent/core';
+import type { ModelClient } from '@fyllo-agent/core/spi';
 
 const runtime = loopRuntime(client, {
   model: { provider: 'gateway', id: 'some-model' },   // optional: for sessions without SessionSpec.model

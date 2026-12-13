@@ -1,11 +1,5 @@
-import {
-  type ModelClient,
-  type ModelRequest,
-  type ModelResponse,
-  type ModelUsage,
-  PermanentError,
-  TransientError,
-} from '@fyllo-agent/core';
+import { PermanentError, TransientError } from '@fyllo-agent/core';
+import type { ModelClient, ModelRequest, ModelResponse, ModelUsage } from '@fyllo-agent/core/spi';
 
 /** What the scripted model answers to one request. */
 export type ModelStep =

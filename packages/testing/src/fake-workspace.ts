@@ -4,10 +4,12 @@ import {
   type ToolContext,
   type ToolDefinition,
   toolInput,
-  type WorkspaceHandle,
-  type WorkspaceProvider,
-  type WorkspaceReleaseMode,
 } from '@fyllo-agent/core';
+import type {
+  WorkspaceHandle,
+  WorkspaceProvider,
+  WorkspaceReleaseMode,
+} from '@fyllo-agent/core/spi';
 
 export interface FakeWorkspaceOptions {
   /** What a playbook's `workspace` names. Default `'fake'`. */

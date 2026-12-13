@@ -1,14 +1,7 @@
 import { createInterface } from 'node:readline';
 import type { Readable, Writable } from 'node:stream';
-import type {
-  Actor,
-  OutboundMessage,
-  SendResult,
-  Source,
-  SourceContext,
-  ThreadRef,
-  TriggerInput,
-} from '@fyllo-agent/core';
+import type { Actor, ThreadRef, TriggerInput } from '@fyllo-agent/core';
+import type { OutboundMessage, SendResult, Source, SourceContext } from '@fyllo-agent/core/spi';
 
 export interface CliSourceOptions {
   /** Source instance id. Default `cli`. */

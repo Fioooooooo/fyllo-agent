@@ -1,6 +1,6 @@
 // Reading through the GitHub Source (design 06, "Resources"): refs, the issue now, comments
 // paged across GitHub's pages, one comment, and what is not part of the Thread.
-import type { PageRequest, ResourcePage } from '@fyllo-agent/core';
+import type { PageRequest, ResourcePage } from '@fyllo-agent/core/spi';
 import { describe, expect, test } from 'vitest';
 import { githubSource } from '../src/github-source.js';
 import { commentsWindow, parseRef } from '../src/resources.js';

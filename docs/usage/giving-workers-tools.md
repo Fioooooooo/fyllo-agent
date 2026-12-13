@@ -273,7 +273,8 @@ For anything else, write a `WorkspaceProvider`:
 // workspaces/scratch.ts
 import { mkdir, readFile, rm } from 'node:fs/promises';
 import { join, relative, resolve } from 'node:path';
-import type { ToolDefinition, WorkspaceProvider } from '@fyllo-agent/core';
+import type { ToolDefinition } from '@fyllo-agent/core';
+import type { WorkspaceProvider } from '@fyllo-agent/core/spi';
 import { z } from 'zod';
 
 const ROOT = '/var/lib/my-app/workspaces';

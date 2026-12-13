@@ -1,4 +1,4 @@
-import type { SessionSpec } from '@fyllo-agent/core';
+import type { SessionSpec } from '@fyllo-agent/core/spi';
 import { expect, test } from 'vitest';
 import { fakeRuntime, type Turn } from '../src/fake-runtime.js';
 

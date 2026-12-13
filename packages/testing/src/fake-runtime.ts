@@ -1,3 +1,4 @@
+import type { ToolResult } from '@fyllo-agent/core';
 import type {
   AgentMessage,
   AgentRuntime,
@@ -5,8 +6,7 @@ import type {
   RuntimeCapabilities,
   RuntimeEvent,
   SessionSpec,
-  ToolResult,
-} from '@fyllo-agent/core';
+} from '@fyllo-agent/core/spi';
 
 /** One thing the scripted worker does in a turn. */
 export type Step =

@@ -1,12 +1,7 @@
 // Tests for the createFramework shell (core), using the memory store and a stub runtime that
 // records calls and plays no turns.
-import {
-  allowlistGate,
-  createFramework,
-  type SessionSpec,
-  type Source,
-  type SourceContext,
-} from '@fyllo-agent/core';
+import { allowlistGate, createFramework } from '@fyllo-agent/core';
+import type { SessionSpec, Source, SourceContext } from '@fyllo-agent/core/spi';
 import { describe, expect, test } from 'vitest';
 import { memoryStore } from '../src/memory-store.js';
 import { playbook, setup, stubRuntime } from './helpers/framework-fixtures.js';

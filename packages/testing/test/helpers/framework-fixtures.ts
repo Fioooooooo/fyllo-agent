@@ -1,20 +1,22 @@
 // Shared setup for tests of the createFramework shell: the memory store, a stub runtime that
 // records calls and plays no turns, a recording Source, a manual clock and counter ids.
 import {
-  type AgentRuntime,
   allowlistGate,
   createFramework,
   type DomainEvent,
   type FrameworkOptions,
-  type OutboundMessage,
   type Playbook,
-  type RuntimeEvent,
-  type SendResult,
-  type SessionSpec,
-  type Source,
-  type SourceContext,
   type TriggerInput,
 } from '@fyllo-agent/core';
+import type {
+  AgentRuntime,
+  OutboundMessage,
+  RuntimeEvent,
+  SendResult,
+  SessionSpec,
+  Source,
+  SourceContext,
+} from '@fyllo-agent/core/spi';
 import { memoryStore } from '../../src/memory-store.js';
 
 export const now = new Date('2026-12-01T09:00:00Z');

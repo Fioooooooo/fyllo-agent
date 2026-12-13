@@ -1,4 +1,5 @@
-// Public API of @fyllo-agent/core. See docs/usage/reference/core.md.
+// Public API of @fyllo-agent/core, for applications. Adapter authors: @fyllo-agent/core/spi.
+// See docs/usage/reference/core.md.
 
 export { activityOf } from './core/activity.js';
 export type { Command, CommandType } from './core/commands.js';
@@ -62,76 +63,17 @@ export type { LoopOptions, LoopRuntime } from './loop/loop-runtime.js';
 export { loopRuntime } from './loop/loop-runtime.js';
 export type { Framework, FrameworkOptions } from './shell/framework.js';
 export { createFramework } from './shell/framework.js';
-export { itemPreview, READ_ITEMS_LIMIT, READ_ITEMS_MAX, textPage } from './shell/read.js';
 export { REDACTED } from './shell/redact.js';
-export { decodeDocument, encodeDocument } from './spi/codec.js';
 export { Later, LeaseLostError, PermanentError, TransientError } from './spi/errors.js';
-export type { HeldLease, LeaseBackend } from './spi/lease.js';
-export { checkFence, holdLease } from './spi/lease.js';
 export type { Logger } from './spi/logger.js';
 export { silentLogger } from './spi/logger.js';
-export type {
-  ModelClient,
-  ModelMessage,
-  ModelRequest,
-  ModelResponse,
-  ModelToolCall,
-  ModelToolSchema,
-  ModelUsage,
-} from './spi/model.js';
 export type { Observer } from './spi/observer.js';
-export type {
-  AgentMessage,
-  AgentRuntime,
-  JsonSchema,
-  ModelRef,
-  PromptSection,
-  RuntimeCapabilities,
-  RuntimeEvent,
-  SessionHandle,
-  SessionSpec,
-  ToolBinding,
-  ToolCallOptions,
-  ToolGuard,
-  ToolResult,
-} from './spi/runtime.js';
-export { renderSections } from './spi/runtime.js';
+export type { ModelRef, ToolResult } from './spi/runtime.js';
 export type { SecretResolver } from './spi/secrets.js';
-export type {
-  ItemsPage,
-  OutboundMessage,
-  PageRequest,
-  ReadPage,
-  ResourceItem,
-  ResourcePage,
-  ResourceRef,
-  SendResult,
-  Source,
-  SourceContext,
-  TextPage,
-} from './spi/source.js';
 export type {
   StandardJSONSchemaV1,
   StandardSchemaV1,
   StandardTypedV1,
 } from './spi/standard-schema.js';
-export type {
-  DecisionQuery,
-  DecisionRepo,
-  EffectQueue,
-  KeyValue,
-  Lease,
-  LeaseOptions,
-  Repo,
-  Store,
-  StoredEffect,
-  TicketRepo,
-  Tx,
-} from './spi/store.js';
 export type { ToolContext, ToolDefinition, ToolInput, ToolInputIssue } from './spi/tools.js';
 export { toolInput } from './spi/tools.js';
-export type {
-  WorkspaceHandle,
-  WorkspaceProvider,
-  WorkspaceReleaseMode,
-} from './spi/workspace.js';

@@ -1,4 +1,5 @@
-import { type ReadPage, silentLogger, type TicketInfo, type ToolContext } from '@fyllo-agent/core';
+import { silentLogger, type TicketInfo, type ToolContext } from '@fyllo-agent/core';
+import type { ReadPage } from '@fyllo-agent/core/spi';
 
 /** The ticket `toolContext` uses unless one is given. */
 export const TEST_TICKET: TicketInfo = {

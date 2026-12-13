@@ -6,12 +6,10 @@ import {
   createFramework,
   type DomainEvent,
   Later,
-  type OutboundMessage,
-  type SendResult,
-  type SessionSpec,
   type Ticket,
   TransientError,
 } from '@fyllo-agent/core';
+import type { OutboundMessage, SendResult, SessionSpec } from '@fyllo-agent/core/spi';
 import { describe, expect, test } from 'vitest';
 import { memoryStore } from '../src/memory-store.js';
 import {

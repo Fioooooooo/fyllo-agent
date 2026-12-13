@@ -7,13 +7,8 @@
 // Phase `recover`: a new engine on the same database. The worker repeats the same report (as a
 //   model might) and finishes. Prints the Inputs of the recovered turn as JSON, then exits.
 import { appendFileSync, existsSync, readFileSync } from 'node:fs';
-import {
-  allowlistGate,
-  createFramework,
-  type OutboundMessage,
-  type Source,
-  type SourceContext,
-} from '@fyllo-agent/core';
+import { allowlistGate, createFramework } from '@fyllo-agent/core';
+import type { OutboundMessage, Source, SourceContext } from '@fyllo-agent/core/spi';
 import { echoPlaybook, fakeRuntime, type Step, type Turn } from '@fyllo-agent/testing';
 import { sqliteStore } from '../../src/sqlite-store.js';
 

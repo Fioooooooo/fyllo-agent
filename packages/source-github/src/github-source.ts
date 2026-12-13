@@ -1,3 +1,4 @@
+import type { ToolDefinition, TriggerInput } from '@fyllo-agent/core';
 import type {
   OutboundMessage,
   PageRequest,
@@ -5,9 +6,7 @@ import type {
   SendResult,
   Source,
   SourceContext,
-  ToolDefinition,
-  TriggerInput,
-} from '@fyllo-agent/core';
+} from '@fyllo-agent/core/spi';
 import { createClient, type GitHubClient, GitHubError, serialQueue, WEB_URL } from './client.js';
 import { commentTrigger, eventTrigger, type MapContext, openedTrigger } from './map.js';
 import {

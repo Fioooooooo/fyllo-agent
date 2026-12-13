@@ -1,12 +1,5 @@
-import {
-  type Decision,
-  type Effect,
-  LeaseLostError,
-  type Store,
-  type StoredEffect,
-  type Ticket,
-  type Tx,
-} from '@fyllo-agent/core';
+import { type Decision, type Effect, LeaseLostError, type Ticket } from '@fyllo-agent/core';
+import type { Store, StoredEffect, Tx } from '@fyllo-agent/core/spi';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 
 /** One empty database for one test. */

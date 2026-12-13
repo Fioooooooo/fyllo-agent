@@ -3,14 +3,8 @@
 // on a local bare repository that stands for GitHub's. Steps 6–9 (CI, review, `endOn`, resume)
 // need M5. No tokens.
 import { rmSync } from 'node:fs';
-import {
-  allowlistGate,
-  createFramework,
-  loopRuntime,
-  type ModelMessage,
-  type ModelRequest,
-  type Ticket,
-} from '@fyllo-agent/core';
+import { allowlistGate, createFramework, loopRuntime, type Ticket } from '@fyllo-agent/core';
+import type { ModelMessage, ModelRequest } from '@fyllo-agent/core/spi';
 import { type ModelStep, memoryStore, scriptedModel } from '@fyllo-agent/testing';
 import { gitWorkspace } from '@fyllo-agent/workspace-git';
 import { afterEach, describe, expect, test } from 'vitest';

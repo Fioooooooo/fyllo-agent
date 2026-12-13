@@ -20,6 +20,8 @@ This document defines the contracts between the framework and the application. I
 
 **Decision:** `@fyllo-agent/core` depends on no vendor SDK. Adapters are separate packages, so applications install only what they use.
 
+**Decision: two entry points.** `@fyllo-agent/core` is for applications: assembly, playbooks, the Gate, tools, domain types, errors and the engine core. `@fyllo-agent/core/spi` is for adapter authors: the `Source`, `Store`, `AgentRuntime`, `ModelClient` and `WorkspaceProvider` interfaces with their types and helpers. Each name is exported from one entry only. An application developer remembers one import; an adapter imports from both. The entries follow the audience, not the source folders, so moving a file changes no import.
+
 **Installing.** An application picks the packages it needs. Installing `@fyllo-agent/core` installs no adapter. For example, an application that calls a model through an internal OpenAI-compatible gateway installs:
 
 ```bash
@@ -324,7 +326,7 @@ type ToolGuard = (call: { session: string; tool: string; args: unknown }) =>
 **Decision:** `@fyllo-agent/core` includes a **loop helper**, `loopRuntime(client, options)`. It turns any `ModelClient` into a full `AgentRuntime`: steering, the guard, interrupts, budgets, events and transcripts stored for resume all come from the loop helper, not from the model client.
 
 ```ts
-// @fyllo-agent/core. Fyllo's own types, no dependencies.
+// @fyllo-agent/core/spi. Fyllo's own types, no dependencies.
 interface ModelClient {
   /** One model step. Never runs tools and never loops. Throws TransientError / PermanentError. */
   complete(req: {

@@ -2,12 +2,12 @@
 // a message. The real loop with a scripted model; no tokens.
 import {
   type FrameworkOptions,
-  type ModelMessage,
   type Playbook,
   REDACTED,
   type ToolDefinition,
   toolInput,
 } from '@fyllo-agent/core';
+import type { ModelMessage } from '@fyllo-agent/core/spi';
 import { describe, expect, test } from 'vitest';
 import type { ModelStep, RecordedRequest } from '../src/scripted-model.js';
 import { triage as baseTriage, report, runLoop, toolResults } from './helpers/run-fixtures.js';

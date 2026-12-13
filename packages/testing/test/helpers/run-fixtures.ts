@@ -6,12 +6,10 @@ import {
   createFramework,
   type FrameworkOptions,
   loopRuntime,
-  type ModelMessage,
   type Playbook,
-  type RuntimeEvent,
-  type Source,
   type Ticket,
 } from '@fyllo-agent/core';
+import type { ModelMessage, RuntimeEvent, Source } from '@fyllo-agent/core/spi';
 import { afterEach, expect } from 'vitest';
 import { type CliSource, cliSource } from '../../src/cli-source.js';
 import type { FakeRuntime, Step, TurnView } from '../../src/fake-runtime.js';

@@ -9,6 +9,10 @@
     ".": {
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
+    },
+    "./spi": {
+      "types": "./dist/spi/index.d.ts",
+      "default": "./dist/spi/index.js"
     }
   },
   "files": [

@@ -7,7 +7,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
-import { decodeDocument, type Ticket } from '@fyllo-agent/core';
+import type { Ticket } from '@fyllo-agent/core';
+import { decodeDocument } from '@fyllo-agent/core/spi';
 import { afterEach, expect, test } from 'vitest';
 
 const root = fileURLToPath(new URL('../../../', import.meta.url));

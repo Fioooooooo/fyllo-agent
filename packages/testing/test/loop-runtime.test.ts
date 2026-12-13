@@ -1,9 +1,5 @@
-import {
-  loopRuntime,
-  PermanentError,
-  type RuntimeEvent,
-  type SessionSpec,
-} from '@fyllo-agent/core';
+import { loopRuntime, PermanentError } from '@fyllo-agent/core';
+import type { RuntimeEvent, SessionSpec } from '@fyllo-agent/core/spi';
 import { describe, expect, test } from 'vitest';
 import { type ModelStep, scriptedModel } from '../src/scripted-model.js';
 import { deferred, MODEL } from './helpers/run-fixtures.js';

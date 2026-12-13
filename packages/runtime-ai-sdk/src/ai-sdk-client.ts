@@ -1,13 +1,12 @@
+import { PermanentError, TransientError } from '@fyllo-agent/core';
 import {
   type ModelClient,
   type ModelMessage,
   type ModelRequest,
   type ModelResponse,
-  PermanentError,
   type PromptSection,
   renderSections,
-  TransientError,
-} from '@fyllo-agent/core';
+} from '@fyllo-agent/core/spi';
 import {
   type ModelMessage as AiModelMessage,
   APICallError,

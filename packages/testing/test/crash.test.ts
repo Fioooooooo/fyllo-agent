@@ -2,7 +2,8 @@
 // recovery note and nothing is sent twice. The real-process version (SIGKILL on SQLite) is in
 // @fyllo-agent/store-sqlite. Crashes are simulated with harness.crash(): the engine's store
 // handle and runtime die where they are, and nothing is stopped or released.
-import type { OutboundMessage, SendResult, Ticket } from '@fyllo-agent/core';
+import type { Ticket } from '@fyllo-agent/core';
+import type { OutboundMessage, SendResult } from '@fyllo-agent/core/spi';
 import { describe, expect, test } from 'vitest';
 import type { Step } from '../src/fake-runtime.js';
 import type { Harness } from '../src/harness.js';

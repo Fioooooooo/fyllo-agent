@@ -1,5 +1,6 @@
 import { createOpenAICompatible } from '@ai-sdk/openai-compatible';
-import { type ModelRequest, PermanentError, TransientError } from '@fyllo-agent/core';
+import { PermanentError, TransientError } from '@fyllo-agent/core';
+import type { ModelRequest } from '@fyllo-agent/core/spi';
 import { type ModelContractScenario, modelClientContract } from '@fyllo-agent/testing/contract';
 import { afterAll, describe, expect, test } from 'vitest';
 import { aiSdkClient, classify, toAiMessages } from '../src/ai-sdk-client.js';
