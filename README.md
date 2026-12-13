@@ -16,14 +16,18 @@ How Fyllo works inside, and why: start with [docs/design/README.md](docs/design/
 
 ```
 packages/
-  core/       @fyllo-agent/core      engine, domain model, SPI (no runtime dependencies)
-  testing/    @fyllo-agent/testing   in-memory store, fake runtime, CLI Source, scenario harness
-docs/usage/   usage docs: guides + API reference (shipped in @fyllo-agent/core)
-docs/design/  design documents
-scripts/      repo scripts
+  core/            @fyllo-agent/core            engine, domain model, SPI (no runtime dependencies)
+  testing/         @fyllo-agent/testing         in-memory store, fake runtime, CLI Source, scenario harness
+  store-sqlite/    @fyllo-agent/store-sqlite    Store on node:sqlite
+  runtime-ai-sdk/  @fyllo-agent/runtime-ai-sdk  ModelClient on AI SDK
+  source-github/   @fyllo-agent/source-github   Source for GitHub issues, branch and pull request tools
+  workspace-git/   @fyllo-agent/workspace-git   a git checkout per ticket, with file and command tools
+docs/usage/        usage docs: guides + API reference (shipped in @fyllo-agent/core)
+docs/design/       design documents
+scripts/           repo scripts
 ```
 
-More packages (stores, `runtime-ai-sdk`, sources, workspaces) are added as the milestones need them. See [02-spi](docs/design/02-spi.md#packages).
+Each package has a README.md that introduces it: what it is, its rules, and its source layout.
 
 ## Development
 
@@ -41,6 +45,6 @@ Tests import workspace packages from source (`vitest.config.ts` aliases `@fyllo-
 
 ### Adding a package
 
-1. Create `packages/<name>/` with `package.json` (name `@fyllo-agent/<name>`, same version as the other packages), `tsconfig.json` (copy one from an existing package) and `src/index.ts`.
+1. Create `packages/<name>/` with `package.json` (name `@fyllo-agent/<name>`, same version as the other packages), `tsconfig.json` (copy one from an existing package), `src/index.ts` and a short `README.md` (copy the shape of an existing one).
 2. Add it to `references` in the root `tsconfig.json`, and to the package's own `references` for each workspace package it depends on.
 3. Run `pnpm install` and `pnpm check`.
