@@ -129,7 +129,7 @@ A check runs the example bug-fix playbook end to end against a real model and a 
 FYLLO_LIVE_BASE_URL=… FYLLO_LIVE_API_KEY=… FYLLO_LIVE_MODEL=… \
 FYLLO_GITHUB_LIVE_REPO=owner/fyllo-live-check \
 FYLLO_GITHUB_BOT_TOKEN=… \
-pnpm vitest run packages/source-github/src/live-bugfix.test.ts
+pnpm vitest run packages/source-github/test/live-bugfix.test.ts
 ```
 
 - **Model:** any OpenAI-compatible endpoint. A turn is capped at 60 model steps.

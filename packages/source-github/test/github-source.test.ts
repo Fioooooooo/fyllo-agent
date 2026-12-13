@@ -1,0 +1,332 @@
+import {
+  allowlistGate,
+  createFramework,
+  definePlaybook,
+  type KeyValue,
+  type SourceContext,
+  silentLogger,
+  type TriggerInput,
+} from '@fyllo-agent/core';
+import { fakeRuntime, memoryStore } from '@fyllo-agent/testing';
+import { describe, expect, test } from 'vitest';
+import { type GitHubSourceOptions, githubSource } from '../src/github-source.js';
+import { type FakeGitHub, type FakeGitHubOptions, fakeGitHub } from '../src/testing/index.js';
+
+const REPO = 'acme/app';
+const T0 = new Date('2026-12-01T09:00:00Z');
+
+function clockAt(start = T0) {
+  let ms = start.getTime();
+  return {
+    now: () => new Date(ms),
+    advance: (s: number) => {
+      ms += s * 1000;
+    },
+  };
+}
+
+function stubContext(state: Map<string, unknown> = new Map()) {
+  const received: TriggerInput[] = [];
+  const kv: KeyValue = {
+    get: async <T>(k: string) => state.get(k) as T | undefined,
+    set: async (k, v) => void state.set(k, structuredClone(v)),
+    delete: async (k) => void state.delete(k),
+  };
+  const ctx: SourceContext = {
+    async receive(t) {
+      if (received.some((r) => r.id === t.id)) return 'duplicate';
+      received.push(t);
+      return 'accepted';
+    },
+    state: kv,
+    log: silentLogger,
+  };
+  return { ctx, received, state };
+}
+
+function setup(
+  overrides: Partial<GitHubSourceOptions> = {},
+  fakeOptions: FakeGitHubOptions = {},
+  clock = clockAt(),
+) {
+  const gh = fakeGitHub({ clock: clock.now, ...fakeOptions });
+  const source = githubSource({
+    id: 'gh',
+    repos: [REPO],
+    token: 'test-token',
+    fetch: gh.fetch,
+    clock: clock.now,
+    pollIntervalMs: 3_600_000, // tests call sync() themselves
+    ...overrides,
+  });
+  return { gh, source, clock, ...stubContext() };
+}
+
+const ids = (ts: TriggerInput[]) => ts.map((t) => `${t.kind} ${t.id}`);
+const _listCalls = (gh: FakeGitHub) =>
+  gh.requests.filter((r) => r.path === `/repos/${REPO}/issues`).length;
+
+describe('githubSource: polling', () => {
+  test('only activity after the first start becomes Triggers, in order, without duplicates', async () => {
+    const { gh, source, ctx, received, clock } = setup();
+    gh.openIssue(REPO, { title: 'Old bug', labels: ['bug'] });
+    clock.advance(10);
+    await source.start(ctx);
+    await source.sync();
+    expect(received).toEqual([]);
+
+    clock.advance(10);
+    const n = gh.openIssue(REPO, { title: 'Login fails', body: 'Steps', labels: ['bug'] });
+    clock.advance(1);
+    gh.comment(REPO, n, 'dev', 'Also on Firefox');
+    clock.advance(1);
+    gh.label(REPO, n, 'p1', 'lead');
+    clock.advance(1);
+    gh.close(REPO, n, 'lead');
+    clock.advance(1);
+    gh.reopen(REPO, n, 'lead');
+    await source.sync();
+    // A label chosen at creation is a labeled event too, as on GitHub.
+    expect(received.map((t) => `${t.kind} ${t.data?.label ?? ''}`.trim())).toEqual([
+      'issue.opened',
+      'issue.labeled bug',
+      'issue.comment',
+      'issue.labeled p1',
+      'issue.closed',
+      'issue.reopened',
+    ]);
+    expect(received[0]).toMatchObject({
+      id: `gh:${REPO}#2`,
+      threads: [`gh:${REPO}#2`],
+      actor: { id: 'qa1', kind: 'human' },
+      data: { repo: REPO, number: 2, labels: ['bug', 'p1'], state: 'open' },
+      replyTo: [{ source: 'gh', target: `${REPO}#2` }],
+    });
+
+    // Activity on an issue opened before the first start still counts.
+    clock.advance(5);
+    gh.comment(REPO, 1, 'dev', 'Still broken');
+    await source.sync();
+    await source.sync();
+    expect(received.slice(6).map((t) => t.kind)).toEqual(['issue.comment']);
+    expect(new Set(received.map((t) => t.id)).size).toBe(received.length);
+    await source.stop();
+  });
+
+  test("the agent's own activity, pull requests and other event types are skipped", async () => {
+    const { gh, source, ctx, received, clock } = setup();
+    await source.start(ctx);
+    clock.advance(10);
+    const n = gh.openIssue(REPO, { title: 'Bug' });
+    gh.comment(REPO, n, 'fyllo-bot', 'I am the agent');
+    gh.label(REPO, n, 'bug', 'fyllo-bot');
+    gh.openIssue(REPO, { title: 'A PR', pullRequest: true });
+    await source.sync();
+    expect(ids(received)).toEqual([`issue.opened gh:${REPO}#1`]);
+    await source.stop();
+  });
+
+  test('a mention of the agent addresses it; the default handle is the login', async () => {
+    const { gh, source, ctx, received, clock } = setup();
+    await source.start(ctx);
+    clock.advance(10);
+    const n = gh.openIssue(REPO, { title: 'Bug' });
+    gh.comment(REPO, n, 'dev', '@fyllo-bot please look');
+    gh.comment(REPO, n, 'dev', 'cc @fyllo-bots');
+    await source.sync();
+    expect(received.map((t) => t.addressed)).toEqual([null, 'mention', null]);
+    await source.stop();
+  });
+
+  test('custom mention handles', async () => {
+    const { gh, source, ctx, received, clock } = setup({ agent: { mentions: ['@fyllo'] } });
+    await source.start(ctx);
+    clock.advance(10);
+    const n = gh.openIssue(REPO, { title: 'Bug' });
+    gh.comment(REPO, n, 'dev', '@fyllo please look');
+    await source.sync();
+    expect(received.map((t) => t.addressed)).toEqual([null, 'mention']);
+    await source.stop();
+  });
+
+  test('the cursor survives a restart; activity while stopped is picked up', async () => {
+    const clock = clockAt();
+    const first = setup({}, {}, clock);
+    await first.source.start(first.ctx);
+    clock.advance(10);
+    first.gh.openIssue(REPO, { title: 'One' });
+    await first.source.sync();
+    await first.source.stop();
+
+    clock.advance(3600);
+    first.gh.openIssue(REPO, { title: 'Two' });
+    const again = githubSource({
+      id: 'gh',
+      repos: [REPO],
+      token: 'test-token',
+      fetch: first.gh.fetch,
+      clock: clock.now,
+      pollIntervalMs: 3_600_000,
+    });
+    const second = stubContext(first.state);
+    await again.start(second.ctx);
+    await again.sync();
+    expect(second.received.map((t) => t.id)).toContain(`gh:${REPO}#2`);
+    expect(first.state.get(`repo/${REPO}`)).toMatchObject({ baseline: T0 });
+    await again.stop();
+  });
+
+  test('pagination follows link headers', async () => {
+    const { gh, source, ctx, received, clock } = setup({}, { maxPerPage: 2 });
+    await source.start(ctx);
+    clock.advance(10);
+    const n = gh.openIssue(REPO, { title: 'Busy' });
+    for (let i = 0; i < 5; i++) gh.comment(REPO, n, 'dev', `c${i}`);
+    for (let i = 0; i < 3; i++) gh.openIssue(REPO, { title: `other ${i}` });
+    await source.sync();
+    expect(received.filter((t) => t.kind === 'issue.comment').map((t) => t.text)).toEqual([
+      'c0',
+      'c1',
+      'c2',
+      'c3',
+      'c4',
+    ]);
+    expect(received.filter((t) => t.kind === 'issue.opened')).toHaveLength(4);
+    await source.stop();
+  });
+
+  test('a failed poll changes nothing; the next one catches up', async () => {
+    const { gh, source, ctx, received, clock } = setup();
+    await source.start(ctx);
+    clock.advance(10);
+    gh.openIssue(REPO, { title: 'Bug' });
+    gh.fail({ path: /\/events$/, status: 502 });
+    await expect(source.sync()).rejects.toThrow('GitHub 502');
+    await source.sync();
+    expect(received.map((t) => t.kind)).toEqual(['issue.opened']);
+    await source.stop();
+  });
+
+  test('bad credentials fail the start', async () => {
+    const { source, ctx } = setup({ token: 'wrong' });
+    await expect(source.start(ctx)).rejects.toThrow(/github source 'gh': GitHub 401/);
+  });
+});
+
+describe('githubSource: send', () => {
+  const message = (id: string, target = `${REPO}#1`) => ({
+    id,
+    to: { source: 'gh', target },
+    text: 'Fixed in #2',
+  });
+
+  test('posts a comment with a hidden marker; a repeated send finds it instead of posting', async () => {
+    const { gh, source, ctx } = setup();
+    gh.openIssue(REPO, { title: 'Bug' });
+    await source.start(ctx);
+    const first = await source.send(message('m1'));
+    expect(first).toMatchObject({ ok: true });
+    const posted = gh.comments(REPO, 1);
+    expect(posted).toHaveLength(1);
+    expect(posted[0]?.body).toBe('Fixed in #2\n\n<!-- fyllo:message:m1 -->');
+    expect(posted[0]?.user?.login).toBe('fyllo-bot');
+
+    expect(await source.send(message('m1'))).toEqual(first);
+    expect(gh.comments(REPO, 1)).toHaveLength(1);
+    expect(gh.requests.filter((r) => r.method === 'POST')).toHaveLength(1);
+    await source.stop();
+  });
+
+  test('a marker in someone else’s comment does not count', async () => {
+    const { gh, source, ctx } = setup();
+    gh.openIssue(REPO, { title: 'Bug' });
+    gh.comment(REPO, 1, 'mallory', 'x <!-- fyllo:message:m1 -->');
+    await source.start(ctx);
+    expect(await source.send(message('m1'))).toMatchObject({ ok: true });
+    expect(gh.comments(REPO, 1)).toHaveLength(2);
+    await source.stop();
+  });
+
+  test('failures map to retry, permanent or gone', async () => {
+    const { gh, source, ctx } = setup();
+    gh.openIssue(REPO, { title: 'Bug' });
+    await source.start(ctx);
+    const post = { method: 'POST', path: /\/comments$/ };
+    gh.fail({ ...post, status: 429, headers: { 'retry-after': '30' } });
+    expect(await source.send(message('a'))).toMatchObject({ ok: false, retry: true });
+    gh.fail({ ...post, status: 403, headers: { 'x-ratelimit-remaining': '0' } });
+    expect(await source.send(message('b'))).toMatchObject({ ok: false, retry: true });
+    gh.fail({ ...post, status: 403, message: 'You have exceeded a secondary rate limit' });
+    expect(await source.send(message('c'))).toMatchObject({ ok: false, retry: true });
+    gh.fail({ ...post, status: 503 });
+    expect(await source.send(message('d'))).toMatchObject({ ok: false, retry: true });
+    gh.fail({ ...post, status: 403, message: 'Issue is locked' });
+    expect(await source.send(message('e'))).toMatchObject({ ok: false, retry: false });
+    gh.fail({ ...post, status: 422 });
+    expect(await source.send(message('f'))).toMatchObject({ ok: false, retry: false });
+    expect(await source.send(message('g', `${REPO}#99`))).toMatchObject({
+      ok: false,
+      retry: false,
+      gone: true,
+    });
+    gh.fail({ path: /\/comments$/, status: 410 });
+    expect(await source.send(message('h'))).toMatchObject({ ok: false, gone: true });
+    expect(await source.send(message('i', 'not-a-target'))).toMatchObject({
+      ok: false,
+      retry: false,
+    });
+    expect(gh.comments(REPO, 1)).toEqual([]);
+    await source.stop();
+  });
+});
+
+describe('githubSource in a framework', () => {
+  test('a labelled issue becomes a would_accept decision in observe mode', async () => {
+    const clock = clockAt();
+    const gh = fakeGitHub({ clock: clock.now });
+    const source = githubSource({
+      id: 'gh',
+      repos: [REPO],
+      token: 'test-token',
+      fetch: gh.fetch,
+      clock: clock.now,
+      pollIntervalMs: 3_600_000,
+    });
+    const bugfix = definePlaybook({
+      id: 'bugfix',
+      version: 1,
+      description: 'Fix a reported bug',
+      match: (t) => (t.kind === 'issue.labeled' && t.data?.label === 'bug' ? 'start' : 'no'),
+      mode: 'observe',
+      priority: 'normal',
+      instructions: 'Fix it.',
+      initialStage: 'triage',
+      stages: {
+        triage: { description: 'Look', next: ['fixed'] },
+        fixed: { description: 'Fixed', next: [], terminal: 'done' },
+      },
+      communication: { ack: 'none', progress: 'none', maxWords: 100 },
+    });
+    const fyllo = createFramework({
+      store: memoryStore(),
+      runtime: fakeRuntime(),
+      sources: [source],
+      gate: allowlistGate({ gh: { humans: ['qa1'] } }),
+      playbooks: [bugfix],
+      clock: clock.now,
+    });
+    await fyllo.start();
+    clock.advance(10);
+    gh.openIssue(REPO, { title: 'Login fails', labels: ['bug'] });
+    gh.openIssue(REPO, { title: 'Question', labels: ['question'] });
+    await source.sync();
+    await fyllo.settle();
+    const decisions = (await fyllo.decisions()).filter((d) => d.kind === 'would_accept');
+    expect(decisions.map((d) => d.playbook)).toEqual(['bugfix']);
+    const trigger = await fyllo.trigger(decisions[0]?.triggers[0] as `gh:${string}`);
+    expect(trigger).toMatchObject({ kind: 'issue.labeled', data: { title: 'Login fails' } });
+    // Both issue.opened and the 'question' label match nothing.
+    expect((await fyllo.decisions()).filter((d) => d.kind === 'ignore')).toHaveLength(3);
+    await fyllo.stop();
+  });
+});
