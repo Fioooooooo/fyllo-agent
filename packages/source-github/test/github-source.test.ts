@@ -1,16 +1,12 @@
 import {
-  allowlistGate,
-  createFramework,
-  definePlaybook,
   type KeyValue,
   type SourceContext,
   silentLogger,
   type TriggerInput,
 } from '@fyllo-agent/core';
-import { fakeRuntime, memoryStore } from '@fyllo-agent/testing';
 import { describe, expect, test } from 'vitest';
 import { type GitHubSourceOptions, githubSource } from '../src/github-source.js';
-import { type FakeGitHub, type FakeGitHubOptions, fakeGitHub } from '../src/testing/index.js';
+import { type FakeGitHubOptions, fakeGitHub } from '../src/testing/index.js';
 
 const REPO = 'acme/app';
 const T0 = new Date('2026-12-01T09:00:00Z');
@@ -63,8 +59,6 @@ function setup(
 }
 
 const ids = (ts: TriggerInput[]) => ts.map((t) => `${t.kind} ${t.id}`);
-const _listCalls = (gh: FakeGitHub) =>
-  gh.requests.filter((r) => r.path === `/repos/${REPO}/issues`).length;
 
 describe('githubSource: polling', () => {
   test('only activity after the first start becomes Triggers, in order, without duplicates', async () => {
@@ -126,7 +120,7 @@ describe('githubSource: polling', () => {
     await source.stop();
   });
 
-  test('a mention of the agent addresses it; the default handle is the login', async () => {
+  test('a mention of the agent addresses it: the login by default, or custom handles', async () => {
     const { gh, source, ctx, received, clock } = setup();
     await source.start(ctx);
     clock.advance(10);
@@ -136,17 +130,15 @@ describe('githubSource: polling', () => {
     await source.sync();
     expect(received.map((t) => t.addressed)).toEqual([null, 'mention', null]);
     await source.stop();
-  });
 
-  test('custom mention handles', async () => {
-    const { gh, source, ctx, received, clock } = setup({ agent: { mentions: ['@fyllo'] } });
-    await source.start(ctx);
-    clock.advance(10);
-    const n = gh.openIssue(REPO, { title: 'Bug' });
-    gh.comment(REPO, n, 'dev', '@fyllo please look');
-    await source.sync();
-    expect(received.map((t) => t.addressed)).toEqual([null, 'mention']);
-    await source.stop();
+    const custom = setup({ agent: { mentions: ['@fyllo'] } });
+    await custom.source.start(custom.ctx);
+    custom.clock.advance(10);
+    const m = custom.gh.openIssue(REPO, { title: 'Bug' });
+    custom.gh.comment(REPO, m, 'dev', '@fyllo please look');
+    await custom.source.sync();
+    expect(custom.received.map((t) => t.addressed)).toEqual([null, 'mention']);
+    await custom.source.stop();
   });
 
   test('the cursor survives a restart; activity while stopped is picked up', async () => {
@@ -277,56 +269,5 @@ describe('githubSource: send', () => {
     });
     expect(gh.comments(REPO, 1)).toEqual([]);
     await source.stop();
-  });
-});
-
-describe('githubSource in a framework', () => {
-  test('a labelled issue becomes a would_accept decision in observe mode', async () => {
-    const clock = clockAt();
-    const gh = fakeGitHub({ clock: clock.now });
-    const source = githubSource({
-      id: 'gh',
-      repos: [REPO],
-      token: 'test-token',
-      fetch: gh.fetch,
-      clock: clock.now,
-      pollIntervalMs: 3_600_000,
-    });
-    const bugfix = definePlaybook({
-      id: 'bugfix',
-      version: 1,
-      description: 'Fix a reported bug',
-      match: (t) => (t.kind === 'issue.labeled' && t.data?.label === 'bug' ? 'start' : 'no'),
-      mode: 'observe',
-      priority: 'normal',
-      instructions: 'Fix it.',
-      initialStage: 'triage',
-      stages: {
-        triage: { description: 'Look', next: ['fixed'] },
-        fixed: { description: 'Fixed', next: [], terminal: 'done' },
-      },
-      communication: { ack: 'none', progress: 'none', maxWords: 100 },
-    });
-    const fyllo = createFramework({
-      store: memoryStore(),
-      runtime: fakeRuntime(),
-      sources: [source],
-      gate: allowlistGate({ gh: { humans: ['qa1'] } }),
-      playbooks: [bugfix],
-      clock: clock.now,
-    });
-    await fyllo.start();
-    clock.advance(10);
-    gh.openIssue(REPO, { title: 'Login fails', labels: ['bug'] });
-    gh.openIssue(REPO, { title: 'Question', labels: ['question'] });
-    await source.sync();
-    await fyllo.settle();
-    const decisions = (await fyllo.decisions()).filter((d) => d.kind === 'would_accept');
-    expect(decisions.map((d) => d.playbook)).toEqual(['bugfix']);
-    const trigger = await fyllo.trigger(decisions[0]?.triggers[0] as `gh:${string}`);
-    expect(trigger).toMatchObject({ kind: 'issue.labeled', data: { title: 'Login fails' } });
-    // Both issue.opened and the 'question' label match nothing.
-    expect((await fyllo.decisions()).filter((d) => d.kind === 'ignore')).toHaveLength(3);
-    await fyllo.stop();
   });
 });

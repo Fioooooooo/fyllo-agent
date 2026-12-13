@@ -4,14 +4,14 @@ import { describe, expect, test } from 'vitest';
 import { githubSource } from '../src/github-source.js';
 import { fakeGitHub } from '../src/testing/index.js';
 
+const source = githubSource({
+  repos: ['acme/app'],
+  token: 'test-token',
+  fetch: fakeGitHub().fetch,
+});
+
 describe('gitCredentials', () => {
   test('the token for a watched repository on github.com, in any spelling of its clone URL', async () => {
-    const gh = fakeGitHub();
-    const source = githubSource({
-      repos: ['acme/app'],
-      token: 'test-token',
-      fetch: gh.fetch,
-    });
     const expected = { username: 'x-access-token', password: 'test-token' };
     for (const url of [
       'https://github.com/acme/app.git',
@@ -23,12 +23,6 @@ describe('gitCredentials', () => {
   });
 
   test('nothing for another repository, host, protocol, or a URL that carries its own credentials', async () => {
-    const gh = fakeGitHub();
-    const source = githubSource({
-      repos: ['acme/app'],
-      token: 'test-token',
-      fetch: gh.fetch,
-    });
     for (const url of [
       'https://github.com/acme/other.git',
       'https://github.com/acme/app/extra.git',

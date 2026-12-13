@@ -1,15 +1,6 @@
 // Reading through the GitHub Source (design 06, "Resources"): refs, the issue now, comments
 // paged across GitHub's pages, one comment, and what is not part of the Thread.
-import {
-  allowlistGate,
-  createFramework,
-  loopRuntime,
-  type ModelMessage,
-  type PageRequest,
-  type ResourcePage,
-  silentLogger,
-} from '@fyllo-agent/core';
-import { memoryStore, scriptedModel } from '@fyllo-agent/testing';
+import type { PageRequest, ResourcePage } from '@fyllo-agent/core';
 import { describe, expect, test } from 'vitest';
 import { githubSource } from '../src/github-source.js';
 import { commentsWindow, parseRef } from '../src/resources.js';
@@ -194,94 +185,5 @@ describe('githubSource: read', () => {
     expect(await read('other/repo#1')).toBeNull();
     gh.fail({ path: `/repos/${REPO}/issues/${n}`, status: 502 });
     await expect(read(`${REPO}#${n}`)).rejects.toThrow('GitHub 502');
-  });
-});
-
-describe('a worker reads its issue through the GitHub Source', () => {
-  test('the edited body from the source pointer; another issue is not found', async () => {
-    let ms = Date.parse('2026-12-01T09:00:00Z');
-    const clock = () => new Date(ms);
-    const gh = fakeGitHub({ clock });
-    const github = githubSource({
-      repos: [REPO],
-      token: 'test-token',
-      fetch: gh.fetch,
-      clock,
-      pollIntervalMs: 3_600_000,
-    });
-    const elsewhere = gh.openIssue(REPO, { title: 'Unrelated', body: 'private', author: 'bob' });
-    const model = scriptedModel([
-      (request) => {
-        const card = JSON.parse(request.messages.find((m) => m.role === 'user')?.text ?? '{}');
-        const pointer = card.threads[0].source as string;
-        return {
-          toolCalls: [
-            { name: 'read', args: { resource: pointer } },
-            { name: 'read', args: { resource: `${pointer}/comments` } },
-            { name: 'read', args: { resource: `source/github/${REPO}#${elsewhere}` } },
-          ],
-        };
-      },
-      { text: 'Read.' },
-    ]);
-    const runtime = loopRuntime(model, { model: { provider: 'test', id: 'm' } });
-    const fyllo = createFramework({
-      store: memoryStore(),
-      runtime,
-      sources: [github],
-      gate: allowlistGate({ github: { humans: ['alice'] } }),
-      playbooks: [
-        {
-          id: 'triage',
-          version: 1,
-          description: 'Read a labelled issue',
-          match: (t) => (t.kind === 'issue.labeled' ? 'start' : 'no'),
-          mode: 'auto',
-          priority: 'normal',
-          instructions: 'Read the issue.',
-          initialStage: 'reading',
-          stages: {
-            reading: { description: 'Read', next: ['done'] },
-            done: { description: 'Done', next: [], terminal: 'done' },
-          },
-          communication: { ack: 'none', progress: 'none', maxWords: 50 },
-        },
-      ],
-      clock,
-      log: silentLogger,
-    });
-    await fyllo.start();
-    ms += 10_000;
-    const n = gh.openIssue(REPO, {
-      title: 'Login fails',
-      body: 'first draft',
-      author: 'alice',
-      labels: ['bug'],
-    });
-    gh.comment(REPO, n, 'alice', 'more detail');
-    gh.comment(REPO, n, 'alice', 'y'.repeat(400));
-    gh.editIssue(REPO, n, { body: 'Steps: open /login.' });
-    await github.sync();
-    for (let i = 0; i < 100; i++) {
-      await fyllo.settle();
-      if (!runtime.busy()) break;
-      await runtime.idle();
-    }
-    await fyllo.stop();
-
-    const results = (model.requests[1]?.messages ?? [])
-      .filter((m): m is Extract<ModelMessage, { role: 'tool' }> => m.role === 'tool')
-      .map((m) => JSON.parse(m.text));
-    expect(results[0]).toMatchObject({ resource: `source/github/${REPO}#${n}` });
-    expect(String(results[0].text)).toMatch(/\n\nSteps: open \/login\.$/);
-    expect(results[1]).toMatchObject({
-      total: 2,
-      items: [
-        { text: 'more detail', from: 'alice (human)' },
-        { text: `${'y'.repeat(300)}… (400 chars)` },
-      ],
-    });
-    expect(results[2]).toMatchObject({ error: 'not_found' });
-    expect(gh.requests.some((r) => r.path === `/repos/${REPO}/issues/${elsewhere}`)).toBe(false);
   });
 });

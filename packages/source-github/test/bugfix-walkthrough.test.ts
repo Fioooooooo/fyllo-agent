@@ -206,6 +206,8 @@ describe('the 06 walkthrough, accept to pr_open', () => {
             command: 'sh test.sh && git commit -qam "Fix the greeting"',
           });
         },
+        // Before the push, GitHub has no head to open a pull request from.
+        call('github_open_pr', { title: 'Fix the misspelled greeting', body: 'Fixes #1.' }),
         // 5. Push, open the pull request, report ready at pr_open.
         call('github_push_branch', {}),
         call('github_open_pr', {
@@ -251,6 +253,7 @@ describe('the 06 walkthrough, accept to pr_open', () => {
       'report',
       'workspace_edit_file',
       'workspace_exec',
+      'github_open_pr',
       'github_push_branch',
       'github_open_pr',
       'report',
@@ -260,6 +263,9 @@ describe('the 06 walkthrough, accept to pr_open', () => {
       /\n\ngreet\("Ann"\) says "Helo, Ann!"\.$/,
     );
     expect(results[1]?.text).toMatch(/^Exit code 1 after .*FAIL greet: expected Hello/s);
+    expect(results[5]?.text).toBe(
+      `No pull request opened. GitHub 422: Validation Failed: head ${r.branch} does not exist`,
+    );
 
     // 3. The stages and their evidence.
     expect(r.ticket.evidence.map((e) => e.name)).toEqual([
