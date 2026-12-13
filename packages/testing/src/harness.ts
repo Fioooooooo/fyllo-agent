@@ -52,7 +52,7 @@ export interface Harness {
    * Starts a new engine on the same store with a new fake runtime, as a restarted process
    * would: it waits out the old engine's lease (the clock moves past it) and recovers.
    */
-  restart(options?: Pick<FakeRuntimeOptions, 'scripts' | 'capabilities'>): Promise<void>;
+  restart(options?: FakeRuntimeOptions): Promise<void>;
   stop(): Promise<void>;
 }
 
@@ -90,14 +90,7 @@ export async function createHarness(options: HarnessOptions): Promise<Harness> {
     return { handle, runtime, framework };
   }
 
-  const runtimeOptions = (o: Pick<FakeRuntimeOptions, 'scripts' | 'capabilities'>) => {
-    const r: FakeRuntimeOptions = {};
-    if (o.scripts) r.scripts = o.scripts;
-    if (o.capabilities) r.capabilities = o.capabilities;
-    return r;
-  };
-
-  let current = engine(runtimeOptions(options));
+  let current = engine(options);
   await current.framework.start();
 
   async function settle(): Promise<void> {
@@ -136,7 +129,7 @@ export async function createHarness(options: HarnessOptions): Promise<Harness> {
     },
     async restart(o = {}) {
       now += LEASE_TTL_MS + 1;
-      current = engine(runtimeOptions(o));
+      current = engine(o);
       await current.framework.start();
       await settle();
     },

@@ -191,14 +191,12 @@ export function fakeRuntime(options: FakeRuntimeOptions = {}): FakeRuntime {
       }
       if ('error' in step) {
         record.failed = step.error;
-        session.inTurn = false;
-        emit({
+        endTurn(session, {
           type: 'error',
           session: session.key,
           transient: step.transient ?? true,
           message: step.error,
         });
-        if (session.inbox.length > 0) schedule(session);
         return;
       }
       if ('text' in step) {
@@ -209,10 +207,15 @@ export function fakeRuntime(options: FakeRuntimeOptions = {}): FakeRuntime {
       if (!(await requestContext(session, record))) return;
     }
 
-    session.inTurn = false;
     const ended: RuntimeEvent = { type: 'turn.ended', session: session.key };
     if (record.lastText !== undefined) ended.lastText = record.lastText;
-    emit(ended);
+    endTurn(session, ended);
+  }
+
+  /** Ends the turn with its last event, and plays the next one when messages wait. */
+  function endTurn(session: Live, event: RuntimeEvent): void {
+    session.inTurn = false;
+    emit(event);
     if (session.inbox.length > 0) schedule(session);
   }
 
@@ -227,9 +230,12 @@ export function fakeRuntime(options: FakeRuntimeOptions = {}): FakeRuntime {
     } catch (error) {
       if (killed) return false;
       record.failed = `context: ${String(error)}`;
-      session.inTurn = false;
-      emit({ type: 'error', session: session.key, transient: true, message: record.failed });
-      if (session.inbox.length > 0) schedule(session);
+      endTurn(session, {
+        type: 'error',
+        session: session.key,
+        transient: true,
+        message: record.failed,
+      });
       return false;
     }
   }
