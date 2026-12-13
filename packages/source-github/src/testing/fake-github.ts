@@ -316,7 +316,7 @@ export function fakeGitHub(options: FakeGitHubOptions = {}): FakeGitHub {
         const key = query.sort === 'updated' ? 'updated_at' : 'created_at';
         list.sort((a, b) => cmp(a[key], b[key]) || a.number - b.number);
         if ((query.direction ?? 'desc') === 'desc') list.reverse();
-        return page(u, list, headers);
+        return page(u, list);
       }
       m = /^\/repos\/([^/]+\/[^/]+)\/issues\/comments\/(\d+)$/.exec(path);
       if (method === 'GET' && m) {
@@ -337,7 +337,7 @@ export function fakeGitHub(options: FakeGitHubOptions = {}): FakeGitHub {
         if (method === 'GET') {
           let list = fake.comments(name, number).sort((a, b) => a.id - b.id);
           if (query.since) list = list.filter((c) => c.updated_at >= (query.since as string));
-          return page(u, list, headers);
+          return page(u, list);
         }
         if (method === 'POST') {
           if (typeof body?.body !== 'string') return json(422, { message: 'Validation Failed' });
@@ -354,7 +354,7 @@ export function fakeGitHub(options: FakeGitHubOptions = {}): FakeGitHub {
         const list = repo(name)
           .events.filter((e) => e.number === number)
           .map(({ number: _, ...e }) => e);
-        return page(u, list, headers);
+        return page(u, list);
       }
       m = /^\/repos\/([^/]+\/[^/]+)\/pulls$/.exec(path);
       if (m) {
@@ -366,7 +366,7 @@ export function fakeGitHub(options: FakeGitHubOptions = {}): FakeGitHub {
           if (state !== 'all') list = list.filter((p) => p.state === state);
           if (query.head) list = list.filter((p) => p.head.label === query.head);
           if (query.base) list = list.filter((p) => p.base.ref === query.base);
-          return page(u, list, headers);
+          return page(u, list);
         }
         if (method === 'POST') {
           const b = (body ?? {}) as Record<string, unknown>;
@@ -389,12 +389,12 @@ export function fakeGitHub(options: FakeGitHubOptions = {}): FakeGitHub {
           }
           const refused = options.checkPull?.(name, head, b.base);
           if (refused) return invalid(refused);
-          const login = tokenUser.login;
-          const number = fake.openIssue(name, {
+          const number = fake.openPull(name, {
             title: b.title,
             ...(typeof b.body === 'string' ? { body: b.body } : {}),
-            author: login,
-            pullRequest: true,
+            author: tokenUser.login,
+            head,
+            base: b.base,
           });
           r.pulls.set(number, { head, base: b.base, draft: b.draft === true });
           return json(201, pullOf(name, number));
@@ -425,7 +425,7 @@ export function fakeGitHub(options: FakeGitHubOptions = {}): FakeGitHub {
     };
   }
 
-  function page<T>(u: URL, list: T[], _headers: Headers): Response {
+  function page<T>(u: URL, list: T[]): Response {
     const perPage = Math.min(maxPerPage, Number(u.searchParams.get('per_page') ?? 30));
     const pageNo = Number(u.searchParams.get('page') ?? 1);
     const items = list.slice((pageNo - 1) * perPage, pageNo * perPage);
@@ -435,11 +435,7 @@ export function fakeGitHub(options: FakeGitHubOptions = {}): FakeGitHub {
       next.searchParams.set('page', String(pageNo + 1));
       extra.link = `<${next}>; rel="next"`;
     }
-    const text = JSON.stringify(items);
-    return new Response(text, {
-      status: 200,
-      headers: { 'content-type': 'application/json', ...extra },
-    });
+    return json(200, items, extra);
   }
 
   return fake;

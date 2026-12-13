@@ -8,7 +8,7 @@ import type {
   ToolDefinition,
   TriggerInput,
 } from '@fyllo-agent/core';
-import { createClient, type GitHubClient, GitHubError } from './client.js';
+import { createClient, type GitHubClient, GitHubError, serialQueue, WEB_URL } from './client.js';
 import { commentTrigger, eventTrigger, type MapContext, openedTrigger } from './map.js';
 import {
   COMMENTS_PER_PAGE,
@@ -17,8 +17,10 @@ import {
   commentsPage,
   commentsWindow,
   issuePage,
-  parseRef,
+  messageMarker,
   threadOfRef,
+  watchedRef,
+  watchedRepo,
 } from './resources.js';
 import { type GitHubToolsOptions, githubTools } from './tools.js';
 import type { GhComment, GhIssue, GhIssueEvent, GhUser } from './types.js';
@@ -94,16 +96,7 @@ export function githubSource(options: GitHubSourceOptions): GitHubSource {
   let timer: ReturnType<typeof setTimeout> | undefined;
   let stopped = true;
   /** Work runs one piece at a time: polls and nudges never overlap. */
-  let work: Promise<unknown> = Promise.resolve();
-
-  function serial<T>(fn: () => Promise<T>): Promise<T> {
-    const result = work.then(fn);
-    work = result.then(
-      () => undefined,
-      () => undefined,
-    );
-    return result;
-  }
+  const work = serialQueue();
 
   async function identity(): Promise<GhUser> {
     if (self) return self;
@@ -184,16 +177,12 @@ export function githubSource(options: GitHubSourceOptions): GitHubSource {
     const state = await repoState(repo);
     const since = new Date(state.cursor.getTime() - OVERLAP_MS);
     const path = `/repos/${repo}/issues`;
-    const query = {
+    const issues = await client.paginate<GhIssue>(path, {
       state: 'all',
       sort: 'updated',
       direction: 'asc',
       since: since.toISOString(),
-      per_page: 100,
-    };
-    const first = await client.request<GhIssue[]>('GET', path, { query });
-    const issues = [...(first.data ?? [])];
-    if (first.next) issues.push(...(await client.paginate<GhIssue>(first.next)));
+    });
 
     let cursor = state.cursor;
     for (const issue of issues) {
@@ -216,7 +205,7 @@ export function githubSource(options: GitHubSourceOptions): GitHubSource {
     if (stopped) return;
     timer = setTimeout(() => {
       timer = undefined;
-      void serial(pollAll).then(
+      void work.run(pollAll).then(
         () => schedule(pollIntervalMs),
         (error) => {
           const wait = error instanceof GitHubError && error.waitMs ? error.waitMs : 0;
@@ -233,9 +222,9 @@ export function githubSource(options: GitHubSourceOptions): GitHubSource {
     page: PageRequest,
     signal: AbortSignal,
   ): Promise<ResourcePage | null> {
-    const parsed = parseRef(ref);
-    const repo = parsed && repos.find((r) => r.toLowerCase() === parsed.repo.toLowerCase());
-    if (!parsed || !repo) return null;
+    const watched = watchedRef(repos, ref);
+    if (!watched) return null;
+    const { parsed, repo } = watched;
     const { number } = parsed;
     const issuePath = `/repos/${repo}/issues/${number}`;
     try {
@@ -276,11 +265,10 @@ export function githubSource(options: GitHubSourceOptions): GitHubSource {
       return undefined;
     }
     if (u.protocol !== 'https:' || u.username || u.password || u.search || u.hash) return undefined;
-    if (u.host.toLowerCase() !== 'github.com') return undefined;
+    if (u.origin !== WEB_URL) return undefined;
     const m = /^\/([\w.-]+)\/([\w.-]+?)(?:\.git)?\/?$/.exec(u.pathname);
     if (!m) return undefined;
-    const name = `${m[1]}/${m[2]}`.toLowerCase();
-    return repos.find((r) => r.toLowerCase() === name);
+    return watchedRepo(repos, `${m[1]}/${m[2]}`);
   }
 
   async function findSent(repo: string, number: number, marker: string, me: GhUser) {
@@ -314,13 +302,13 @@ export function githubSource(options: GitHubSourceOptions): GitHubSource {
       stopped = true;
       if (timer) clearTimeout(timer);
       timer = undefined;
-      await work;
+      await work.idle();
       ctx = undefined;
     },
 
     sync() {
       if (!ctx) return Promise.reject(new Error(`github source '${id}' is not started`));
-      return serial(pollAll);
+      return work.run(pollAll);
     },
 
     async send(msg: OutboundMessage): Promise<SendResult> {
@@ -334,7 +322,7 @@ export function githubSource(options: GitHubSourceOptions): GitHubSource {
       }
       const repo = target[1] as string;
       const number = Number(target[2]);
-      const marker = `<!-- fyllo:message:${msg.id} -->`;
+      const marker = messageMarker(msg.id);
       try {
         const me = await identity();
         const existing = await findSent(repo, number, marker, me);
@@ -363,11 +351,7 @@ export function githubSource(options: GitHubSourceOptions): GitHubSource {
       return { username: 'x-access-token', password: options.token };
     },
 
-    tools: (toolOptions) =>
-      githubTools(
-        { client, repos, webBase: 'https://github.com', repoOf: watchedRepoOf },
-        toolOptions,
-      ),
+    tools: (toolOptions) => githubTools({ client, repoOf: watchedRepoOf }, toolOptions),
 
     threadOf: (ref) => threadOfRef(id, repos, ref),
 

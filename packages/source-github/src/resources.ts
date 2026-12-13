@@ -35,21 +35,40 @@ export function parseRef(ref: string): IssueRef | undefined {
   return Number.isSafeInteger(comment) ? { repo, number, part: 'comment', comment } : undefined;
 }
 
+/** The configured spelling of `repo` when it is a watched repository (case aside), else `undefined`. */
+export function watchedRepo(repos: readonly string[], repo: string): string | undefined {
+  const name = repo.toLowerCase();
+  return repos.find((r) => r.toLowerCase() === name);
+}
+
+/** A parsed ref and its watched repository (the configured spelling), else `undefined`. */
+export function watchedRef(
+  repos: readonly string[],
+  ref: string,
+): { parsed: IssueRef; repo: string } | undefined {
+  const parsed = parseRef(ref);
+  const repo = parsed && watchedRepo(repos, parsed.repo);
+  return parsed && repo ? { parsed, repo } : undefined;
+}
+
 /** The Thread of a ref, for a configured repository (the configured spelling), else `undefined`. */
 export function threadOfRef(
   source: string,
   repos: readonly string[],
   ref: string,
 ): ThreadRef | undefined {
-  const parsed = parseRef(ref);
-  if (!parsed) return undefined;
-  const repo = repos.find((r) => r.toLowerCase() === parsed.repo.toLowerCase());
-  return repo ? threadOf(source, repo, parsed.number) : undefined;
+  const watched = watchedRef(repos, ref);
+  return watched ? threadOf(source, watched.repo, watched.parsed.number) : undefined;
 }
 
 /** A read pointer within this Source. */
 export function pointer(source: string, repo: string, number: number, rest = ''): string {
   return `source/${source}/${repo}#${number}${rest}`;
+}
+
+/** The hidden marker the Source adds to the agent's messages, so a retried send finds its comment. */
+export function messageMarker(messageId: string): string {
+  return `<!-- fyllo:message:${messageId} -->`;
 }
 
 const MARKER = /\s*<!-- fyllo:message:[^>]*-->\s*$/;

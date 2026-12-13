@@ -5,6 +5,9 @@ export const API_VERSION = '2026-03-10';
 
 const API_URL = 'https://api.github.com';
 
+/** The GitHub web host: clone URLs and links for people. */
+export const WEB_URL = 'https://github.com';
+
 interface GitHubClientOptions {
   /** A fine-grained personal access token, or a bot account's token. */
   token: string;
@@ -55,16 +58,7 @@ export interface GitHubClient {
 export function createClient(options: GitHubClientOptions): GitHubClient {
   const { clock } = options;
   const http = options.fetch;
-  let tail: Promise<unknown> = Promise.resolve();
-
-  function serial<T>(fn: () => Promise<T>): Promise<T> {
-    const result = tail.then(fn);
-    tail = result.then(
-      () => undefined,
-      () => undefined,
-    );
-    return result;
-  }
+  const queue = serialQueue();
 
   function url(path: string, query: Query = {}): string {
     const u = new URL(path.startsWith('http') ? path : `${API_URL}${path}`);
@@ -106,19 +100,35 @@ export function createClient(options: GitHubClientOptions): GitHubClient {
 
   return {
     request(method, path, opts = {}) {
-      return serial(() => send(method, url(path, opts.query), opts));
+      return queue.run(() => send(method, url(path, opts.query), opts));
     },
     async paginate<T>(path: string, query: Query = {}) {
       const items: T[] = [];
       let next: string | undefined = url(path, { per_page: 100, ...query });
       while (next) {
         const target: string = next;
-        const res: GitHubResponse<T[]> = await serial(() => send<T[]>('GET', target));
+        const res: GitHubResponse<T[]> = await queue.run(() => send<T[]>('GET', target));
         items.push(...(res.data ?? []));
         next = res.next;
       }
       return items;
     },
+  };
+}
+
+/** Runs work one piece at a time, in call order. `idle()` settles when all queued work has. */
+export function serialQueue() {
+  let tail: Promise<unknown> = Promise.resolve();
+  return {
+    run<T>(fn: () => Promise<T>): Promise<T> {
+      const result = tail.then(fn);
+      tail = result.then(
+        () => undefined,
+        () => undefined,
+      );
+      return result;
+    },
+    idle: (): Promise<unknown> => tail,
   };
 }
 

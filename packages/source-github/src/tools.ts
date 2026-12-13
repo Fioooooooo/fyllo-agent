@@ -4,11 +4,12 @@
 import {
   type TicketInfo,
   type ToolDefinition,
+  type ToolInput,
   type ToolInputIssue,
   type ToolResult,
   toolInput,
 } from '@fyllo-agent/core';
-import { type GitHubClient, GitHubError } from './client.js';
+import { type GitHubClient, GitHubError, WEB_URL } from './client.js';
 import type { GhPull } from './types.js';
 
 /**
@@ -39,9 +40,6 @@ export interface GitHubToolsOptions {
 /** What the tools get from the Source. */
 interface GitHubToolsEnv {
   client: GitHubClient;
-  repos: readonly string[];
-  /** `https://github.com`. */
-  webBase: string;
   repoOf(url: string): string | undefined;
 }
 
@@ -72,10 +70,7 @@ export function githubTools(env: GitHubToolsEnv, options: GitHubToolsOptions): T
     name: 'github_push_branch',
     description:
       "Push this ticket's branch to GitHub (fast-forward only). Commit your changes in the workspace first. Returns the commit and a link to compare it with the base.",
-    input: toolInput({
-      jsonSchema: { type: 'object', properties: {}, additionalProperties: false },
-      validate: (value) => objectOf(value, [], () => ({})),
-    }),
+    input: objectInput({}),
     risk: 'draft',
     async invoke(_args, ctx) {
       const t = await target(ctx.ticket);
@@ -91,7 +86,7 @@ export function githubTools(env: GitHubToolsEnv, options: GitHubToolsOptions): T
       const what = pushed.upToDate
         ? `${pushed.branch} is already at ${short(pushed.commit)} on GitHub; nothing new to push.`
         : `Pushed ${pushed.branch} at ${short(pushed.commit)} to ${t.repo}${pushed.created ? ' (new branch)' : ''}.`;
-      const compare = `${env.webBase}/${t.repo}/compare/${encodeURIComponent(t.base)}...${encodeURIComponent(pushed.branch)}`;
+      const compare = `${WEB_URL}/${t.repo}/compare/${encodeURIComponent(t.base)}...${encodeURIComponent(pushed.branch)}`;
       return {
         text: `${what}\nCompare: ${compare}`,
         data: { repo: t.repo, ...pushed },
@@ -103,31 +98,11 @@ export function githubTools(env: GitHubToolsEnv, options: GitHubToolsOptions): T
     name: 'github_open_pr',
     description:
       'Open a pull request from this ticket\'s branch (push it first with github_push_branch). The body should state the cause, the fix and the evidence, and reference the issue ("Fixes #123"). If a pull request from the branch is already open, returns it instead. `base` defaults to the branch the work started from.',
-    input: toolInput({
-      jsonSchema: {
-        type: 'object',
-        properties: {
-          title: { type: 'string', minLength: 1, maxLength: 256, description: 'The title.' },
-          body: { type: 'string', maxLength: 60_000, description: 'The description, Markdown.' },
-          base: { type: 'string', minLength: 1, description: 'The branch to merge into.' },
-          draft: { type: 'boolean', description: 'Open it as a draft pull request.' },
-        },
-        required: ['title', 'body'],
-        additionalProperties: false,
-      },
-      validate: (value) =>
-        objectOf(value, ['title', 'body', 'base', 'draft'], (v, issues) => {
-          const title = text(v, 'title', issues, { min: 1, max: 256 });
-          const body = text(v, 'body', issues, { max: 60_000 });
-          const base = text(v, 'base', issues, { min: 1, optional: true });
-          const draft = flag(v, 'draft', issues);
-          return {
-            title: title as string,
-            body: body as string,
-            ...(base !== undefined ? { base } : {}),
-            ...(draft !== undefined ? { draft } : {}),
-          };
-        }),
+    input: objectInput({
+      title: { type: 'string', min: 1, max: 256, description: 'The title.' },
+      body: { type: 'string', max: 60_000, description: 'The description, Markdown.' },
+      base: { type: 'string', min: 1, optional: true, description: 'The branch to merge into.' },
+      draft: { type: 'boolean', optional: true, description: 'Open it as a draft pull request.' },
     }),
     risk: 'draft',
     async invoke(args, ctx) {
@@ -179,53 +154,72 @@ function short(commit: string): string {
   return commit.slice(0, 7);
 }
 
-/** Validates an arguments object with `keys` and `read`; any issue rejects the call. */
-function objectOf<A>(
-  value: unknown,
-  keys: readonly string[],
-  read: (v: Record<string, unknown>, issues: ToolInputIssue[]) => A,
-): { value: A } | { issues: ToolInputIssue[] } {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
-    return { issues: [{ message: 'expected an object' }] };
+/** One argument: its JSON Schema and its checks come from this one description. */
+type Field =
+  | { type: 'string'; description: string; min?: number; max?: number; optional?: boolean }
+  | { type: 'boolean'; description: string; optional?: boolean };
+
+/**
+ * A tool input for a flat object of `fields`: the JSON Schema the model sees and the validation
+ * behind it. Unknown arguments and any field issue reject the call.
+ */
+function objectInput<A>(fields: Record<string, Field>): ToolInput<A> {
+  const keys = Object.keys(fields);
+  const properties: Record<string, unknown> = {};
+  for (const [key, f] of Object.entries(fields)) {
+    properties[key] =
+      f.type === 'string'
+        ? {
+            type: 'string',
+            ...(f.min !== undefined ? { minLength: f.min } : {}),
+            ...(f.max !== undefined ? { maxLength: f.max } : {}),
+            description: f.description,
+          }
+        : { type: 'boolean', description: f.description };
   }
-  const issues: ToolInputIssue[] = Object.keys(value)
-    .filter((k) => !keys.includes(k))
-    .map((k) => ({ message: `unknown argument '${k}'`, path: [k] }));
-  const result = read(value as Record<string, unknown>, issues);
-  return issues.length > 0 ? { issues } : { value: result };
+  const required = keys.filter((k) => !fields[k]?.optional);
+  return toolInput<A>({
+    jsonSchema: {
+      type: 'object',
+      properties,
+      ...(required.length > 0 ? { required } : {}),
+      additionalProperties: false,
+    },
+    validate(value) {
+      if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+        return { issues: [{ message: 'expected an object' }] };
+      }
+      const v = value as Record<string, unknown>;
+      const issues: ToolInputIssue[] = Object.keys(v)
+        .filter((k) => !keys.includes(k))
+        .map((k) => ({ message: `unknown argument '${k}'`, path: [k] }));
+      const out: Record<string, unknown> = {};
+      for (const [key, f] of Object.entries(fields)) {
+        const checked = check(v[key], key, f, issues);
+        if (checked !== undefined) out[key] = checked;
+      }
+      return issues.length > 0 ? { issues } : { value: out as A };
+    },
+  });
 }
 
-function text(
-  v: Record<string, unknown>,
-  key: string,
-  issues: ToolInputIssue[],
-  limits: { min?: number; max?: number; optional?: boolean },
-): string | undefined {
-  const value = v[key];
-  if (value === undefined && limits.optional) return undefined;
+/** One argument's value, or `undefined` when it is absent or wrong (wrong adds an issue). */
+function check(value: unknown, key: string, f: Field, issues: ToolInputIssue[]): unknown {
+  if (value === undefined && f.optional) return undefined;
+  if (f.type === 'boolean') {
+    if (typeof value === 'boolean') return value;
+    issues.push({ message: 'expected true or false', path: [key] });
+    return undefined;
+  }
   if (typeof value !== 'string') {
     issues.push({ message: 'expected a string', path: [key] });
     return undefined;
   }
-  if (limits.min !== undefined && value.length < limits.min) {
-    issues.push({ message: `expected at least ${limits.min} character(s)`, path: [key] });
+  if (f.min !== undefined && value.length < f.min) {
+    issues.push({ message: `expected at least ${f.min} character(s)`, path: [key] });
   }
-  if (limits.max !== undefined && value.length > limits.max) {
-    issues.push({ message: `expected at most ${limits.max} characters`, path: [key] });
-  }
-  return value;
-}
-
-function flag(
-  v: Record<string, unknown>,
-  key: string,
-  issues: ToolInputIssue[],
-): boolean | undefined {
-  const value = v[key];
-  if (value === undefined) return undefined;
-  if (typeof value !== 'boolean') {
-    issues.push({ message: 'expected true or false', path: [key] });
-    return undefined;
+  if (f.max !== undefined && value.length > f.max) {
+    issues.push({ message: `expected at most ${f.max} characters`, path: [key] });
   }
   return value;
 }
