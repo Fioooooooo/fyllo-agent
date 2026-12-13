@@ -18,18 +18,22 @@ export async function loadState(tx: Tx, config: CoreConfig, command: Command): P
     const ticket = await tx.tickets.get(id);
     if (ticket) tickets.set(id, ticket);
   };
+  /** The Threads and the tickets subscribed to them. */
+  const addThreads = async (refs: readonly ThreadRef[]) => {
+    for (const ref of refs) {
+      const thread = await tx.threads.get(ref);
+      if (!thread) continue;
+      threads.set(ref, thread);
+      for (const sub of thread.subscriptions) await addTicket(sub.ticket);
+    }
+  };
 
   if (command.type === 'Receive') {
     const existing = await tx.triggers.get(command.trigger.id);
     if (existing) {
       triggers.set(existing.id, existing);
     } else {
-      for (const ref of command.trigger.threads) {
-        const thread = await tx.threads.get(ref);
-        if (!thread) continue;
-        threads.set(ref, thread);
-        for (const sub of thread.subscriptions) await addTicket(sub.ticket);
-      }
+      await addThreads(command.trigger.threads);
     }
   } else if (command.type === 'HandedBack') {
     // The Trigger, its Threads and their tickets (the next owner), and its disposition.
@@ -37,12 +41,7 @@ export async function loadState(tx: Tx, config: CoreConfig, command: Command): P
     const trigger = await tx.triggers.get(command.trigger);
     if (trigger) {
       triggers.set(trigger.id, trigger);
-      for (const ref of trigger.threads) {
-        const thread = await tx.threads.get(ref);
-        if (!thread) continue;
-        threads.set(ref, thread);
-        for (const sub of thread.subscriptions) await addTicket(sub.ticket);
-      }
+      await addThreads(trigger.threads);
       const record = await tx.dispositions.get(trigger.id);
       if (record) dispositions.set(record.id, record);
     }

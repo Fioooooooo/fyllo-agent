@@ -3,22 +3,22 @@ import type { Disposition } from '../domain/events.js';
 import type { Admission } from '../domain/gate.js';
 import type { Playbook } from '../domain/playbook.js';
 import { shortNameFor } from '../domain/short-name.js';
-import { type Input, type Ticket, ticketInfo } from '../domain/ticket.js';
+import { type Decision, type Input, type Ticket, ticketInfo } from '../domain/ticket.js';
 import type { Trigger } from '../domain/trigger.js';
 import type { TransitionBuilder } from './builder.js';
-import type { Command } from './commands.js';
-import { sessionOrderKey } from './effects.js';
+import type { CommandOf } from './commands.js';
 import { titleFrom } from './text.js';
-import { addAssignment, queueLaunch, wakeIfWaiting } from './worker.js';
+import { addAssignment, deliverInput, queueLaunch, wakeIfWaiting } from './worker.js';
 import { queuePrepare } from './workspace.js';
-
-type Receive = Extract<Command, { type: 'Receive' }>;
 
 /**
  * Receive → Thread → fan-out → Gate → Match → accept / route / ignore.
  * See design 04 "End-to-end flow", steps 1–6.
  */
-export function receive(b: TransitionBuilder, { source, trigger: input }: Receive): void {
+export function receive(
+  b: TransitionBuilder,
+  { source, trigger: input }: CommandOf<'Receive'>,
+): void {
   if (b.state.triggers.has(input.id)) {
     b.reply = { type: 'receive', result: 'duplicate' };
     return;
@@ -108,21 +108,8 @@ function deliverTrigger(b: TransitionBuilder, ticketId: TicketId, trigger: Trigg
   ticket.inputs.push(input);
   wakeIfWaiting(b, ticket);
   const running = ticket.assignments.find((a) => a.status === 'running');
-  if (running) {
-    // Inputs for a pending Assignment are delivered when it starts.
-    input.assignment = running.id;
-    b.effect({
-      kind: 'deliver_input',
-      key: `${ticket.id}:${input.id}`,
-      orderKey: sessionOrderKey(ticket.id),
-      payload: {
-        ticket: ticket.id,
-        assignment: running.id,
-        input: input.id,
-        mode: running.inTurn ? 'steer' : 'queue',
-      },
-    });
-  }
+  // Inputs for a pending Assignment are delivered when it starts.
+  if (running) deliverInput(b, ticket, running, input, running.inTurn ? 'steer' : 'queue');
 }
 
 function startTicket(
@@ -144,7 +131,7 @@ function startTicket(
       playbook: playbook.id,
       reason: `playbook '${playbook.id}' is in observe mode`,
     });
-    disposition.decision = { kind: decision.kind, reason: decision.reason, playbook: playbook.id };
+    disposition.decision = dispositionDecision(decision);
     return;
   }
 
@@ -192,12 +179,7 @@ function startTicket(
     ticket: id,
     reason: `playbook '${playbook.id}' matched (${admission.strength})`,
   });
-  disposition.decision = {
-    kind: decision.kind,
-    reason: decision.reason,
-    playbook: playbook.id,
-    ticket: id,
-  };
+  disposition.decision = dispositionDecision(decision);
 
   const { communication } = playbook;
   if (communication.ack === 'template' && communication.ackTemplate) {
@@ -237,7 +219,18 @@ function decideIgnore(
   reason: string,
 ): void {
   const decision = b.decide({ kind: 'ignore', triggers: [trigger.id], by: 'engine', reason });
-  disposition.decision = { kind: decision.kind, reason };
+  disposition.decision = dispositionDecision(decision);
+}
+
+/** A Decision as the disposition records it. */
+function dispositionDecision(decision: Decision): NonNullable<Disposition['decision']> {
+  const recorded: NonNullable<Disposition['decision']> = {
+    kind: decision.kind,
+    reason: decision.reason,
+  };
+  if (decision.playbook !== undefined) recorded.playbook = decision.playbook;
+  if (decision.ticket !== undefined) recorded.ticket = decision.ticket;
+  return recorded;
 }
 
 export function dispose(b: TransitionBuilder, trigger: Trigger, disposition: Disposition): void {

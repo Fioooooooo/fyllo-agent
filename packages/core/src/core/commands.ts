@@ -65,3 +65,6 @@ export type Command =
   | { type: 'EffectRecovered'; ticket: TicketId; effect: { kind: string; key: string } };
 
 export type CommandType = Command['type'];
+
+/** The command of type `T`. Internal: not exported from the package. */
+export type CommandOf<T extends CommandType> = Extract<Command, { type: T }>;

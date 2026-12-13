@@ -1,5 +1,4 @@
 import type { Actor, ChannelAddress, SourceId, ThreadRef, TicketId, TriggerId } from './common.js';
-import { shortNameFor } from './short-name.js';
 import type { ToolCallEntry } from './tool-call.js';
 import type { Subscription } from './trigger.js';
 
@@ -68,7 +67,9 @@ export interface Input {
   handedBack?: { reason: string; at: Date };
 }
 
-export type EvidenceKind = 'text' | 'log' | 'url' | 'file';
+export const EVIDENCE_KINDS = ['text', 'log', 'url', 'file'] as const;
+
+export type EvidenceKind = (typeof EVIDENCE_KINDS)[number];
 
 export interface EvidenceInput {
   name: string;
@@ -83,7 +84,9 @@ export interface Evidence extends EvidenceInput {
   report?: string;
 }
 
-export type ReportState = 'progress' | 'ready' | 'blocked' | 'failed' | 'dropped';
+export const REPORT_STATES = ['progress', 'ready', 'blocked', 'failed', 'dropped'] as const;
+
+export type ReportState = (typeof REPORT_STATES)[number];
 
 /** The arguments of the `report` protocol tool. */
 export interface ReportInput {
@@ -231,8 +234,7 @@ export function ticketInfo(ticket: Ticket): TicketInfo {
   const info: TicketInfo = {
     id: ticket.id,
     title: ticket.title,
-    // Tickets stored before short names existed get theirs computed the same way.
-    shortName: ticket.shortName ?? shortNameFor(ticket.mandate.playbook, ticket.title, ticket.id),
+    shortName: ticket.shortName,
     playbook: ticket.mandate.playbook,
     playbookVersion: ticket.mandate.playbookVersion,
     stage: ticket.stage,
@@ -241,4 +243,9 @@ export function ticketInfo(ticket: Ticket): TicketInfo {
   };
   if (ticket.outcome) info.outcome = ticket.outcome;
   return info;
+}
+
+/** The `trigger` Input that delivered Trigger `id` to the ticket, if any. */
+export function triggerInput(ticket: Ticket, id: TriggerId): Input | undefined {
+  return ticket.inputs.find((i) => i.kind === 'trigger' && i.trigger === id);
 }

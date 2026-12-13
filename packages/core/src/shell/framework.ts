@@ -2,13 +2,14 @@ import type { Command } from '../core/commands.js';
 import { decide } from '../core/decide.js';
 import { type EffectKind, ticketOfEffect } from '../core/effects.js';
 import type { CoreConfig, Transition } from '../core/state.js';
+import { DEFAULT_ACTIONS } from '../domain/actions.js';
 import type { Disposable, SourceId, ThreadRef, TicketId, TriggerId } from '../domain/common.js';
 import type { DispositionRecord, DomainEvent } from '../domain/events.js';
 import type { Gate } from '../domain/gate.js';
 import type { Playbook } from '../domain/playbook.js';
 import { type Decision, type Ticket, ticketInfo } from '../domain/ticket.js';
 import type { Trigger } from '../domain/trigger.js';
-import { Later, PermanentError, TransientError } from '../spi/errors.js';
+import { errorMessage, Later, PermanentError, TransientError } from '../spi/errors.js';
 import { type Logger, silentLogger } from '../spi/logger.js';
 import type { Observer } from '../spi/observer.js';
 import type {
@@ -32,7 +33,7 @@ import { assignmentCard, inputMessage, workerContext, workerSystem } from './pro
 import { ackTool, handbackTool, reportTool } from './protocol.js';
 import { type ReadRequest, readTool, resolveSourceRead, type SourceReadScope } from './read.js';
 import { createRedactor, type Redactor, secretsFor } from './redact.js';
-import { actionsOf, bindTool, prepareTools, type ToolLedger } from './tools.js';
+import { bindTool, prepareTools, type ToolLedger } from './tools.js';
 
 export interface FrameworkOptions {
   store: Store;
@@ -339,7 +340,8 @@ export function createFramework(options: FrameworkOptions): Framework {
               return ticketInfo(current ?? ticket);
             },
             // Guardrails follow the current playbook, also for tickets of an older version.
-            actions: () => actionsOf(config.playbooks.get(playbook.id) ?? playbook),
+            actions: () =>
+              (config.playbooks.get(playbook.id) ?? playbook).actions ?? DEFAULT_ACTIONS,
             log,
             secrets,
             sources: {
@@ -403,9 +405,7 @@ export function createFramework(options: FrameworkOptions): Framework {
       if (ticket.assignments.some((a) => inTurn.has(a.session))) {
         throw new Later("the worker's last turn still runs", { retryAfterMs: 1000 });
       }
-      const provider = workspaces.get(payload.kind);
-      if (!provider) throw new PermanentError(`no workspace provider of kind '${payload.kind}'`);
-      await provider.release(ticketInfo(ticket), payload.mode);
+      await workspaceProvider(payload.kind).release(ticketInfo(ticket), payload.mode);
       await submit({ type: 'WorkspaceReleased', ticket: ticket.id, mode: payload.mode });
     },
 
@@ -467,14 +467,18 @@ export function createFramework(options: FrameworkOptions): Framework {
     },
   };
 
+  function workspaceProvider(kind: string): WorkspaceProvider {
+    const provider = workspaces.get(kind);
+    if (!provider) throw new PermanentError(`no workspace provider of kind '${kind}'`);
+    return provider;
+  }
+
   /**
    * Prepares the ticket's workspace (idempotent per ticket) and records it on the ticket when
    * it is new or changed.
    */
   async function prepareWorkspace(ticket: Ticket): Promise<WorkspaceHandle> {
-    const kind = ticket.workspace?.kind as string;
-    const provider = workspaces.get(kind);
-    if (!provider) throw new PermanentError(`no workspace provider of kind '${kind}'`);
+    const provider = workspaceProvider(ticket.workspace?.kind as string);
     const handle = await provider.prepare(ticketInfo(ticket), stopping.signal);
     const recorded = ticket.workspace;
     if (!recorded?.preparedAt || recorded.id !== handle.id || recorded.cwd !== handle.cwd) {
@@ -707,8 +711,7 @@ function redactedBinding(binding: ToolBinding, redactor: Redactor): ToolBinding 
         if (result.data !== undefined) shown.data = redactor.deep(result.data);
         return shown;
       } catch (error) {
-        const message = error instanceof Error ? error.message : String(error);
-        throw new Error(redactor.text(message));
+        throw new Error(redactor.text(errorMessage(error)));
       }
     },
   };

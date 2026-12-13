@@ -2,10 +2,8 @@ import type { TicketId } from '../domain/common.js';
 import type { Ticket, TicketOutcome, TicketWorkspace } from '../domain/ticket.js';
 import type { WorkspaceReleaseMode } from '../spi/workspace.js';
 import type { TransitionBuilder } from './builder.js';
-import type { Command } from './commands.js';
+import type { CommandOf } from './commands.js';
 import { sessionOrderKey } from './effects.js';
-
-type Of<T extends Command['type']> = Extract<Command, { type: T }>;
 
 /**
  * How a ticket's workspace is released, by outcome (design 02, "Workspace"): work that is
@@ -44,7 +42,7 @@ export function queueRelease(b: TransitionBuilder, ticket: Ticket, outcome: Tick
   });
 }
 
-export function workspacePrepared(b: TransitionBuilder, cmd: Of<'WorkspacePrepared'>): void {
+export function workspacePrepared(b: TransitionBuilder, cmd: CommandOf<'WorkspacePrepared'>): void {
   const workspace = workspaceOf(b, cmd.ticket);
   if (!workspace) return;
   workspace.id = cmd.id;
@@ -53,13 +51,12 @@ export function workspacePrepared(b: TransitionBuilder, cmd: Of<'WorkspacePrepar
   workspace.preparedAt = b.env.now;
 }
 
-export function workspaceReleased(b: TransitionBuilder, cmd: Of<'WorkspaceReleased'>): void {
+export function workspaceReleased(b: TransitionBuilder, cmd: CommandOf<'WorkspaceReleased'>): void {
   const workspace = workspaceOf(b, cmd.ticket);
   if (workspace) workspace.released = { mode: cmd.mode, at: b.env.now };
 }
 
 /** The ticket's workspace record, for changing; `undefined` without one. */
 function workspaceOf(b: TransitionBuilder, id: TicketId): TicketWorkspace | undefined {
-  if (!b.peekTicket(id)?.workspace) return undefined;
   return b.ticket(id)?.workspace;
 }

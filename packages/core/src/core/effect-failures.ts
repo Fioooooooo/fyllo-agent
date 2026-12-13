@@ -1,33 +1,26 @@
 import type { EffectFailure } from '../domain/ticket.js';
 import type { TransitionBuilder } from './builder.js';
-import type { Command } from './commands.js';
-
-type Of<T extends Command['type']> = Extract<Command, { type: T }>;
+import type { CommandOf } from './commands.js';
 
 /**
  * Records a failed effect on its Ticket (design 04, "Durability"). A newer failure of the
  * same effect replaces the older record. Ended Tickets are left alone.
  */
-export function effectFailed(b: TransitionBuilder, cmd: Of<'EffectFailed'>): void {
-  const existing = b.peekTicket(cmd.ticket);
-  if (!existing) {
+export function effectFailed(b: TransitionBuilder, cmd: CommandOf<'EffectFailed'>): void {
+  const ticket = b.ticket(cmd.ticket);
+  if (!ticket) {
     b.reply = { type: 'ignored', reason: 'no such ticket' };
     return;
   }
   // A parked message stays in the ledger as failed, even when the ticket has ended.
   if (cmd.permanent && cmd.effect.kind === 'send_message') {
-    const message = existing.messages.find((m) => m.id === cmd.effect.key);
-    if (message?.status === 'queued') {
-      const writable = b.ticket(cmd.ticket)?.messages.find((m) => m.id === cmd.effect.key);
-      if (writable) writable.status = 'failed';
-    }
+    const message = ticket.messages.find((m) => m.id === cmd.effect.key);
+    if (message?.status === 'queued') message.status = 'failed';
   }
-  if (existing.status !== 'open') {
+  if (ticket.status !== 'open') {
     b.reply = { type: 'ignored', reason: 'the ticket has ended' };
     return;
   }
-  const ticket = b.ticket(cmd.ticket);
-  if (!ticket) return;
   const failure: EffectFailure = {
     kind: cmd.effect.kind,
     key: cmd.effect.key,
@@ -42,9 +35,9 @@ export function effectFailed(b: TransitionBuilder, cmd: Of<'EffectFailed'>): voi
 }
 
 /** The effect succeeded after all: its failure is no longer Attention. */
-export function effectRecovered(b: TransitionBuilder, cmd: Of<'EffectRecovered'>): void {
+export function effectRecovered(b: TransitionBuilder, cmd: CommandOf<'EffectRecovered'>): void {
   const failure = b
-    .peekTicket(cmd.ticket)
+    .ticket(cmd.ticket)
     ?.effectFailures.find(
       (f) => f.kind === cmd.effect.kind && f.key === cmd.effect.key && !f.resolvedAt,
     );
@@ -52,9 +45,5 @@ export function effectRecovered(b: TransitionBuilder, cmd: Of<'EffectRecovered'>
     b.reply = { type: 'ignored', reason: 'no unresolved failure for this effect' };
     return;
   }
-  const ticket = b.ticket(cmd.ticket);
-  const writable = ticket?.effectFailures.find(
-    (f) => f.kind === failure.kind && f.key === failure.key,
-  );
-  if (writable) writable.resolvedAt = b.env.now;
+  failure.resolvedAt = b.env.now;
 }

@@ -2,21 +2,21 @@ import type { TicketId } from '../domain/common.js';
 import type { Playbook } from '../domain/playbook.js';
 import {
   type Assignment,
+  type AssignmentEndReason,
+  type Input,
   type Report,
   type Ticket,
   type TicketOutcome,
   ticketInfo,
 } from '../domain/ticket.js';
 import type { TransitionBuilder } from './builder.js';
-import type { Command } from './commands.js';
+import type { CommandOf } from './commands.js';
 import { sessionOrderKey } from './effects.js';
-import { channelsWithout } from './outbox.js';
+import { sendOnce } from './outbox.js';
 import { queueRelease } from './workspace.js';
 
-type Of<T extends Command['type']> = Extract<Command, { type: T }>;
-
 /** The Assignment that is not ended, if any. A Ticket has at most one. */
-export function liveAssignment(ticket: Ticket): Assignment | undefined {
+function liveAssignment(ticket: Ticket): Assignment | undefined {
   return ticket.assignments.find((a) => a.status !== 'ended');
 }
 
@@ -58,7 +58,7 @@ export function wakeIfWaiting(b: TransitionBuilder, ticket: Ticket): void {
 }
 
 /** The launch effect opened the session and sent the assignment card: deliver queued Inputs. */
-export function assignmentStarted(b: TransitionBuilder, cmd: Of<'AssignmentStarted'>): void {
+export function assignmentStarted(b: TransitionBuilder, cmd: CommandOf<'AssignmentStarted'>): void {
   const ticket = openTicket(b, cmd.ticket);
   const assignment = ticket?.assignments.find((a) => a.id === cmd.assignment);
   if (!ticket || assignment?.status !== 'pending') {
@@ -74,31 +74,36 @@ export function assignmentStarted(b: TransitionBuilder, cmd: Of<'AssignmentStart
     ...waiting.filter((i) => i.kind === 'recovery'),
     ...waiting.filter((i) => i.kind !== 'recovery'),
   ];
-  for (const input of ordered) {
-    input.assignment = assignment.id;
-    b.effect({
-      kind: 'deliver_input',
-      key: `${ticket.id}:${input.id}`,
-      orderKey: sessionOrderKey(ticket.id),
-      payload: { ticket: ticket.id, assignment: assignment.id, input: input.id, mode: 'steer' },
-    });
-  }
+  for (const input of ordered) deliverInput(b, ticket, assignment, input, 'steer');
 }
 
-export function turnStarted(b: TransitionBuilder, cmd: Of<'TurnStarted'>): void {
-  const assignment = runningAssignment(b, cmd.ticket);
-  if (!assignment) {
-    b.reply = { type: 'ignored', reason: 'no running assignment' };
-    return;
-  }
-  assignment.inTurn = true;
+/** Delivers `input` to the running `assignment`'s session. */
+export function deliverInput(
+  b: TransitionBuilder,
+  ticket: Ticket,
+  assignment: Assignment,
+  input: Input,
+  mode: 'steer' | 'queue',
+): void {
+  input.assignment = assignment.id;
+  b.effect({
+    kind: 'deliver_input',
+    key: `${ticket.id}:${input.id}`,
+    orderKey: sessionOrderKey(ticket.id),
+    payload: { ticket: ticket.id, assignment: assignment.id, input: input.id, mode },
+  });
+}
+
+export function turnStarted(b: TransitionBuilder, cmd: CommandOf<'TurnStarted'>): void {
+  const running = runningAssignment(b, cmd.ticket, 'no running assignment');
+  if (running) running.assignment.inTurn = true;
 }
 
 /**
  * The turn ended. A Ticket that ended during the turn gets its session closed now; an open
  * Ticket becomes idle until the next Input.
  */
-export function turnEnded(b: TransitionBuilder, cmd: Of<'TurnEnded'>): void {
+export function turnEnded(b: TransitionBuilder, cmd: CommandOf<'TurnEnded'>): void {
   const ticket = b.ticket(cmd.ticket);
   const assignment = ticket?.assignments.at(-1);
   if (!ticket || !assignment?.inTurn) {
@@ -120,7 +125,7 @@ export function turnEnded(b: TransitionBuilder, cmd: Of<'TurnEnded'>): void {
   if (cmd.lastText !== undefined) ticket.lastTurnText = cmd.lastText;
 }
 
-export function inputConsumed(b: TransitionBuilder, cmd: Of<'InputConsumed'>): void {
+export function inputConsumed(b: TransitionBuilder, cmd: CommandOf<'InputConsumed'>): void {
   const input = b.ticket(cmd.ticket)?.inputs.find((i) => i.id === cmd.input);
   if (!input) {
     b.reply = { type: 'ignored', reason: `unknown input '${cmd.input}'` };
@@ -130,7 +135,7 @@ export function inputConsumed(b: TransitionBuilder, cmd: Of<'InputConsumed'>): v
 }
 
 /** Validates a report (design 03 "Stages, evidence and reports") and applies it. */
-export function workerReported(b: TransitionBuilder, cmd: Of<'WorkerReported'>): void {
+export function workerReported(b: TransitionBuilder, cmd: CommandOf<'WorkerReported'>): void {
   const ticket = openTicket(b, cmd.ticket);
   const assignment = ticket && liveAssignment(ticket);
   if (!ticket || !assignment) {
@@ -204,12 +209,7 @@ export function workerReported(b: TransitionBuilder, cmd: Of<'WorkerReported'>):
   let alreadySent = false;
   if (shouldPost(playbook, input, to !== from)) {
     const text = [input.message, input.question].filter(Boolean).join('\n\n');
-    if (text) {
-      const { maxWords } = playbook.communication;
-      const channels = channelsWithout(ticket, text, maxWords);
-      if (channels.length > 0) b.sendToTicket(ticket, text, maxWords, channels);
-      else alreadySent = true;
-    }
+    if (text) alreadySent = !sendOnce(b, ticket, text, playbook.communication.maxWords);
   }
 
   // 4. Terminal stage, or a dropped report, ends the ticket.
@@ -221,7 +221,11 @@ export function workerReported(b: TransitionBuilder, cmd: Of<'WorkerReported'>):
   if (alreadySent) b.reply.alreadySent = true;
 }
 
-function shouldPost(playbook: Playbook, input: Of<'WorkerReported'>['report'], moved: boolean) {
+function shouldPost(
+  playbook: Playbook,
+  input: CommandOf<'WorkerReported'>['report'],
+  moved: boolean,
+) {
   return (
     input.state === 'ready' ||
     input.state === 'blocked' ||
@@ -237,14 +241,22 @@ export function endTicket(b: TransitionBuilder, ticket: Ticket, outcome: TicketO
   ticket.endedAt = b.env.now;
   const assignment = liveAssignment(ticket);
   if (assignment) {
-    assignment.status = 'ended';
-    assignment.endReason = 'ticket_ended';
-    assignment.endedAt = b.env.now;
+    endAssignment(assignment, 'ticket_ended', b.env.now);
     // Let the current turn finish; the session is closed when it ends.
     if (!assignment.inTurn) closeSession(b, ticket, assignment);
   }
   queueRelease(b, ticket, outcome);
   b.event({ type: 'ticket.ended', ticket: ticketInfo(ticket) });
+}
+
+export function endAssignment(
+  assignment: Assignment,
+  reason: AssignmentEndReason,
+  now: Date,
+): void {
+  assignment.status = 'ended';
+  assignment.endReason = reason;
+  assignment.endedAt = now;
 }
 
 export function closeSession(b: TransitionBuilder, ticket: Ticket, assignment: Assignment): void {
@@ -261,6 +273,20 @@ function openTicket(b: TransitionBuilder, id: TicketId): Ticket | undefined {
   return ticket?.status === 'open' ? b.ticket(id) : undefined;
 }
 
-function runningAssignment(b: TransitionBuilder, id: TicketId): Assignment | undefined {
-  return openTicket(b, id)?.assignments.find((a) => a.status === 'running');
+/**
+ * The open ticket, for writing, and its running Assignment. Without one, replies `ignored`
+ * with `reason`.
+ */
+export function runningAssignment(
+  b: TransitionBuilder,
+  id: TicketId,
+  reason: string,
+): { ticket: Ticket; assignment: Assignment } | undefined {
+  const ticket = openTicket(b, id);
+  const assignment = ticket?.assignments.find((a) => a.status === 'running');
+  if (!ticket || !assignment) {
+    b.reply = { type: 'ignored', reason };
+    return undefined;
+  }
+  return { ticket, assignment };
 }

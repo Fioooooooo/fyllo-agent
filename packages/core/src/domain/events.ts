@@ -1,8 +1,7 @@
-import type { Risk } from './actions.js';
 import type { ThreadRef, TicketId, TriggerId } from './common.js';
 import type { Admission } from './gate.js';
 import type { DecisionKind, TicketInfo } from './ticket.js';
-import type { ToolCallOutcome } from './tool-call.js';
+import type { ToolCallEntry } from './tool-call.js';
 
 /** What happened to one Trigger. Answers "why didn't the agent react?". */
 export interface Disposition {
@@ -39,14 +38,9 @@ export type DomainEvent =
   | { type: 'ticket.created' | 'ticket.ended'; ticket: TicketInfo }
   | { type: 'ticket.stage'; ticket: TicketInfo; from: string; to: string }
   /** A host tool call ended, or was found `interrupted` on recovery. Read it as `ticket/<id>/tool/<n>`. */
-  | {
-      type: 'tool.called';
-      ticket: TicketId;
-      n: number;
-      tool: string;
-      risk?: Risk;
-      outcome: ToolCallOutcome;
-      durationMs?: number;
-    }
+  | ({ type: 'tool.called'; ticket: TicketId } & Pick<
+      ToolCallEntry,
+      'n' | 'tool' | 'risk' | 'outcome' | 'durationMs'
+    >)
   /** A part of the framework changed health, e.g. `effect:send_message` after failures. */
   | { type: 'health'; component: string; status: 'ok' | 'degraded' | 'error'; detail?: string };

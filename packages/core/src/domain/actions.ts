@@ -3,15 +3,15 @@
  * approvals"), and the rules for tool names (design 02, "Tools").
  */
 
+export const RISKS = ['read', 'draft', 'reversible', 'irreversible'] as const;
+
 /**
  * What a tool call does. `read`: no side effects outside the framework; `draft`: creates
  * something a person reviews before it has effect; `reversible`: changes live state that can
  * be undone; `irreversible`: can't be undone, or has external consequences. Unknown means
  * `irreversible`.
  */
-export type Risk = 'read' | 'draft' | 'reversible' | 'irreversible';
-
-export const RISKS: readonly Risk[] = ['read', 'draft', 'reversible', 'irreversible'];
+export type Risk = (typeof RISKS)[number];
 
 /**
  * What a worker may do without asking, per risk level. `auto` runs the call, `deny` refuses

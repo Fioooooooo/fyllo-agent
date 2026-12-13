@@ -1,24 +1,37 @@
-import type { ChannelAddress } from '../domain/common.js';
+import type { ChannelAddress, TriggerId } from '../domain/common.js';
 import type { Ticket } from '../domain/ticket.js';
 import type { TransitionBuilder } from './builder.js';
-import type { Command } from './commands.js';
+import type { CommandOf } from './commands.js';
 import { truncateWords } from './text.js';
 
-type Of<T extends Command['type']> = Extract<Command, { type: T }>;
-
 /** The Source accepted a message: mark it `sent` in the ledger (ended tickets too). */
-export function messageSent(b: TransitionBuilder, cmd: Of<'MessageSent'>): void {
-  const entry = b.peekTicket(cmd.ticket)?.messages.find((m) => m.id === cmd.message);
-  if (!entry) {
+export function messageSent(b: TransitionBuilder, cmd: CommandOf<'MessageSent'>): void {
+  const message = b.ticket(cmd.ticket)?.messages.find((m) => m.id === cmd.message);
+  if (!message) {
     b.reply = { type: 'ignored', reason: `no message '${cmd.message}' on this ticket` };
     return;
   }
-  if (entry.status === 'sent') return;
-  const message = b.ticket(cmd.ticket)?.messages.find((m) => m.id === cmd.message);
-  if (!message) return;
+  if (message.status === 'sent') return;
   message.status = 'sent';
   message.sentAt = b.env.now;
   message.sourceMessageId = cmd.sourceMessageId;
+}
+
+/**
+ * Queues `text` to the ticket's channels that have not received it yet (`ackOf`: see
+ * `sendToTicket`). Returns false when every channel already had it.
+ */
+export function sendOnce(
+  b: TransitionBuilder,
+  ticket: Ticket,
+  text: string,
+  maxWords: number,
+  ackOf?: TriggerId,
+): boolean {
+  const channels = channelsWithout(ticket, text, maxWords);
+  if (channels.length === 0) return false;
+  b.sendToTicket(ticket, text, maxWords, channels, ackOf);
+  return true;
 }
 
 /**
@@ -26,7 +39,7 @@ export function messageSent(b: TransitionBuilder, cmd: Of<'MessageSent'>): void 
  * `queued` or `sent` ledger entry with the same text, after the `maxWords` cut and ignoring
  * differences in whitespace, counts as received.
  */
-export function channelsWithout(ticket: Ticket, text: string, maxWords: number): ChannelAddress[] {
+function channelsWithout(ticket: Ticket, text: string, maxWords: number): ChannelAddress[] {
   const wanted = normalize(truncateWords(text, maxWords));
   return ticket.channels.filter(
     (to) =>

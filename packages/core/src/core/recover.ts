@@ -1,11 +1,9 @@
 import type { Assignment, Input, Ticket } from '../domain/ticket.js';
 import type { ToolCallEntry } from '../domain/tool-call.js';
 import type { TransitionBuilder } from './builder.js';
-import type { Command } from './commands.js';
+import type { CommandOf } from './commands.js';
 import { interruptToolCalls } from './tool-calls.js';
-import { addAssignment, liveAssignment, queueLaunch } from './worker.js';
-
-type Of<T extends Command['type']> = Extract<Command, { type: T }>;
+import { addAssignment, endAssignment, queueLaunch, runningAssignment } from './worker.js';
 
 /**
  * Recovery on start (design 04, "Recovery"): the host stopped while the ticket's Assignment
@@ -14,19 +12,12 @@ type Of<T extends Command['type']> = Extract<Command, { type: T }>;
  * next Input arrives. Unconsumed Inputs are delivered again to the new Assignment. Tool calls
  * still running become `interrupted`, and the note names them.
  */
-export function recover(b: TransitionBuilder, cmd: Of<'Recover'>): void {
-  const current = b.peekTicket(cmd.ticket);
-  const live = current && liveAssignment(current);
-  if (current?.status !== 'open' || live?.status !== 'running') {
-    b.reply = { type: 'ignored', reason: 'no running assignment to recover' };
-    return;
-  }
-  const ticket = b.ticket(cmd.ticket) as Ticket;
-  const old = liveAssignment(ticket) as Assignment;
+export function recover(b: TransitionBuilder, cmd: CommandOf<'Recover'>): void {
+  const running = runningAssignment(b, cmd.ticket, 'no running assignment to recover');
+  if (!running) return;
+  const { ticket, assignment: old } = running;
   const wasInTurn = old.inTurn;
-  old.status = 'ended';
-  old.endReason = 'host_restart';
-  old.endedAt = b.env.now;
+  endAssignment(old, 'host_restart', b.env.now);
   old.inTurn = false;
   const interrupted = interruptToolCalls(b, ticket);
   const note = recoveryNote(ticket, wasInTurn ? 'turn' : 'idle', interrupted);

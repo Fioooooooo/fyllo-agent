@@ -1,15 +1,9 @@
-import type { Command } from '../core/commands.js';
-import {
-  type ActionPolicy,
-  actionFor,
-  DEFAULT_ACTIONS,
-  RISKS,
-  type Risk,
-} from '../domain/actions.js';
+import type { CommandOf } from '../core/commands.js';
+import { type ActionPolicy, actionFor, RISKS, type Risk } from '../domain/actions.js';
 import type { TicketId } from '../domain/common.js';
-import type { Playbook } from '../domain/playbook.js';
 import type { TicketInfo } from '../domain/ticket.js';
 import { TOOL_TEXT_INLINE_MAX } from '../domain/tool-call.js';
+import { errorMessage } from '../spi/errors.js';
 import type { Logger } from '../spi/logger.js';
 import type { JsonSchema, ToolBinding, ToolResult } from '../spi/runtime.js';
 import type { SecretResolver } from '../spi/secrets.js';
@@ -52,10 +46,7 @@ export function prepareTools(
 }
 
 /** How an ended call is recorded; see `ToolCallEnded`. */
-export type ToolCallEnd = Omit<
-  Extract<Command, { type: 'ToolCallEnded' }>,
-  'type' | 'ticket' | 'n'
->;
+export type ToolCallEnd = Omit<CommandOf<'ToolCallEnded'>, 'type' | 'ticket' | 'n'>;
 
 /** The tool call ledger of one ticket (design 04, "Observability"). */
 export interface ToolLedger {
@@ -259,13 +250,4 @@ function formatPath(issue: StandardSchemaV1.Issue): string {
     else path += path === '' ? String(key) : `.${String(key)}`;
   }
   return path;
-}
-
-/** The default policy for a playbook without `actions`. */
-export function actionsOf(playbook: Playbook): ActionPolicy {
-  return playbook.actions ?? DEFAULT_ACTIONS;
-}
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }

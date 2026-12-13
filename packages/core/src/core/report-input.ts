@@ -1,14 +1,17 @@
-import type { EvidenceInput, ReportInput, ReportState } from '../domain/ticket.js';
+import {
+  EVIDENCE_KINDS,
+  type EvidenceInput,
+  REPORT_STATES,
+  type ReportInput,
+  type ReportState,
+} from '../domain/ticket.js';
 import type { JsonSchema } from '../spi/runtime.js';
-
-const STATES: ReportState[] = ['progress', 'ready', 'blocked', 'failed', 'dropped'];
-const EVIDENCE_KINDS: EvidenceInput['kind'][] = ['text', 'log', 'url', 'file'];
 
 /** JSON Schema of the `report` protocol tool's arguments. */
 export const reportInputSchema: JsonSchema = {
   type: 'object',
   properties: {
-    state: { type: 'string', enum: STATES },
+    state: { type: 'string', enum: REPORT_STATES },
     stage: { type: 'string', description: 'Requested stage transition' },
     evidence: {
       type: 'array',
@@ -39,8 +42,8 @@ export function parseReportInput(
     return { ok: false, reason: 'arguments must be an object' };
   }
   const a = args as Record<string, unknown>;
-  if (!STATES.includes(a.state as ReportState)) {
-    return { ok: false, reason: `state must be one of: ${STATES.join(', ')}` };
+  if (!REPORT_STATES.includes(a.state as ReportState)) {
+    return { ok: false, reason: `state must be one of: ${REPORT_STATES.join(', ')}` };
   }
   if (typeof a.summary !== 'string' || a.summary.trim() === '') {
     return { ok: false, reason: 'summary must be a non-empty string' };

@@ -1,4 +1,5 @@
 import type { Disposable } from '../domain/common.js';
+import type { ModelUsage } from './model.js';
 import type { WorkspaceHandle } from './workspace.js';
 
 /**
@@ -98,14 +99,7 @@ export type RuntimeEvent =
   | { type: 'input.consumed'; session: string; messageId: string }
   | { type: 'turn.ended'; session: string; lastText?: string }
   | { type: 'tool.called'; session: string; tool: string; ok: boolean }
-  | {
-      type: 'usage';
-      session: string;
-      inputTokens: number;
-      outputTokens: number;
-      cacheReadTokens?: number;
-      costUsd?: number;
-    }
+  | ({ type: 'usage'; session: string } & ModelUsage)
   /**
    * The current turn failed and is over: no `turn.ended` follows. `transient` errors (rate
    * limit, timeout, 5xx) get a new Assignment after a backoff; others fail the ticket.

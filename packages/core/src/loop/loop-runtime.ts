@@ -1,5 +1,5 @@
 import type { Disposable } from '../domain/common.js';
-import { PermanentError } from '../spi/errors.js';
+import { errorMessage, PermanentError } from '../spi/errors.js';
 import { type Logger, silentLogger } from '../spi/logger.js';
 import type { ModelClient, ModelMessage, ModelToolCall } from '../spi/model.js';
 import type {
@@ -262,8 +262,4 @@ export function loopRuntime(client: ModelClient, options: LoopOptions = {}): Loo
       return new Promise((resolve) => waiters.push(resolve));
     },
   };
-}
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }

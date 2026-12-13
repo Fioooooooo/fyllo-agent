@@ -1,3 +1,4 @@
+import { cut } from '../core/text.js';
 import type { ThreadRef } from '../domain/common.js';
 import type { Playbook } from '../domain/playbook.js';
 import type { Input, Ticket } from '../domain/ticket.js';
@@ -199,8 +200,4 @@ export function inputMessage(input: Input, trigger: Trigger | undefined): string
 function preview(text: string, max: number, read: string | undefined) {
   if (text.length <= max || !read) return { text: cut(text, max) };
   return { text: cut(text, max), read };
-}
-
-function cut(text: string, max: number): string {
-  return text.length > max ? `${text.slice(0, max)}… (${text.length} chars)` : text;
 }

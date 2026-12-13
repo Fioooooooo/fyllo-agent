@@ -1,7 +1,9 @@
+import { cut } from '../core/text.js';
 import type { SourceId, ThreadRef, TriggerId } from '../domain/common.js';
 import type { Ticket } from '../domain/ticket.js';
 import { type ToolCall, toolCallId } from '../domain/tool-call.js';
 import type { Thread, Trigger } from '../domain/trigger.js';
+import { errorMessage } from '../spi/errors.js';
 import type { Logger } from '../spi/logger.js';
 import type { ToolBinding } from '../spi/runtime.js';
 import type {
@@ -227,10 +229,6 @@ export function textPage(text: string, page: PageRequest = {}): TextPage {
   return result;
 }
 
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
-
 /** The origin, any Trigger delivered as an Input, and any Trigger on one of its Threads. */
 function canSee(ticket: Ticket, trigger: Trigger): boolean {
   if (trigger.id === ticket.origin) return true;
@@ -309,7 +307,7 @@ async function threadPage(
       at: trigger.at,
       from: `${trigger.actor.name ?? trigger.actor.id} (${trigger.actor.kind})`,
       kind: trigger.kind,
-      text: cut(trigger.text, READ_ITEM_PREVIEW_CHARS),
+      text: itemPreview(trigger.text),
     };
     if (trigger.text.length > READ_ITEM_PREVIEW_CHARS) item.read = `trigger/${id}`;
     items.push(item);
@@ -321,10 +319,6 @@ async function threadPage(
 
 function clamp(n: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, Math.trunc(n)));
-}
-
-function cut(text: string, max: number): string {
-  return text.length > max ? `${text.slice(0, max)}… (${text.length} chars)` : text;
 }
 
 const readInputSchema = {

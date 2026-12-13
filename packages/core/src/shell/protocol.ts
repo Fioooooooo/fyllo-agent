@@ -54,14 +54,9 @@ export function ackTool(
       additionalProperties: false,
     },
     async invoke(args) {
-      const { triggerId, text } = (typeof args === 'object' && args !== null ? args : {}) as Record<
-        string,
-        unknown
-      >;
-      if (typeof triggerId !== 'string' || typeof text !== 'string') {
-        return { text: 'Ack refused: ack takes { triggerId: string, text: string }.' };
-      }
-      const reply = await submit(triggerId as TriggerId, text);
+      const parsed = triggerArgs(args, 'text');
+      if (!parsed) return { text: 'Ack refused: ack takes { triggerId: string, text: string }.' };
+      const reply = await submit(parsed.triggerId, parsed.value);
       if (reply?.type !== 'ack') return { text: 'Ack refused: no reply', data: reply };
       if (!reply.ok) return { text: `Ack refused: ${reply.reason}.`, data: reply };
       return {
@@ -95,16 +90,26 @@ export function handbackTool(
       additionalProperties: false,
     },
     async invoke(args) {
-      const { triggerId, reason } = (
-        typeof args === 'object' && args !== null ? args : {}
-      ) as Record<string, unknown>;
-      if (typeof triggerId !== 'string' || typeof reason !== 'string') {
+      const parsed = triggerArgs(args, 'reason');
+      if (!parsed) {
         return { text: 'Handback refused: handback takes { triggerId: string, reason: string }.' };
       }
-      const reply = await submit(triggerId as TriggerId, reason);
+      const reply = await submit(parsed.triggerId, parsed.value);
       if (reply?.type !== 'handback') return { text: 'Handback refused: no reply', data: reply };
       if (!reply.ok) return { text: `Handback refused: ${reply.reason}.`, data: reply };
       return { text: `Handed back. ${reply.result}`, data: reply };
     },
   };
+}
+
+/** `triggerId` and the string argument `key`, or undefined when either is not a string. */
+function triggerArgs(
+  args: unknown,
+  key: string,
+): { triggerId: TriggerId; value: string } | undefined {
+  const a = (typeof args === 'object' && args !== null ? args : {}) as Record<string, unknown>;
+  const { triggerId } = a;
+  const value = a[key];
+  if (typeof triggerId !== 'string' || typeof value !== 'string') return undefined;
+  return { triggerId: triggerId as TriggerId, value };
 }
