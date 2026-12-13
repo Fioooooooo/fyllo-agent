@@ -2,13 +2,20 @@ import { describe, expect, test } from 'vitest';
 import { activityOf } from '../../src/core/activity.js';
 import type { Command } from '../../src/core/commands.js';
 import { recoveryNote } from '../../src/core/recover.js';
-import type { State } from '../../src/core/state.js';
 import type { Ticket } from '../../src/domain/ticket.js';
-import { echoPlaybook, emptyState, receiveCmd, run, T0, testEnv } from '../helpers/fixtures.js';
+import {
+  at,
+  echoPlaybook,
+  emptyState,
+  receiveCmd,
+  report,
+  run,
+  started,
+  TICKET,
+  testEnv,
+  ticketOf,
+} from '../helpers/fixtures.js';
 
-const TICKET = 'id-1';
-const ticketOf = (state: State) => state.tickets.get(TICKET) as Ticket;
-const at = (ms: number) => new Date(T0.getTime() + ms);
 const recover: Command = { type: 'Recover', ticket: TICKET };
 
 /** Ticket id-1 with assignment id-2 running and in its first turn; an ack template message. */
@@ -16,10 +23,7 @@ function running() {
   const playbook = echoPlaybook({
     communication: { ack: 'template', ackTemplate: () => 'On it', progress: 'none', maxWords: 20 },
   });
-  return run(emptyState([playbook]), [
-    receiveCmd('!echo hi'),
-    { type: 'AssignmentStarted', ticket: TICKET, assignment: 'id-2' },
-  ]).state;
+  return started({ playbook }).state;
 }
 
 describe('Recover', () => {
@@ -88,13 +92,7 @@ describe('Recover', () => {
       type: 'ignored',
       reason: 'no running assignment to recover',
     });
-    const ended = run(running(), [
-      {
-        type: 'WorkerReported',
-        ticket: TICKET,
-        report: { state: 'dropped', stage: 'gave_up', summary: 's' },
-      },
-    ]).state;
+    const ended = run(running(), [report({ state: 'dropped', stage: 'gave_up' })]).state;
     expect(run(ended, [recover]).last.changes.tickets).toEqual([]);
   });
 });
@@ -102,17 +100,13 @@ describe('Recover', () => {
 describe('recoveryNote', () => {
   test('names the last report and the messages people already have, not failed ones', () => {
     const { state } = run(running(), [
-      {
-        type: 'WorkerReported',
-        ticket: TICKET,
-        report: {
-          state: 'ready',
-          stage: 'echoed',
-          summary: 'Echoed it',
-          message: 'hi',
-          evidence: [{ name: 'echo_text', kind: 'text', value: 'hi' }],
-        },
-      },
+      report({
+        state: 'ready',
+        stage: 'echoed',
+        summary: 'Echoed it',
+        message: 'hi',
+        evidence: [{ name: 'echo_text', kind: 'text', value: 'hi' }],
+      }),
       receiveCmd('thanks'),
     ]);
     const ticket = structuredClone(ticketOf(state));

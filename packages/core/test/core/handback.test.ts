@@ -4,8 +4,15 @@ import type { Command } from '../../src/core/commands.js';
 import { decide } from '../../src/core/decide.js';
 import type { State } from '../../src/core/state.js';
 import type { TriggerId } from '../../src/domain/common.js';
-import type { Ticket } from '../../src/domain/ticket.js';
-import { depbot, emptyState, receiveCmd, run, testEnv } from '../helpers/fixtures.js';
+import {
+  depbot,
+  receiveCmd,
+  report,
+  run,
+  started,
+  testEnv,
+  ticketOf,
+} from '../helpers/fixtures.js';
 
 const ORIGIN = 'chat:origin' as TriggerId;
 const handback = (trigger: string, ticket = 'id-1', reason = 'not about echoing'): Command => ({
@@ -18,14 +25,11 @@ const say = (text: string, id: string, more = {}) =>
   receiveCmd(text, { id: id as TriggerId, ...more });
 
 /** Ticket id-1 owns chat:general, with a running assignment. */
-const opened = (...more: Command[]) =>
-  run(emptyState(), [
-    say('!echo hi', ORIGIN),
-    { type: 'AssignmentStarted', ticket: 'id-1', assignment: 'id-2' },
-    ...more,
-  ]).state;
+const opened = (...more: Command[]) => {
+  const { state, env } = started({ origin: ORIGIN });
+  return run(state, more, env).state;
+};
 
-const ticketOf = (state: State, id = 'id-1') => state.tickets.get(id) as Ticket;
 const step = (state: State, command: Command) => {
   const t = decide(state, command, testEnv(new Date('2026-12-01T10:00:00Z'), 100));
   return { t, disposition: t.changes.dispositions[0] };
@@ -125,16 +129,13 @@ describe('handback', () => {
   });
 
   test("a handed-back message doesn't count as the person answering", () => {
-    let state = opened({
-      type: 'WorkerReported',
-      ticket: 'id-1',
-      report: {
+    let state = opened(
+      report({
         state: 'ready',
         stage: 'echoed',
-        summary: 's',
         evidence: [{ name: 'echo_text', kind: 'text', value: 'hi' }],
-      },
-    });
+      }),
+    );
     const later = testEnv(new Date('2026-12-01T10:00:00Z'), 100);
     state = run(state, [say('!echo another thing', 'chat:m2')], later).state;
     expect(activityOf(ticketOf(state))).not.toBe('needs_person/review'); // answered…

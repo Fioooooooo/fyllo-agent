@@ -1,8 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import { shortNameFor } from '../../src/domain/short-name.js';
 
-const RULE = /^[a-z0-9][a-z0-9-]*$/;
-
 describe('shortNameFor', () => {
   test.each([
     [
@@ -22,6 +20,12 @@ describe('shortNameFor', () => {
     ['bugfix', '登录页面空指针异常', '01JEXAMPLE0000000007K2QPX', 'bugfix-7k2qpx'],
     ['Ops_Runbook.v2', 'restart', 'x9', 'ops-runbook-v2-restart-x9'],
     ['___', 'title', 'id', 'ticket-title-id'],
+    [
+      'a-very-long-playbook-identifier-indeed',
+      'Some extremely verbose issue titles go on and on',
+      '01JEXAMPLE0000000007K2QPX',
+      'a-very-long-play-some-extremely-verbose-7k2qpx',
+    ],
   ])('%s / %s → %s', (playbook, title, id, expected) => {
     expect(shortNameFor(playbook, title, id)).toBe(expected);
   });
@@ -36,16 +40,5 @@ describe('shortNameFor', () => {
     expect(shortNameFor('p', 'internationalization localization', 'id')).toBe(
       'p-internationalization-id',
     );
-  });
-
-  test('always within the rule and 48 characters', () => {
-    const name = shortNameFor(
-      'a-very-long-playbook-identifier-indeed',
-      'Some extremely verbose issue titles go on and on',
-      '01JEXAMPLE0000000007K2QPX',
-    );
-    expect(name).toMatch(RULE);
-    expect(name.length).toBeLessThanOrEqual(48);
-    expect(name).toBe('a-very-long-play-some-extremely-verbose-7k2qpx');
   });
 });

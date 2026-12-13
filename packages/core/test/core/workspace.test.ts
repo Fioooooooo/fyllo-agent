@@ -1,26 +1,20 @@
 import { describe, expect, test } from 'vitest';
-import type { Command } from '../../src/core/commands.js';
 import type { Effect } from '../../src/core/effects.js';
-import type { State } from '../../src/core/state.js';
 import { RELEASE_MODES } from '../../src/core/workspace.js';
-import type { Ticket } from '../../src/domain/ticket.js';
-import { echoPlaybook, emptyState, receiveCmd, run, testEnv } from '../helpers/fixtures.js';
+import {
+  echoPlaybook,
+  emptyState,
+  receiveCmd,
+  report,
+  run,
+  started,
+  TICKET,
+  ticketOf,
+} from '../helpers/fixtures.js';
 
-// After `started()`: ticket id-1, assignment id-2, running and in its first turn.
-const TICKET = 'id-1';
 const withWorkspace = () => echoPlaybook({ workspace: 'git' });
-
-function started() {
-  const env = testEnv();
-  const { state } = run(
-    emptyState([withWorkspace()]),
-    [receiveCmd('!echo hi'), { type: 'AssignmentStarted', ticket: TICKET, assignment: 'id-2' }],
-    env,
-  );
-  return { state, env };
-}
-
-const ticketOf = (state: State) => state.tickets.get(TICKET) as Ticket;
+// Ticket id-1, assignment id-2, running and in its first turn, with a git workspace.
+const opened = () => started({ playbook: withWorkspace() });
 const kinds = (effects: Effect[]) => effects.map((e) => e.kind);
 const releaseOf = (effects: Effect[]) => effects.find((e) => e.kind === 'release_workspace');
 
@@ -42,10 +36,7 @@ describe('accept', () => {
   });
 
   test('without a workspace: nothing to prepare, nothing to release', () => {
-    const { state, last } = run(emptyState(), [
-      receiveCmd('!echo hi'),
-      { type: 'AssignmentStarted', ticket: TICKET, assignment: 'id-2' },
-    ]);
+    const { state, last } = started();
     expect(ticketOf(state).workspace).toBeUndefined();
     expect(kinds(last.effects)).not.toContain('prepare_workspace');
     const { last: ended } = run(state, [
@@ -57,7 +48,7 @@ describe('accept', () => {
 
 describe('WorkspacePrepared', () => {
   test('records the id and working directory; a new handle replaces them', () => {
-    const { state, env } = started();
+    const { state, env } = opened();
     const { state: s1 } = run(
       state,
       [{ type: 'WorkspacePrepared', ticket: TICKET, id: 'w-1', cwd: '/w/1' }],
@@ -92,16 +83,12 @@ describe('release at the end', () => {
   });
 
   test('done keeps nothing: the release (destroy) is queued on the session key with the close', () => {
-    const { state, env } = started();
+    const { state, env } = opened();
     const { last } = run(
       state,
       [
         { type: 'TurnEnded', ticket: TICKET, consumeDelivered: true },
-        {
-          type: 'WorkerReported',
-          ticket: TICKET,
-          report: { state: 'ready', stage: 'gave_up', summary: 's' },
-        },
+        report({ state: 'ready', stage: 'gave_up' }),
       ],
       env,
     );
@@ -116,7 +103,7 @@ describe('release at the end', () => {
   });
 
   test('a failed ticket keeps its workspace', () => {
-    const { state, env } = started();
+    const { state, env } = opened();
     const { last } = run(
       state,
       [{ type: 'RuntimeError', ticket: TICKET, transient: false, message: 'boom' }],
@@ -126,13 +113,9 @@ describe('release at the end', () => {
   });
 
   test('ended during a turn: queued at the end, and queued again when the turn ends', () => {
-    const { state, env } = started();
-    const report: Command = {
-      type: 'WorkerReported',
-      ticket: TICKET,
-      report: { state: 'dropped', summary: 'not mine' },
-    };
-    const { state: s1, last: atEnd } = run(state, [report], env);
+    const { state, env } = opened();
+    const dropped = report({ state: 'dropped', summary: 'not mine' });
+    const { state: s1, last: atEnd } = run(state, [dropped], env);
     expect(kinds(atEnd.effects)).toEqual(['release_workspace']);
     const { state: s2, last: atTurnEnd } = run(
       s1,
@@ -151,11 +134,11 @@ describe('release at the end', () => {
   });
 
   test('a released workspace is not released again', () => {
-    const { state, env } = started();
+    const { state, env } = opened();
     const { state: s1 } = run(
       state,
       [
-        { type: 'WorkerReported', ticket: TICKET, report: { state: 'dropped', summary: 'x' } },
+        report({ state: 'dropped', summary: 'x' }),
         { type: 'WorkspaceReleased', ticket: TICKET, mode: 'destroy' },
       ],
       env,

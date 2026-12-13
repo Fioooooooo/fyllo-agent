@@ -4,12 +4,19 @@ import { decide } from '../../src/core/decide.js';
 import type { State } from '../../src/core/state.js';
 import type { TriggerId } from '../../src/domain/common.js';
 import type { CommunicationPolicy } from '../../src/domain/playbook.js';
-import type { Ticket } from '../../src/domain/ticket.js';
-import { ci, echoPlaybook, emptyState, receiveCmd, run, testEnv } from '../helpers/fixtures.js';
+import {
+  ci,
+  echoPlaybook,
+  receiveCmd,
+  report,
+  run,
+  started,
+  TICKET,
+  testEnv,
+  ticketOf,
+} from '../helpers/fixtures.js';
 
-const TICKET = 'id-1';
 const ORIGIN = 'chat:origin' as TriggerId;
-const ticketOf = (state: State) => state.tickets.get(TICKET) as Ticket;
 const ack = (trigger: string, text = 'On it: echoing hi'): Command => ({
   type: 'WorkerAcked',
   ticket: TICKET,
@@ -20,11 +27,8 @@ const ack = (trigger: string, text = 'On it: echoing hi'): Command => ({
 function opened(ack: CommunicationPolicy['ack'] = 'worker', ...more: Command[]) {
   const communication: CommunicationPolicy = { ack, progress: 'none', maxWords: 5 };
   if (ack === 'template') communication.ackTemplate = () => 'On it';
-  return run(emptyState([echoPlaybook({ communication })]), [
-    receiveCmd('!echo hi', { id: ORIGIN }),
-    { type: 'AssignmentStarted', ticket: TICKET, assignment: 'id-2' },
-    ...more,
-  ]).state;
+  const { state, env } = started({ playbook: echoPlaybook({ communication }), origin: ORIGIN });
+  return run(state, more, env).state;
 }
 
 const replyOf = (state: State, command: Command) =>
@@ -95,22 +99,14 @@ describe('ack', () => {
   });
 
   test('the same text as an earlier message is not posted again', () => {
-    const state = opened('worker', {
-      type: 'WorkerReported',
-      ticket: TICKET,
-      report: { state: 'blocked', summary: 's', message: 'On it' },
-    });
+    const state = opened('worker', report({ state: 'blocked', message: 'On it' }));
     const t = decide(state, ack(ORIGIN, 'On it'), testEnv(new Date(), 100));
     expect(t.reply).toEqual({ type: 'ack', ok: true, alreadySent: true });
     expect(t.effects).toEqual([]);
   });
 
   test('an ended ticket refuses', () => {
-    const state = opened('worker', {
-      type: 'WorkerReported',
-      ticket: TICKET,
-      report: { state: 'dropped', stage: 'gave_up', summary: 's' },
-    });
+    const state = opened('worker', report({ state: 'dropped', stage: 'gave_up' }));
     expect(replyOf(state, ack(ORIGIN))).toEqual({
       type: 'ack',
       ok: false,

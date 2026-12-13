@@ -1,21 +1,17 @@
 import { describe, expect, test } from 'vitest';
 import type { Command } from '../../src/core/commands.js';
-import type { State } from '../../src/core/state.js';
-import type { Ticket } from '../../src/domain/ticket.js';
 import { TOOL_TEXT_STORED_MAX } from '../../src/domain/tool-call.js';
-import { emptyState, receiveCmd, run, T0, testEnv } from '../helpers/fixtures.js';
+import {
+  at,
+  report,
+  run,
+  started as startTicket,
+  TICKET,
+  testEnv,
+  ticketOf,
+} from '../helpers/fixtures.js';
 
-const TICKET = 'id-1';
-const ticketOf = (state: State) => state.tickets.get(TICKET) as Ticket;
-const at = (ms: number) => new Date(T0.getTime() + ms);
-
-/** Ticket id-1 with assignment id-2 running. */
-function running(): State {
-  return run(emptyState(), [
-    receiveCmd('!echo hi'),
-    { type: 'AssignmentStarted', ticket: TICKET, assignment: 'id-2' },
-  ]).state;
-}
+const running = () => startTicket().state;
 
 const started = (tool: string, args: unknown = {}): Command => ({
   type: 'ToolCallStarted',
@@ -150,11 +146,7 @@ describe('the tool call ledger', () => {
 
   test('calls are recorded on an ended ticket too: the ledger is the audit trail', () => {
     const { state } = run(running(), [
-      {
-        type: 'WorkerReported',
-        ticket: TICKET,
-        report: { state: 'dropped', stage: 'gave_up', summary: 'nothing to echo' },
-      },
+      report({ state: 'dropped', stage: 'gave_up', summary: 'nothing to echo' }),
       started('issue_read'),
     ]);
     expect(ticketOf(state).status).toBe('ended');

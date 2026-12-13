@@ -2,12 +2,18 @@ import { describe, expect, test } from 'vitest';
 import type { Command } from '../../src/core/commands.js';
 import { RUNTIME_FAILURE_MESSAGE } from '../../src/core/runtime-error.js';
 import type { State } from '../../src/core/state.js';
-import type { Ticket } from '../../src/domain/ticket.js';
-import { emptyState, receiveCmd, run, T0, testEnv } from '../helpers/fixtures.js';
+import {
+  at,
+  emptyState,
+  receiveCmd,
+  run,
+  started,
+  T0,
+  TICKET,
+  testEnv,
+  ticketOf,
+} from '../helpers/fixtures.js';
 
-const TICKET = 'id-1';
-const ticketOf = (state: State) => state.tickets.get(TICKET) as Ticket;
-const at = (ms: number) => new Date(T0.getTime() + ms);
 const error = (transient: boolean, message = 'overloaded'): Command => ({
   type: 'RuntimeError',
   ticket: TICKET,
@@ -16,14 +22,7 @@ const error = (transient: boolean, message = 'overloaded'): Command => ({
 });
 
 /** Ticket id-1 with assignment id-2 running, plus a shared env with later ids. */
-function running() {
-  const env = testEnv(T0, 100);
-  const { state } = run(emptyState(), [
-    receiveCmd('!echo hi'),
-    { type: 'AssignmentStarted', ticket: TICKET, assignment: 'id-2' },
-  ]);
-  return { state, env };
-}
+const running = () => ({ state: started().state, env: testEnv(T0, 100) });
 
 /** Starts the ticket's pending assignment, as the launch effect would. */
 function start(state: State, env = testEnv(T0, 200)): State {

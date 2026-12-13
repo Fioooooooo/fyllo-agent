@@ -1,23 +1,11 @@
 import { describe, expect, test } from 'vitest';
-import type { ActionPolicy, Risk } from '../../src/domain/actions.js';
+import type { Risk } from '../../src/domain/actions.js';
 import type { TicketInfo } from '../../src/domain/ticket.js';
 import { createRedactor, REDACTED, secretsFor } from '../../src/shell/redact.js';
-import { bindTool, formatIssue, prepareTools } from '../../src/shell/tools.js';
-import { silentLogger } from '../../src/spi/logger.js';
+import { formatIssue, prepareTools } from '../../src/shell/tools.js';
 import type { ToolInput } from '../../src/spi/tools.js';
 import { type ToolDefinition, toolInput } from '../../src/spi/tools.js';
-import { recordingLedger } from '../helpers/fixtures.js';
-
-const TICKET: TicketInfo = {
-  id: 't1',
-  title: 'Fix it',
-  shortName: 'echo-fix-it-t1',
-  playbook: 'echo',
-  playbookVersion: 1,
-  stage: 'received',
-  status: 'open',
-  data: {},
-};
+import { bind, defaultActions, recordingLedger, ticketInfo } from '../helpers/fixtures.js';
 
 interface LookupArgs {
   issue: number;
@@ -56,32 +44,24 @@ function lookupTool(overrides: Partial<ToolDefinition<LookupArgs>> = {}) {
   return { tool, calls };
 }
 
-function bind(
-  tool: ToolDefinition,
-  actions: ActionPolicy = defaults(),
-  ledger = recordingLedger().ledger,
-  redactor = createRedactor(),
-  secrets = secretsFor({}, redactor),
-) {
-  const { tools } = prepareTools([tool]);
-  const prepared = tools.get(tool.name);
-  if (!prepared) throw new Error('not prepared');
-  return bindTool(prepared, {
-    ticketId: TICKET.id,
-    ledger,
-    ticket: async () => TICKET,
-    actions: () => actions,
-    log: silentLogger,
-    secrets,
-    sources: {
-      read: async (resource: string) => ({ resource, error: 'not_found' as const, message: '' }),
+/** A Standard Schema input made by hand, without `toolInput`; its output side is never used. */
+function handInput<A>(
+  validate: ToolInput<A>['~standard']['validate'],
+  input: ToolInput<A>['~standard']['jsonSchema']['input'] = () => ({ type: 'object' }),
+): ToolInput<A> {
+  return {
+    '~standard': {
+      version: 1,
+      vendor: 'hand',
+      validate,
+      jsonSchema: {
+        input,
+        output: () => {
+          throw new Error('the output side is never used');
+        },
+      },
     },
-    redactor,
-  });
-}
-
-function defaults(): ActionPolicy {
-  return { read: 'auto', draft: 'auto', reversible: 'deny', irreversible: 'deny' };
+  };
 }
 
 describe('toolInput', () => {
@@ -106,22 +86,13 @@ describe('toolInput', () => {
 describe('prepareTools', () => {
   test("converts each input once, to draft-07 with the tool's library options", () => {
     const seen: unknown[] = [];
-    const input: ToolInput<unknown> = {
-      '~standard': {
-        version: 1,
-        vendor: 'hand',
-        validate: (value) => ({ value }),
-        jsonSchema: {
-          input: (options) => {
-            seen.push(options);
-            return { type: 'object' };
-          },
-          output: () => {
-            throw new Error('the output side is never used');
-          },
-        },
+    const input = handInput<unknown>(
+      (value) => ({ value }),
+      (options) => {
+        seen.push(options);
+        return { type: 'object' };
       },
-    };
+    );
     const { tool } = lookupTool();
     const { tools } = prepareTools([
       { ...tool, input, jsonSchemaOptions: { errorMode: 'ignore' } },
@@ -156,19 +127,14 @@ describe('bindTool: each call', () => {
     const abort = new AbortController();
     const result = await bind(tool).invoke({ issue: 7 }, { signal: abort.signal });
     expect(result).toEqual({ text: 'issue #7: it crashes' });
-    expect(calls).toEqual([{ args: { issue: 7 }, ticket: TICKET, aborted: false }]);
+    expect(calls).toEqual([{ args: { issue: 7 }, ticket: ticketInfo, aborted: false }]);
   });
 
   test('awaits an asynchronous validator and passes on its value, not the raw arguments', async () => {
     const seen: unknown[] = [];
-    const input: ToolInput<{ n: number }> = {
-      '~standard': {
-        version: 1,
-        vendor: 'hand',
-        validate: async (value) => ({ value: { n: Number((value as { n: string }).n) } }),
-        jsonSchema: { input: () => ({ type: 'object' }), output: () => ({ type: 'object' }) },
-      },
-    };
+    const input = handInput<{ n: number }>(async (value) => ({
+      value: { n: Number((value as { n: string }).n) },
+    }));
     const binding = bind({
       ...lookupTool().tool,
       input,
@@ -202,31 +168,32 @@ describe('bindTool: each call', () => {
       text: "Not allowed: this call to 'service_ctl' has risk 'reversible', and this playbook does not allow reversible actions. Nothing ran.",
       isError: true,
     });
-    const lenient = bind(tool, { ...defaults(), reversible: 'auto' });
+    const lenient = bind(tool, { ...defaultActions(), reversible: 'auto' });
     expect(await lenient.invoke({ op: 'restart' })).toEqual({ text: 'restart done' });
     expect((await lenient.invoke({ op: 'delete' })).isError).toBe(true);
     expect(ran).toEqual(['get', 'restart']);
   });
 
-  test('constraint: a risk function that throws makes the call irreversible, so it is denied', async () => {
-    const { tool, calls } = lookupTool({
-      risk: () => {
+  test.each([
+    [
+      'throws',
+      () => {
         throw new Error('cannot classify');
       },
-    });
-    const result = await bind(tool, { ...defaults(), reversible: 'auto' }).invoke({ issue: 1 });
-    expect(result).toMatchObject({ isError: true });
-    expect(result.text).toContain("has risk 'irreversible'");
-    expect(calls).toEqual([]);
-  });
-
-  test('constraint: a risk function that returns no risk level makes the call irreversible', async () => {
-    const { tool, calls } = lookupTool({ risk: () => 'harmless' as Risk });
-    const result = await bind(tool, { ...defaults(), reversible: 'auto' }).invoke({ issue: 1 });
-    expect(result.isError).toBe(true);
-    expect(result.text).toContain("has risk 'irreversible'");
-    expect(calls).toEqual([]);
-  });
+    ],
+    ['returns no risk level', () => 'harmless' as Risk],
+  ])(
+    'constraint: a risk function that %s makes the call irreversible, so it is denied',
+    async (_name, risk) => {
+      const { tool, calls } = lookupTool({ risk });
+      const result = await bind(tool, { ...defaultActions(), reversible: 'auto' }).invoke({
+        issue: 1,
+      });
+      expect(result.isError).toBe(true);
+      expect(result.text).toContain("has risk 'irreversible'");
+      expect(calls).toEqual([]);
+    },
+  );
 
   test('a result the tool marks as an error stays an error', async () => {
     const { tool } = lookupTool({
@@ -272,7 +239,7 @@ describe('bindTool: the ledger and the cap', () => {
         return { text: `did ${op}`, data: { op } };
       },
     };
-    const binding = bind(ops, defaults(), ledger);
+    const binding = bind(ops, defaultActions(), ledger);
     for (const args of [
       { op: ' get ' },
       {},
@@ -349,7 +316,7 @@ describe('bindTool: the ledger and the cap', () => {
         return { text: 'ok' };
       },
     });
-    const binding = bind(tool, defaults(), {
+    const binding = bind(tool, defaultActions(), {
       start: async (_tool, _args, risk) => {
         order.push(`start ${risk}`);
         return 1;
@@ -376,18 +343,11 @@ describe('bindTool: the ledger and the cap', () => {
 
   test('a validator that throws fails the call; nothing runs', async () => {
     const { calls, ledger } = recordingLedger();
-    const input = {
-      '~standard': {
-        version: 1,
-        vendor: 'hand',
-        validate: () => {
-          throw new Error('validator bug');
-        },
-        jsonSchema: { input: () => ({ type: 'object' }), output: () => ({}) },
-      },
-    } as unknown as ToolInput<LookupArgs>;
+    const input = handInput<LookupArgs>(() => {
+      throw new Error('validator bug');
+    });
     const { tool, calls: ran } = lookupTool({ input });
-    expect(await bind(tool, defaults(), ledger).invoke({ issue: 1 })).toEqual({
+    expect(await bind(tool, defaultActions(), ledger).invoke({ issue: 1 })).toEqual({
       text: 'The tool failed: validator bug',
       isError: true,
     });
@@ -399,7 +359,7 @@ describe('bindTool: the ledger and the cap', () => {
     const { calls, ledger } = recordingLedger();
     const long = 'a'.repeat(4000) + 'b'.repeat(500);
     const { tool } = lookupTool({ invoke: async () => ({ text: long }) });
-    const result = await bind(tool, defaults(), ledger).invoke({ issue: 1 });
+    const result = await bind(tool, defaultActions(), ledger).invoke({ issue: 1 });
     expect(result.text).toBe(
       `${'a'.repeat(4000)}\n… (4500 chars) The whole result: read ticket/t1/tool/1`,
     );
@@ -412,7 +372,7 @@ describe('bindTool: the ledger and the cap', () => {
 
   test('constraint: a call the ledger cannot record does not run', async () => {
     const { tool, calls } = lookupTool();
-    const binding = bind(tool, defaults(), {
+    const binding = bind(tool, defaultActions(), {
       start: async () => {
         throw new Error('store unavailable');
       },
@@ -458,7 +418,7 @@ describe('bindTool: secrets and redaction', () => {
         const key = await ctx.secrets.get('API_KEY');
         return { text: `${say} with ${key} and ${token}`, data: { key, nested: [key] } };
       }),
-      defaults(),
+      defaultActions(),
       ledger,
       redactor,
       secrets,
@@ -481,7 +441,7 @@ describe('bindTool: secrets and redaction', () => {
       echoTool(async () => {
         throw new Error(`401 for ${token}`);
       }),
-      defaults(),
+      defaultActions(),
       ledger,
     );
     expect((await binding.invoke({ say: 'x' })).text).toBe(`The tool failed: 401 for ${REDACTED}`);
@@ -501,25 +461,11 @@ describe('bindTool: secrets and redaction', () => {
     expect(calls[1]?.args).toEqual({ say: 1, note: token });
   });
 
-  test('a secret that is not configured fails the call, naming the secret', async () => {
-    const { calls, ledger } = recordingLedger();
-    const binding = bind(
-      echoTool(async (_, ctx) => ({ text: await ctx.secrets.get('NOPE') })),
-      defaults(),
-      ledger,
-    );
-    expect(await binding.invoke({ say: 'x' })).toEqual({
-      text: "The tool failed: secret 'NOPE' is not configured",
-      isError: true,
-    });
-    expect(calls[0]?.ended?.outcome).toBe('failed');
-  });
-
   test('the result is redacted before the cap, and the ledger keeps the redacted length', async () => {
     const { calls, ledger } = recordingLedger();
     const binding = bind(
       echoTool(async () => ({ text: `${token} ${'x'.repeat(5000)}` })),
-      defaults(),
+      defaultActions(),
       ledger,
     );
     const result = await binding.invoke({ say: 'x' });

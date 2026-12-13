@@ -1,13 +1,16 @@
 import { describe, expect, test } from 'vitest';
 import { activityOf } from '../../src/core/activity.js';
 import type { Command } from '../../src/core/commands.js';
-import type { State } from '../../src/core/state.js';
-import type { Ticket } from '../../src/domain/ticket.js';
-import { emptyState, receiveCmd, run, T0, testEnv } from '../helpers/fixtures.js';
-
-const TICKET = 'id-1';
-const ticketOf = (state: State) => state.tickets.get(TICKET) as Ticket;
-const at = (ms: number) => new Date(T0.getTime() + ms);
+import {
+  at,
+  receiveCmd,
+  report,
+  run,
+  started,
+  TICKET,
+  testEnv,
+  ticketOf,
+} from '../helpers/fixtures.js';
 
 const failed = (key: string, permanent: boolean, error = 'down'): Command => ({
   type: 'EffectFailed',
@@ -17,12 +20,7 @@ const failed = (key: string, permanent: boolean, error = 'down'): Command => ({
   permanent,
 });
 
-function opened() {
-  return run(emptyState(), [
-    receiveCmd('!echo hi'),
-    { type: 'AssignmentStarted', ticket: TICKET, assignment: 'id-2' },
-  ]).state;
-}
+const opened = () => started().state;
 
 describe('EffectFailed / EffectRecovered', () => {
   test('a failure is recorded on the ticket and makes it blocked', () => {
@@ -46,14 +44,7 @@ describe('EffectFailed / EffectRecovered', () => {
   });
 
   test('a failure comes before a question: the person may not have seen it', () => {
-    const { state } = run(opened(), [
-      {
-        type: 'WorkerReported',
-        ticket: TICKET,
-        report: { state: 'progress', summary: 's', question: 'Which repo?' },
-      },
-      failed('m1', true),
-    ]);
+    const { state } = run(opened(), [report({ question: 'Which repo?' }), failed('m1', true)]);
     expect(activityOf(ticketOf(state))).toBe('needs_person/blocked');
   });
 

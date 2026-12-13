@@ -1,30 +1,17 @@
 import { describe, expect, test } from 'vitest';
 import { activityOf } from '../../src/core/activity.js';
-import type { Command } from '../../src/core/commands.js';
-import type { State } from '../../src/core/state.js';
-import type { Playbook } from '../../src/domain/playbook.js';
-import type { ReportInput, Ticket } from '../../src/domain/ticket.js';
-import { ci, echoPlaybook, emptyState, receiveCmd, run, testEnv } from '../helpers/fixtures.js';
-
-// After setup: ticket id-1, assignment id-2, running and in its first turn.
-const TICKET = 'id-1';
-function started(playbooks: Playbook[] = [echoPlaybook()]) {
-  const env = testEnv();
-  const { state } = run(
-    emptyState(playbooks),
-    [receiveCmd('!echo hi'), { type: 'AssignmentStarted', ticket: TICKET, assignment: 'id-2' }],
-    env,
-  );
-  return { state, env };
-}
-
-const report = (r: Partial<ReportInput>): Command => ({
-  type: 'WorkerReported',
-  ticket: TICKET,
-  report: { state: 'progress', summary: 's', ...r },
-});
-
-const ticketOf = (state: State) => state.tickets.get(TICKET) as Ticket;
+import {
+  ci,
+  echoPlaybook,
+  emptyState,
+  receiveCmd,
+  report,
+  run,
+  started,
+  TICKET,
+  testEnv,
+  ticketOf,
+} from '../helpers/fixtures.js';
 
 describe('assignment and turns', () => {
   test('AssignmentStarted runs the assignment and delivers inputs that arrived while pending', () => {
@@ -168,7 +155,7 @@ describe('WorkerReported', () => {
     const playbook = echoPlaybook({
       communication: { ack: 'none', progress: 'stage', maxWords: 4 },
     });
-    const { state, env } = started([playbook]);
+    const { state, env } = started({ playbook });
     const { last } = run(
       state,
       [

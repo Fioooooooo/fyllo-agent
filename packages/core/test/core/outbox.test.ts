@@ -1,27 +1,25 @@
 import { describe, expect, test } from 'vitest';
-import type { Command } from '../../src/core/commands.js';
-import type { State } from '../../src/core/state.js';
-import type { ReportInput, Ticket } from '../../src/domain/ticket.js';
-import { echoPlaybook, emptyState, receiveCmd, run, T0, testEnv } from '../helpers/fixtures.js';
+import type { ReportInput } from '../../src/domain/ticket.js';
+import {
+  at,
+  echoPlaybook,
+  report,
+  run,
+  started,
+  T0,
+  TICKET,
+  testEnv,
+  ticketOf,
+} from '../helpers/fixtures.js';
 
-const TICKET = 'id-1';
-const ticketOf = (state: State) => state.tickets.get(TICKET) as Ticket;
-const at = (ms: number) => new Date(T0.getTime() + ms);
-const report = (r: Partial<ReportInput>): Command => ({
-  type: 'WorkerReported',
-  ticket: TICKET,
-  report: { state: 'blocked', summary: 's', ...r },
-});
+const blocked = (r: Partial<ReportInput>) => report({ state: 'blocked', ...r });
 
 /** Ticket id-1 with a running assignment; the echo playbook acks with a template. */
 function opened(maxWords = 20) {
   const playbook = echoPlaybook({
     communication: { ack: 'template', ackTemplate: () => 'On it', progress: 'none', maxWords },
   });
-  return run(emptyState([playbook]), [
-    receiveCmd('!echo hi'),
-    { type: 'AssignmentStarted', ticket: TICKET, assignment: 'id-2' },
-  ]).state;
+  return started({ playbook }).state;
 }
 
 describe('message ledger', () => {
@@ -79,9 +77,9 @@ describe('message ledger', () => {
 
 describe('report rule 6: a message is not posted twice', () => {
   test('the same text again is accepted but not posted; the reply says so', () => {
-    let { state } = run(opened(), [report({ message: 'Stuck on the build' })]);
+    let { state } = run(opened(), [blocked({ message: 'Stuck on the build' })]);
     expect(ticketOf(state).messages.map((m) => m.text)).toEqual(['On it', 'Stuck on the build']);
-    const again = run(state, [report({ message: '  Stuck on   the build ' })]);
+    const again = run(state, [blocked({ message: '  Stuck on   the build ' })]);
     expect(again.last.reply).toMatchObject({ type: 'report', ok: true, alreadySent: true });
     expect(again.last.effects).toEqual([]);
     state = again.state;
@@ -90,13 +88,13 @@ describe('report rule 6: a message is not posted twice', () => {
   });
 
   test('a text that only matches after the maxWords cut counts as the same', () => {
-    const { state } = run(opened(3), [report({ message: 'one two three four' })]);
-    const again = run(state, [report({ message: 'one two three five' })]);
+    const { state } = run(opened(3), [blocked({ message: 'one two three four' })]);
+    const again = run(state, [blocked({ message: 'one two three five' })]);
     expect(again.last.reply).toMatchObject({ alreadySent: true });
   });
 
   test('a failed message may be posted again; a different text is posted', () => {
-    let { state } = run(opened(), [report({ message: 'Stuck' })]);
+    let { state } = run(opened(), [blocked({ message: 'Stuck' })]);
     ({ state } = run(state, [
       {
         type: 'EffectFailed',
@@ -106,10 +104,10 @@ describe('report rule 6: a message is not posted twice', () => {
         permanent: true,
       },
     ]));
-    const retry = run(state, [report({ message: 'Stuck' })]);
+    const retry = run(state, [blocked({ message: 'Stuck' })]);
     expect(retry.last.effects).toHaveLength(1);
     expect(retry.last.reply).not.toHaveProperty('alreadySent');
-    const other = run(retry.state, [report({ message: 'Still stuck' })]);
+    const other = run(retry.state, [blocked({ message: 'Still stuck' })]);
     expect(other.last.effects).toHaveLength(1);
   });
 });

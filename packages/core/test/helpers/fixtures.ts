@@ -2,14 +2,26 @@
 import type { Command } from '../../src/core/commands.js';
 import { decide } from '../../src/core/decide.js';
 import type { Env, State, Transition } from '../../src/core/state.js';
-import type { Risk } from '../../src/domain/actions.js';
-import type { Actor } from '../../src/domain/common.js';
+import type { ActionPolicy, Risk } from '../../src/domain/actions.js';
+import type { Actor, TriggerId } from '../../src/domain/common.js';
 import type { Playbook } from '../../src/domain/playbook.js';
+import type { ReportInput, Ticket, TicketInfo } from '../../src/domain/ticket.js';
 import type { Trigger } from '../../src/domain/trigger.js';
 import { allowlistGate } from '../../src/gates/allowlist.js';
-import type { ToolCallEnd, ToolLedger } from '../../src/shell/tools.js';
+import { createRedactor, secretsFor } from '../../src/shell/redact.js';
+import {
+  bindTool,
+  prepareTools,
+  type ToolCallEnd,
+  type ToolLedger,
+} from '../../src/shell/tools.js';
+import { silentLogger } from '../../src/spi/logger.js';
+import type { ToolDefinition } from '../../src/spi/tools.js';
 
 export const T0 = new Date('2026-12-01T09:00:00Z');
+
+/** `ms` milliseconds after T0. */
+export const at = (ms: number) => new Date(T0.getTime() + ms);
 
 export const alice: Actor = { id: 'alice', kind: 'human', name: 'Alice' };
 export const mallory: Actor = { id: 'mallory', kind: 'human' };
@@ -119,6 +131,82 @@ export function run(state: State, commands: Command[], env: Env = testEnv()) {
 export function receiveCmd(text: string, overrides: Partial<Trigger> = {}): Command {
   const { source, receivedAt: _, ...t } = trigger({ text, ...overrides });
   return { type: 'Receive', source, trigger: t };
+}
+
+// ── A running ticket ──────────────────────────────────────────────────────────
+
+/** The ticket `started()` opens. */
+export const TICKET = 'id-1';
+
+export const ticketOf = (state: State, id = TICKET) => state.tickets.get(id) as Ticket;
+
+/**
+ * Ticket id-1 with assignment id-2 running and in its first turn, from "!echo hi".
+ * `env` continues the ids; `origin` sets the first Trigger's id.
+ */
+export function started(options: { playbook?: Playbook; origin?: string } = {}) {
+  const env = testEnv();
+  const { playbook = echoPlaybook(), origin } = options;
+  const result = run(
+    emptyState([playbook]),
+    [
+      receiveCmd('!echo hi', origin ? { id: origin as TriggerId } : {}),
+      { type: 'AssignmentStarted', ticket: TICKET, assignment: 'id-2' },
+    ],
+    env,
+  );
+  return { ...result, env };
+}
+
+/** A `WorkerReported` command for ticket id-1; state `progress` unless given. */
+export const report = (r: Partial<ReportInput>): Command => ({
+  type: 'WorkerReported',
+  ticket: TICKET,
+  report: { state: 'progress', summary: 's', ...r },
+});
+
+// ── Tools ─────────────────────────────────────────────────────────────────────
+
+/** The ticket a bound tool sees. */
+export const ticketInfo: TicketInfo = {
+  id: 't1',
+  title: 'Fix it',
+  shortName: 'echo-fix-it-t1',
+  playbook: 'echo',
+  playbookVersion: 1,
+  stage: 'received',
+  status: 'open',
+  data: {},
+};
+
+/** Reads and drafts run; reversible and irreversible actions are denied. */
+export function defaultActions(): ActionPolicy {
+  return { read: 'auto', draft: 'auto', reversible: 'deny', irreversible: 'deny' };
+}
+
+/** Prepares one tool and binds it for `ticketInfo`. */
+export function bind(
+  tool: ToolDefinition,
+  actions: ActionPolicy = defaultActions(),
+  ledger = recordingLedger().ledger,
+  redactor = createRedactor(),
+  secrets = secretsFor({}, redactor),
+) {
+  const { tools } = prepareTools([tool]);
+  const prepared = tools.get(tool.name);
+  if (!prepared) throw new Error('not prepared');
+  return bindTool(prepared, {
+    ticketId: ticketInfo.id,
+    ledger,
+    ticket: async () => ticketInfo,
+    actions: () => actions,
+    log: silentLogger,
+    secrets,
+    sources: {
+      read: async (resource: string) => ({ resource, error: 'not_found' as const, message: '' }),
+    },
+    redactor,
+  });
 }
 
 /** A tool call ledger in memory, for binding tests: what `start` and `end` received. */
