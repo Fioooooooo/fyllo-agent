@@ -117,7 +117,7 @@ export const playbook: Playbook = {
   },
 };
 
-export interface SetupOptions {
+interface SetupOptions {
   sendResult?: (m: OutboundMessage) => SendResult | Promise<SendResult>;
   inputConsumed?: boolean;
   /** Runs before the stub runtime opens a session; await something to hold the launch. */

@@ -6,7 +6,7 @@ import {
 } from '@fyllo-agent/core';
 import { describe, expect, test } from 'vitest';
 import { type ModelStep, scriptedModel } from '../src/scripted-model.js';
-import { MODEL } from './helpers/run-fixtures.js';
+import { deferred, MODEL } from './helpers/run-fixtures.js';
 
 /** A session with one tool `lookup` (allowed) and a guard that refuses `rm`. */
 function spec(key = 'worker:t1') {
@@ -53,15 +53,6 @@ function setup(steps: ModelStep[], options: { maxSteps?: number } = {}) {
   const types = () =>
     events.map((e) => (e.type === 'tool.called' ? `tool:${e.tool}:${e.ok}` : e.type));
   return { model, runtime, events, types };
-}
-
-/** A promise and its resolver, to hold a model step open. */
-function gate() {
-  let open!: () => void;
-  const opened = new Promise<void>((resolve) => {
-    open = resolve;
-  });
-  return { open, opened };
 }
 
 describe('loopRuntime', () => {
@@ -140,10 +131,10 @@ describe('loopRuntime', () => {
   });
 
   test('a steered message joins the running turn before its next model request', async () => {
-    const hold = gate();
+    const hold = deferred();
     const { model, runtime, events } = setup([
       async () => {
-        await hold.opened;
+        await hold.promise;
         return { toolCalls: [{ name: 'lookup', args: {} }] };
       },
       { text: 'Both handled.' },
@@ -152,7 +143,7 @@ describe('loopRuntime', () => {
     await runtime.send(handle, { id: 'm1', text: 'first' }, 'queue');
     await new Promise((resolve) => setImmediate(resolve));
     await runtime.send(handle, { id: 'm2', text: 'also this' }, 'steer');
-    hold.open();
+    hold.resolve();
     await runtime.idle();
     expect(events.filter((e) => e.type === 'turn.started')).toHaveLength(1);
     expect(model.requests[1]?.messages.at(-1)).toEqual({ role: 'user', text: 'also this' });
@@ -162,10 +153,10 @@ describe('loopRuntime', () => {
   });
 
   test('a queued message waits for the next turn; sends are idempotent', async () => {
-    const hold = gate();
+    const hold = deferred();
     const { model, runtime, events } = setup([
       async () => {
-        await hold.opened;
+        await hold.promise;
         return { text: 'one' };
       },
       { text: 'two' },
@@ -175,7 +166,7 @@ describe('loopRuntime', () => {
     await new Promise((resolve) => setImmediate(resolve));
     await runtime.send(handle, { id: 'm2', text: 'second' }, 'queue');
     await runtime.send(handle, { id: 'm2', text: 'second' }, 'queue');
-    hold.open();
+    hold.resolve();
     await runtime.idle();
     expect(events.filter((e) => e.type === 'turn.ended')).toHaveLength(2);
     expect(model.requests[1]?.messages.map((m) => m.role)).toEqual(['user', 'assistant', 'user']);
@@ -196,17 +187,31 @@ describe('loopRuntime', () => {
     });
   });
 
-  test('a model error fails the turn; the session takes no more messages; reopening starts fresh', async () => {
-    const { model, runtime, events } = setup([{ error: 'rate limited' }, { text: 'fresh' }]);
+  test.each<[string, ModelStep, object]>([
+    [
+      'a model error is transient',
+      { error: 'rate limited' },
+      { transient: true, message: 'rate limited' },
+    ],
+    ['finish "error" is transient', { text: 'partial', finish: 'error' }, { transient: true }],
+    [
+      'a PermanentError is permanent',
+      { error: 'bad request', transient: false },
+      { transient: false, message: 'bad request' },
+    ],
+  ])('%s', async (_name, step, error) => {
+    const { runtime, events } = setup([step]);
+    await runtime.send(await runtime.openSession(spec().spec), { id: 'm', text: 'go' }, 'queue');
+    await runtime.idle();
+    expect(events.at(-1)).toMatchObject({ type: 'error', ...error });
+  });
+
+  test('after a failed turn the session takes no more messages; reopening starts fresh', async () => {
+    const { model, runtime } = setup([{ error: 'rate limited' }, { text: 'fresh' }]);
     const s = spec();
     const handle = await runtime.openSession(s.spec);
     await runtime.send(handle, { id: 'm1', text: 'go' }, 'queue');
     await runtime.idle();
-    expect(events.at(-1)).toMatchObject({
-      type: 'error',
-      transient: true,
-      message: 'rate limited',
-    });
     await expect(runtime.send(handle, { id: 'm2', text: 'more' }, 'queue')).rejects.toThrow(
       'no open session',
     );
@@ -216,30 +221,6 @@ describe('loopRuntime', () => {
     await runtime.send(handle, { id: 'm3', text: 'again' }, 'queue');
     await runtime.idle();
     expect(model.requests[1]?.messages).toEqual([{ role: 'user', text: 'again' }]);
-  });
-
-  test('finish "error" is a transient failure; a PermanentError is permanent', async () => {
-    const first = setup([{ text: 'partial', finish: 'error' }]);
-    await first.runtime.send(
-      await first.runtime.openSession(spec().spec),
-      { id: 'm', text: 'go' },
-      'queue',
-    );
-    await first.runtime.idle();
-    expect(first.events.at(-1)).toMatchObject({ type: 'error', transient: true });
-
-    const second = setup([{ error: 'bad request', transient: false }]);
-    await second.runtime.send(
-      await second.runtime.openSession(spec().spec),
-      { id: 'm', text: 'go' },
-      'queue',
-    );
-    await second.runtime.idle();
-    expect(second.events.at(-1)).toMatchObject({
-      type: 'error',
-      transient: false,
-      message: 'bad request',
-    });
   });
 
   test('interrupt ends the turn without an error', async () => {
@@ -259,17 +240,14 @@ describe('loopRuntime', () => {
       { text: 'ok' },
     ]);
     const s = spec();
-    let started!: () => void;
-    const toolStarted = new Promise<void>((resolve) => {
-      started = resolve;
-    });
+    const started = deferred();
     s.spec.tools.push({
       name: 'wait',
       description: 'Wait until aborted',
       inputSchema: { type: 'object' },
       invoke: (_args, options) =>
         new Promise((resolve) => {
-          started();
+          started.resolve();
           options?.signal?.addEventListener('abort', () =>
             resolve({ text: 'stopped waiting', isError: true }),
           );
@@ -277,7 +255,7 @@ describe('loopRuntime', () => {
     });
     const handle = await runtime.openSession(s.spec);
     await runtime.send(handle, { id: 'm1', text: 'go' }, 'queue');
-    await toolStarted;
+    await started.promise;
     await runtime.interrupt(handle);
     await runtime.idle();
     expect(types()).toEqual([

@@ -2,7 +2,10 @@
 // retries with backoff, Later, parking, failures on the ticket, health, concurrency, order.
 import {
   activityOf,
+  allowlistGate,
+  createFramework,
   type DomainEvent,
+  Later,
   type OutboundMessage,
   type SendResult,
   type SessionSpec,
@@ -10,7 +13,15 @@ import {
   TransientError,
 } from '@fyllo-agent/core';
 import { describe, expect, test } from 'vitest';
-import { now, setup } from './helpers/framework-fixtures.js';
+import { memoryStore } from '../src/memory-store.js';
+import {
+  now,
+  playbook,
+  recordingSource,
+  setup,
+  stubRuntime,
+} from './helpers/framework-fixtures.js';
+import { deferred } from './helpers/run-fixtures.js';
 
 const at = (ms: number) => new Date(now.getTime() + ms);
 const health = (events: DomainEvent[]) =>
@@ -27,8 +38,21 @@ function failing(n: number, fail: () => SendResult | Promise<SendResult>) {
 }
 
 describe('effect dispatcher', () => {
-  test('a transient failure retries with exponential backoff', async () => {
-    const send = failing(2, () => ({ ok: false, retry: true, reason: 'chat down' }));
+  test.each([
+    [
+      'a transient failure',
+      (): SendResult => ({ ok: false, retry: true, reason: 'chat down' }),
+      'TransientError: chat down',
+    ],
+    [
+      'any error a Source throws',
+      (): SendResult => {
+        throw new Error('socket hang up');
+      },
+      'Error: socket hang up',
+    ],
+  ])('%s retries with exponential backoff', async (_name, fail, lastError) => {
+    const send = failing(2, fail);
     const { framework, src, store, advance } = setup({ sendResult: send.result });
     await framework.start();
     await src.say('!echo hi'); // the ack is the only message
@@ -37,7 +61,7 @@ describe('effect dispatcher', () => {
     expect(store.snapshot().effects.find((e) => e.kind === 'send_message')).toMatchObject({
       attempts: 1,
       dueAt: at(1000),
-      lastError: 'TransientError: chat down',
+      lastError,
     });
 
     advance(999);
@@ -52,23 +76,6 @@ describe('effect dispatcher', () => {
     expect(store.snapshot().effects.filter((e) => e.kind === 'send_message')).toEqual([]);
     // Two failures are not Attention yet.
     expect(store.snapshot().tickets[0]?.effectFailures).toEqual([]);
-  });
-
-  test('any error a Source throws counts as transient', async () => {
-    const send = failing(1, () => {
-      throw new Error('socket hang up');
-    });
-    const { framework, src, store, advance } = setup({ sendResult: send.result });
-    await framework.start();
-    await src.say('!echo hi');
-    await framework.settle();
-    expect(store.snapshot().effects.find((e) => e.kind === 'send_message')).toMatchObject({
-      attempts: 1,
-      lastError: 'Error: socket hang up',
-    });
-    advance(1000);
-    await framework.settle();
-    expect(send.calls()).toBe(2);
   });
 
   test('3 failures in a row make it Attention on the ticket; success clears it', async () => {
@@ -137,7 +144,6 @@ describe('effect dispatcher', () => {
   });
 
   test('Later postpones without counting a failure', async () => {
-    const { Later } = await import('@fyllo-agent/core');
     const send = failing(1, () => {
       throw new Later('rate window', { retryAfterMs: 10_000 });
     });
@@ -156,13 +162,10 @@ describe('effect dispatcher', () => {
   });
 
   test('effects run concurrently: a slow launch does not hold up another ticket', async () => {
-    let release!: () => void;
-    const held = new Promise<void>((resolve) => {
-      release = resolve;
-    });
+    const held = deferred();
     const { framework, src, rt } = setup({
       onOpen: async (spec: SessionSpec) => {
-        if (spec.key === 'worker:id-1') await held;
+        if (spec.key === 'worker:id-1') await held.promise;
       },
     });
     await framework.start();
@@ -171,22 +174,19 @@ describe('effect dispatcher', () => {
     await expect.poll(() => rt.sessions.size).toBe(1); // the second ticket launched
     expect(src.sent.map((m) => m.to.target)).toEqual(expect.arrayContaining(['a', 'b']));
     expect([...rt.sessions.keys()]).toEqual(['worker:id-5']);
-    release();
+    held.resolve();
     await framework.settle();
     expect(rt.sessions.has('worker:id-1')).toBe(true);
   });
 
   test('an Input that arrives during the launch reaches the worker after its card', async () => {
-    let release!: () => void;
-    const held = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    const { framework, src, rt } = setup({ onOpen: () => held });
+    const held = deferred();
+    const { framework, src, rt } = setup({ onOpen: () => held.promise });
     await framework.start();
     await src.say('!echo hi');
     await expect.poll(() => src.sent.length).toBe(1); // the ack; the launch is held
     await src.say('one more thing'); // owned by the ticket; queued for the pending assignment
-    release();
+    held.resolve();
     await framework.settle();
     expect(rt.sent.map((m) => m.id)).toEqual(['card:id-2', expect.any(String)]);
     expect(JSON.parse(rt.sent[1]?.text as string).input.text).toBe('one more thing');
@@ -197,11 +197,6 @@ describe('effect dispatcher', () => {
       throw new TransientError('blip');
     });
     // A real clock here, so the dispatcher's own timer has to fire.
-    const { createFramework, allowlistGate } = await import('@fyllo-agent/core');
-    const { memoryStore } = await import('../src/memory-store.js');
-    const { recordingSource, stubRuntime, playbook } = await import(
-      './helpers/framework-fixtures.js'
-    );
     const src = recordingSource(send.result);
     const framework = createFramework({
       store: memoryStore(),

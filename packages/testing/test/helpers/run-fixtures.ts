@@ -1,5 +1,6 @@
-// Shared setup for end-to-end tests: the real loop with a scripted model (runLoop), and a
-// framework that restarts on the same store with the fake runtime (restartable).
+// Shared setup for end-to-end tests: the real loop with a scripted model (runLoop), a
+// framework that restarts on the same store with the fake runtime (restartable), and the
+// harness with the echo worker (useHarness, echoTurn).
 import {
   allowlistGate,
   createFramework,
@@ -11,8 +12,10 @@ import {
   type Source,
   type Ticket,
 } from '@fyllo-agent/core';
+import { afterEach, expect } from 'vitest';
 import { type CliSource, cliSource } from '../../src/cli-source.js';
-import type { FakeRuntime } from '../../src/fake-runtime.js';
+import type { FakeRuntime, Step, TurnView } from '../../src/fake-runtime.js';
+import { createHarness, type Harness, type HarnessOptions } from '../../src/harness.js';
 import { memoryStore } from '../../src/memory-store.js';
 import { type ModelStep, scriptedModel } from '../../src/scripted-model.js';
 
@@ -47,7 +50,7 @@ export const report = (args: Record<string, unknown>): ModelStep => ({
   toolCalls: [{ name: 'report', args: { summary: 's', ...args } }],
 });
 
-export interface RunLoopOptions {
+interface RunLoopOptions {
   playbook: Playbook;
   /** The line the person types. */
   say: string;
@@ -112,3 +115,59 @@ export function restartable(
   };
   return { store, cli, engine, settle };
 }
+
+/** A promise held open until `resolve` is called. */
+export function deferred() {
+  let resolve!: () => void;
+  const promise = new Promise<void>((r) => {
+    resolve = r;
+  });
+  return { promise, resolve };
+}
+
+/** Returns a function that creates a harness; after each test it checks the scripts and stops it. */
+export function useHarness() {
+  let h: Harness | undefined;
+  afterEach(async () => {
+    expect(h?.runtime.scriptErrors() ?? []).toEqual([]);
+    await h?.stop();
+    h = undefined;
+  });
+  return async (options: HarnessOptions) => {
+    h = await createHarness(options);
+    return h;
+  };
+}
+
+/** The assignment card: the first message of a worker's turn. */
+export const card = (view: TurnView) => JSON.parse(view.messages[0]?.text ?? '{}');
+
+/** The messages of a worker's turn: the card, or an Input's kind and text. */
+export const inputs = (view: TurnView): { kind: string; text?: string }[] =>
+  view.messages.map((m) => {
+    const json = JSON.parse(m.text);
+    return json.input ? { kind: json.input.kind, text: json.input.text } : { kind: 'card' };
+  });
+
+/** The echo worker's report: post `text` back, then wait for the person. */
+export const echoed = (text: string): Step => ({
+  tool: 'report',
+  args: {
+    state: 'ready',
+    stage: 'echoed',
+    summary: `Echoed ${text}`,
+    message: text,
+    evidence: [{ name: 'echo_text', kind: 'text', value: text }],
+  },
+});
+
+/** The echo worker's report when the person replied. */
+export const done: Step = {
+  tool: 'report',
+  args: { state: 'progress', stage: 'done', summary: 'Done' },
+};
+
+/** First turn of the echo worker: post the text after "!echo" back. */
+export const echoTurn = (view: TurnView): Step[] => [
+  echoed(String(card(view).trigger.text).replace(/^!echo\s*/, '')),
+];

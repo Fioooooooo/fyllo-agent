@@ -72,7 +72,7 @@ export interface MemoryStore extends Store {
   kill(): void;
 }
 
-export interface MemoryStoreOptions {
+interface MemoryStoreOptions {
   /** Clock for lease expiry. Default: the system clock. */
   clock?: () => Date;
 }

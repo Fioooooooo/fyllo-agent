@@ -145,11 +145,12 @@ describe('createFramework', () => {
 });
 
 describe('disposition log', () => {
-  test('fyllo.disposition answers what happened to a trigger', async () => {
-    const { framework, src } = setup();
+  test('disposition, decisions (newest first) and trigger answer what happened', async () => {
+    const { framework, src, advance } = setup();
     await framework.start();
     await src.say('!echo hi', { id: 'cli:started' });
     await src.say('hello?', { id: 'cli:owned' });
+    advance(1000);
     await src.say('stranger', {
       id: 'cli:gated',
       threads: ['cli:other'],
@@ -168,20 +169,7 @@ describe('disposition log', () => {
       decision: { kind: 'ignore' },
     });
     expect(await framework.disposition('cli:nope')).toBeUndefined();
-    await framework.stop();
-  });
 
-  test('fyllo.decisions lists decisions newest first; fyllo.trigger returns the trigger', async () => {
-    const { framework, src, advance } = setup();
-    await framework.start();
-    await src.say('!echo hi', { id: 'cli:started' });
-    advance(1000);
-    await src.say('stranger', {
-      id: 'cli:gated',
-      threads: ['cli:other'],
-      actor: { id: 'eve', kind: 'human' },
-    });
-    await framework.settle();
     const all = await framework.decisions();
     expect(all.map((d) => [d.kind, d.triggers])).toEqual([
       ['ignore', ['cli:gated']],
