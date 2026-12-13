@@ -19,6 +19,7 @@ A **Node.js library** (TypeScript) that owns the generic, hard parts of such a s
   - enforcing playbook rules (stages, evidence, approvals, limits).
 - **Applications provide:**
   - **Sources:** where events come from and where replies go;
+  - a **Gate:** who may start work;
   - **Workspaces:** where workers run;
   - **Tools:** what workers can do;
   - **Playbooks:** what kinds of work exist and their rules;
