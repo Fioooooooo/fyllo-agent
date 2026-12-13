@@ -5,7 +5,7 @@ export const API_VERSION = '2026-03-10';
 
 const API_URL = 'https://api.github.com';
 
-export interface GitHubClientOptions {
+interface GitHubClientOptions {
   /** A fine-grained personal access token, or a bot account's token. */
   token: string;
   fetch: typeof fetch;
@@ -33,7 +33,7 @@ export class GitHubError extends Error {
   }
 }
 
-export interface GitHubResponse<T> {
+interface GitHubResponse<T> {
   status: number;
   data: T | undefined;
   /** The `link` header's `rel="next"` URL. */
@@ -129,7 +129,7 @@ function withMeta<T>(res: Response, out: GitHubResponse<T>): GitHubResponse<T> {
 }
 
 /** The `rel="next"` URL of a `link` header. */
-export function nextLink(link: string | null): string | undefined {
+function nextLink(link: string | null): string | undefined {
   if (!link) return undefined;
   for (const part of link.split(',')) {
     const m = /<([^>]+)>\s*;\s*rel="([^"]+)"/.exec(part.trim());
@@ -143,7 +143,7 @@ export function nextLink(link: string | null): string | undefined {
  * `retry-after` or a rate-limit message) retry after `retry-after`, else at the reset time,
  * else after a minute. `5xx` retries. Everything else is permanent.
  */
-export function errorOf(res: Response, text: string, now: Date): GitHubError {
+function errorOf(res: Response, text: string, now: Date): GitHubError {
   let message = text.slice(0, 300);
   try {
     const parsed = JSON.parse(text) as { message?: unknown; errors?: unknown };

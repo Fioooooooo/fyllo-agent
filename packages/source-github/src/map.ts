@@ -4,7 +4,7 @@ import type { Actor, ThreadRef, TriggerId, TriggerInput } from '@fyllo-agent/cor
 import type { GhComment, GhIssue, GhIssueEvent, GhUser } from './types.js';
 
 /** Issue events that become Triggers, with their Trigger kinds. */
-export const EVENT_KINDS: Readonly<Record<string, string>> = {
+const EVENT_KINDS: Readonly<Record<string, string>> = {
   labeled: 'issue.labeled',
   unlabeled: 'issue.unlabeled',
   closed: 'issue.closed',

@@ -17,7 +17,7 @@ import type { GhComment, GhIssue, GhUser } from './types.js';
 /** GitHub's largest page of comments. */
 export const COMMENTS_PER_PAGE = 100;
 
-export type IssueRef =
+type IssueRef =
   | { repo: string; number: number; part: 'issue' }
   | { repo: string; number: number; part: 'comments' }
   | { repo: string; number: number; part: 'comment'; comment: number };

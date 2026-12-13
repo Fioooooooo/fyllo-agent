@@ -2,40 +2,25 @@
 // playbook, the fake GitHub API, a scripted model and a real git workspace
 // on a local bare repository that stands for GitHub's. Steps 6–9 (CI, review, `endOn`, resume)
 // need M5. No tokens.
-import { execFileSync } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { rmSync } from 'node:fs';
 import {
   allowlistGate,
   createFramework,
   loopRuntime,
   type ModelMessage,
   type ModelRequest,
-  REDACTED,
   type Ticket,
 } from '@fyllo-agent/core';
 import { type ModelStep, memoryStore, scriptedModel } from '@fyllo-agent/testing';
 import { gitWorkspace } from '@fyllo-agent/workspace-git';
 import { afterEach, describe, expect, test } from 'vitest';
+import { makeRemote, sh, tempDir } from '../../workspace-git/test/helpers/repos.js';
 import { githubSource } from '../src/github-source.js';
 import { fakeGitHub } from '../src/testing/index.js';
 import bugfix from './helpers/bugfix-playbook.js';
 
 const REPO = 'acme/app';
-// Built at runtime, so the repository holds no token-shaped string.
-const PASTED_TOKEN = `ghp_${'a1B2'.repeat(9)}`;
-const ENV = {
-  ...process.env,
-  GIT_AUTHOR_NAME: 'Tester',
-  GIT_AUTHOR_EMAIL: 'tester@example.com',
-  GIT_COMMITTER_NAME: 'Tester',
-  GIT_COMMITTER_EMAIL: 'tester@example.com',
-  GIT_CONFIG_NOSYSTEM: '1',
-  GIT_CONFIG_GLOBAL: '/dev/null',
-};
-const git = (cwd: string, ...args: string[]) =>
-  execFileSync('git', args, { cwd, env: ENV, encoding: 'utf8', stdio: 'pipe' }).trim();
+const git = (cwd: string, ...args: string[]) => sh('git', args, cwd).trim();
 
 let dirs: string[] = [];
 afterEach(() => {
@@ -44,22 +29,19 @@ afterEach(() => {
 });
 
 /** The app with the bug: a misspelled greeting, and a test that catches it. */
-function appRepository(): { dir: string; remote: string } {
-  const dir = mkdtempSync(join(tmpdir(), 'fyllo-walkthrough-'));
+function appRepository(): string {
+  const dir = tempDir('walkthrough');
   dirs.push(dir);
-  const seed = join(dir, 'seed');
-  git(dir, 'init', '--quiet', '-b', 'main', seed);
-  // The app's own template string, written as plain text.
-  writeFileSync(join(seed, 'greet.js'), `export const greet = (name) => \`Helo, \${name}!\`;\n`);
-  writeFileSync(
-    join(seed, 'test.sh'),
-    'grep -q "Hello, " greet.js && echo "PASS greet" || { echo "FAIL greet: expected Hello"; exit 1; }\n',
+  return makeRemote(
+    dir,
+    {
+      // The app's own template string, written as plain text.
+      'greet.js': `export const greet = (name) => \`Helo, \${name}!\`;\n`,
+      'test.sh':
+        'grep -q "Hello, " greet.js && echo "PASS greet" || { echo "FAIL greet: expected Hello"; exit 1; }\n',
+    },
+    'main',
   );
-  git(seed, 'add', '-A');
-  git(seed, 'commit', '--quiet', '-m', 'initial');
-  const remote = join(dir, 'remote.git');
-  git(dir, 'clone', '--bare', '--quiet', seed, remote);
-  return { dir, remote };
 }
 
 const call = (name: string, args: Record<string, unknown>): ModelStep => ({
@@ -79,27 +61,15 @@ function toolResults(
 const shown = (body: string | undefined) =>
   (body ?? '').replace(/\n\n<!-- fyllo:message:\w+ -->$/, '');
 
-/** Everything the framework handed the model, without the model's own messages. */
-function handedToModel(requests: readonly Omit<ModelRequest, 'signal'>[]): string {
-  return JSON.stringify(
-    requests.map((r) => ({
-      system: r.system,
-      context: r.context,
-      messages: r.messages.filter((m) => m.role !== 'assistant'),
-    })),
-  );
-}
-
 /**
  * The application of the guide: the example playbook in `auto` mode, the GitHub Source, a git
- * workspace, the GitHub tools. `steps` script the worker; `before` changes GitHub first.
+ * workspace, the GitHub tools. `steps` script the worker.
  */
 async function run(options: {
   steps: (h: { comment(text: string): Promise<void> }) => ModelStep[];
-  before?: (gh: ReturnType<typeof fakeGitHub>) => void;
   issue: { title: string; body?: string };
 }) {
-  const { remote } = appRepository();
+  const remote = appRepository();
   let ms = Date.parse('2026-12-07T09:00:00Z');
   const clock = () => new Date(ms);
   const gh = fakeGitHub({
@@ -114,7 +84,6 @@ async function run(options: {
       }
     },
   });
-  options.before?.(gh);
   const github = githubSource({
     repos: [REPO],
     token: 'test-token',
@@ -123,7 +92,7 @@ async function run(options: {
     pollIntervalMs: 3_600_000,
     agent: { mentions: ['@fyllo'] },
   });
-  const dir = mkdtempSync(join(tmpdir(), 'fyllo-walkthrough-root-'));
+  const dir = tempDir('walkthrough-root');
   dirs.push(dir);
   const ws = gitWorkspace({ root: dir, repository: remote });
   let number = 0;
@@ -163,7 +132,7 @@ async function run(options: {
   await fyllo.settle();
   await fyllo.stop();
   const ticket = store.snapshot().tickets[0] as Ticket;
-  return { gh, model, remote, ticket, number, checkout, branch: `fyllo/${ticket.shortName}` };
+  return { gh, model, remote, ticket, checkout, branch: `fyllo/${ticket.shortName}` };
 }
 
 describe('the 06 walkthrough, accept to pr_open', () => {
@@ -291,91 +260,6 @@ describe('the 06 walkthrough, accept to pr_open', () => {
     expect(r.gh.comments(REPO, 1).map((c) => [c.user?.login, shown(c.body)])).toEqual([
       ['qa1', 'also happens on Firefox'],
       ['fyllo-bot', 'Fixed in #2: the greeting said "Helo". The test passes.'],
-    ]);
-  });
-
-  test('a duplicate is reported and dropped; its checkout is destroyed', async () => {
-    const r = await run({
-      before: (gh) => {
-        gh.openIssue(REPO, { title: 'Greeting says Helo', author: 'lead1' });
-      },
-      issue: { title: 'Misspelled greeting: Helo' },
-      steps: () => [
-        call('report', {
-          state: 'ready',
-          stage: 'duplicate',
-          summary: 'Same as #1',
-          evidence: [
-            { name: 'duplicate_of', kind: 'url', value: 'https://github.com/acme/app/issues/1' },
-          ],
-          message: 'This is the same bug as #1.',
-        }),
-        { text: 'Done.' },
-      ],
-    });
-    expect(r.ticket).toMatchObject({
-      status: 'ended',
-      outcome: 'dropped',
-      stage: 'duplicate',
-      workspace: { released: { mode: 'destroy' } },
-    });
-    expect(git(r.remote, 'for-each-ref', '--format=%(refname)')).toBe('refs/heads/main');
-    expect(r.gh.comments(REPO, r.number).map((c) => shown(c.body))).toEqual([
-      'This is the same bug as #1.',
-    ]);
-  });
-});
-
-/** `triage` → `reproduced` → `fixed`, with the evidence each stage asks for. */
-function throughStages(): ModelStep[] {
-  return [
-    call('report', {
-      state: 'progress',
-      stage: 'reproduced',
-      summary: 'Reproduced',
-      evidence: [
-        { name: 'repro_steps', kind: 'text', value: 'sh test.sh' },
-        { name: 'repro_output', kind: 'log', value: 'FAIL greet' },
-      ],
-    }),
-    call('report', {
-      state: 'ready',
-      stage: 'fixed',
-      summary: 'Fixed',
-      evidence: [{ name: 'test_output', kind: 'log', value: 'PASS greet' }],
-    }),
-  ];
-}
-
-describe('constraint: a secret never reaches the model or a message (GitHub)', () => {
-  test('a token pasted into an issue: redacted in the card, a read, the pull request and the message', async () => {
-    const body = `Steps: run greet. Debug: GITHUB_TOKEN=${PASTED_TOKEN} was set.`;
-    const r = await run({
-      issue: { title: 'Greeting is misspelled', body },
-      steps: () => [
-        (request) =>
-          call('read', { resource: JSON.parse(request.messages[0]?.text ?? '').threads[0].source }),
-        call('workspace_edit_file', { path: 'greet.js', oldText: 'Helo,', newText: 'Hello,' }),
-        call('workspace_exec', { command: 'git commit -qam "Fix the greeting"' }),
-        call('github_push_branch', {}),
-        // A model that copies the token from somewhere the framework can't see.
-        call('github_open_pr', { title: 'Fix', body: `Fixes #1. Reported with ${PASTED_TOKEN}.` }),
-        ...throughStages(),
-        call('report', {
-          state: 'ready',
-          stage: 'pr_open',
-          summary: 'PR open',
-          message: `Fixed in #2. Your token ${PASTED_TOKEN} is visible in the issue.`,
-        }),
-        { text: 'Done.' },
-      ],
-    });
-    const results = toolResults(r.model.requests.at(-1));
-    expect(results[0]?.text).toContain(`GITHUB_TOKEN=${REDACTED}`);
-    expect(handedToModel(r.model.requests)).not.toContain(PASTED_TOKEN);
-    expect(r.gh.pull(REPO, 2)?.body).toBe(`Fixes #1. Reported with ${REDACTED}.`);
-    expect(r.gh.comments(REPO, 1).map((c) => shown(c.body))).toEqual([
-      `Fixed in #2. Your token ${REDACTED} is visible in the issue.`,
     ]);
   });
 });

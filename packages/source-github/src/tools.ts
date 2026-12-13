@@ -37,7 +37,7 @@ export interface GitHubToolsOptions {
 }
 
 /** What the tools get from the Source. */
-export interface GitHubToolsEnv {
+interface GitHubToolsEnv {
   client: GitHubClient;
   repos: readonly string[];
   /** `https://github.com`. */
