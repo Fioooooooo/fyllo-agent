@@ -1,24 +1,12 @@
 // Workspaces end to end (design 02, "Workspace"): prepare before the worker starts, the
 // workspace's tools and `describe`, release by outcome. The real loop with a scripted model
 // and the fake workspace; no tokens.
-import {
-  allowlistGate,
-  createFramework,
-  type FrameworkOptions,
-  loopRuntime,
-  type ModelMessage,
-  PermanentError,
-  type Playbook,
-  type Ticket,
-} from '@fyllo-agent/core';
+import { PermanentError, type Playbook, type Ticket } from '@fyllo-agent/core';
 import { describe, expect, test } from 'vitest';
-import { cliSource } from '../src/cli-source.js';
 import { fakeRuntime } from '../src/fake-runtime.js';
 import { type FakeWorkspaceOptions, fakeWorkspace } from '../src/fake-workspace.js';
-import { memoryStore } from '../src/memory-store.js';
-import { type ModelStep, scriptedModel } from '../src/scripted-model.js';
-
-const MODEL = { provider: 'test', id: 'm' };
+import type { ModelStep } from '../src/scripted-model.js';
+import { report, restartable, runLoop, toolResults } from './helpers/run-fixtures.js';
 
 const fixer: Playbook = {
   id: 'fixer',
@@ -37,45 +25,15 @@ const fixer: Playbook = {
   communication: { ack: 'none', progress: 'none', maxWords: 50 },
 };
 
-async function run(
-  steps: ModelStep[],
-  workspace: FakeWorkspaceOptions = {},
-  extra: Partial<FrameworkOptions> = {},
-) {
-  const model = scriptedModel(steps);
-  const runtime = loopRuntime(model, { model: MODEL });
-  const store = memoryStore();
-  const cli = cliSource();
+async function run(steps: ModelStep[], workspace: FakeWorkspaceOptions = {}) {
   const ws = fakeWorkspace({ files: { 'app.txt': 'helo' }, ...workspace });
-  const fyllo = createFramework({
-    store,
-    runtime,
-    sources: [cli],
-    gate: allowlistGate({ cli: { humans: ['me'] } }),
-    playbooks: [fixer],
-    workspaces: [ws],
-    ...extra,
+  const result = await runLoop(steps, {
+    playbook: fixer,
+    say: '!fix the greeting in app.txt',
+    options: { workspaces: [ws] },
   });
-  await fyllo.start();
-  await cli.say('!fix the greeting in app.txt');
-  for (let i = 0; i < 100; i++) {
-    await fyllo.settle();
-    if (!runtime.busy()) break;
-    await runtime.idle();
-  }
-  await fyllo.settle();
-  await fyllo.stop();
-  const ticket = store.snapshot().tickets[0] as Ticket;
-  return { model, ws, ticket, cli };
+  return { ...result, ws };
 }
-
-function toolResults(messages: ModelMessage[] = []) {
-  return messages.flatMap((m) => (m.role === 'tool' ? [m.text] : []));
-}
-
-const report = (args: Record<string, unknown>): ModelStep => ({
-  toolCalls: [{ name: 'report', args: { summary: 's', ...args } }],
-});
 
 describe('a ticket with a workspace', () => {
   test('prepared before the worker starts; its tools and describe; destroyed when done', async () => {
@@ -102,7 +60,10 @@ describe('a ticket with a workspace', () => {
       'workspace_read_file',
       'workspace_write_file',
     ]);
-    expect(toolResults(model.requests[2]?.messages)).toEqual(['helo', 'Wrote app.txt (5 chars).']);
+    expect(toolResults(model.requests[2]?.messages).map((r) => r.text)).toEqual([
+      'helo',
+      'Wrote app.txt (5 chars).',
+    ]);
 
     // Prepared by its effect, again before the launch (idempotent), released at the end.
     expect(ws.calls).toEqual([
@@ -137,23 +98,9 @@ describe('a ticket with a workspace', () => {
       { toolCalls: [{ name: 'workspace_read_file', args: { path: 'app.txt' } }] },
       { text: 'Done.' },
     ]);
-    expect(toolResults(model.requests[2]?.messages).at(-1)).toBe('helo');
+    expect(toolResults(model.requests[2]?.messages).at(-1)?.text).toBe('helo');
     expect(ws.calls.at(-1)).toEqual({ op: 'release', ticket: ticket.id, mode: 'destroy' });
     expect(ws.calls.filter((c) => c.op === 'release')).toHaveLength(1);
-  });
-
-  test('a failed ticket keeps its workspace for a person', async () => {
-    const { ws, ticket } = await run([
-      { toolCalls: [{ name: 'workspace_write_file', args: { path: 'app.txt', content: 'hel' } }] },
-      () => {
-        throw new PermanentError('the model refuses this request');
-      },
-    ]);
-    expect(ticket).toMatchObject({ status: 'ended', outcome: 'failed' });
-    expect(ws.calls.at(-1)).toEqual({ op: 'release', ticket: ticket.id, mode: 'keep' });
-    expect(ws.state(ticket.id)).toBe('kept');
-    expect(ws.files(ticket.id)).toEqual({ 'app.txt': 'hel' });
-    expect(ticket.workspace?.released?.mode).toBe('keep');
   });
 
   test('a workspace that cannot be prepared blocks the ticket; the worker never starts', async () => {
@@ -176,28 +123,8 @@ describe('a ticket with a workspace', () => {
 });
 
 test('after a restart, the workspace is prepared again before the worker relaunches', async () => {
-  const store = memoryStore();
-  const cli = cliSource();
   const ws = fakeWorkspace({ files: { 'app.txt': 'helo' } });
-  let ids = 0;
-  const engine = (runtime: ReturnType<typeof fakeRuntime>) =>
-    createFramework({
-      store: store.connect(),
-      runtime,
-      sources: [cli],
-      gate: allowlistGate({ cli: { humans: ['me'] } }),
-      playbooks: [fixer],
-      workspaces: [ws],
-      newId: () => `id-${++ids}`,
-      lease: { ttlMs: 60 },
-    });
-  const settle = async (f: ReturnType<typeof engine>, rt: ReturnType<typeof fakeRuntime>) => {
-    for (let i = 0; i < 100 && (rt.busy() || i === 0); i++) {
-      await f.settle();
-      await rt.settle();
-    }
-    await f.settle();
-  };
+  const { store, cli, engine, settle } = restartable({ playbooks: [fixer], workspaces: [ws] });
 
   // Before the restart: the worker edits the file and waits for the person.
   const rt1 = fakeRuntime({

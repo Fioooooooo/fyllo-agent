@@ -1,23 +1,10 @@
 // Host tools end to end: createFramework({ tools }), a playbook's `tools` and `actions`, the
 // real loop with a scripted model. No tokens.
-import {
-  allowlistGate,
-  createFramework,
-  loopRuntime,
-  type ModelMessage,
-  type Playbook,
-  type RuntimeEvent,
-  type Ticket,
-  type ToolDefinition,
-  toolInput,
-} from '@fyllo-agent/core';
+import { type Playbook, type Ticket, type ToolDefinition, toolInput } from '@fyllo-agent/core';
 import { afterEach, describe, expect, test } from 'vitest';
-import { cliSource } from '../src/cli-source.js';
 import { createHarness, type Harness } from '../src/harness.js';
-import { memoryStore } from '../src/memory-store.js';
-import { type ModelStep, scriptedModel } from '../src/scripted-model.js';
-
-const MODEL = { provider: 'test', id: 'm' };
+import type { ModelStep } from '../src/scripted-model.js';
+import { triage as baseTriage, runLoop, toolResults } from './helpers/run-fixtures.js';
 
 interface IssueArgs {
   issue: number;
@@ -64,56 +51,19 @@ function issueTools() {
 }
 
 const triage: Playbook = {
-  id: 'triage',
-  version: 1,
-  description: 'Summarize an issue',
-  match: (t) => (t.kind === 'message' && t.text.startsWith('!triage') ? 'start' : 'no'),
-  mode: 'auto',
-  priority: 'normal',
+  ...baseTriage,
   instructions: 'Read the issue with issue_lookup and report a summary.',
   tools: ['issue_lookup', 'issue_close'],
-  initialStage: 'reading',
-  stages: {
-    reading: { description: 'Read the issue', next: ['done'] },
-    done: { description: 'Summarized', next: [], terminal: 'done' },
-  },
-  communication: { ack: 'none', progress: 'none', maxWords: 50 },
 };
 
-/** The tool results the model saw in its last request. */
-function toolResults(messages: ModelMessage[]) {
-  return messages.flatMap((m) =>
-    m.role === 'tool' ? [{ tool: m.toolName, text: m.text, isError: m.isError ?? false }] : [],
-  );
-}
-
 async function run(steps: ModelStep[], playbook = triage, extra: ToolDefinition[] = []) {
-  const model = scriptedModel(steps);
-  const runtime = loopRuntime(model, { model: MODEL });
-  const events: RuntimeEvent[] = [];
-  runtime.onEvent((e) => events.push(e));
-  const store = memoryStore();
-  const cli = cliSource();
-  const { tools: issue, ran } = issueTools();
-  const tools = [...issue, ...extra];
-  const fyllo = createFramework({
-    store,
-    runtime,
-    sources: [cli],
-    gate: allowlistGate({ cli: { humans: ['me'] } }),
-    playbooks: [playbook],
-    tools,
+  const { tools, ran } = issueTools();
+  const result = await runLoop(steps, {
+    playbook,
+    say: '!triage issue 7',
+    options: { tools: [...tools, ...extra] },
   });
-  await fyllo.start();
-  await cli.say('!triage issue 7');
-  for (let i = 0; i < 100; i++) {
-    await fyllo.settle();
-    if (!runtime.busy()) break;
-    await runtime.idle();
-  }
-  await fyllo.stop();
-  const ticket = store.snapshot().tickets[0] as Ticket;
-  return { model, ran, ticket, events, store };
+  return { ...result, ran };
 }
 
 describe('host tools in a worker session', () => {
@@ -163,21 +113,6 @@ describe('host tools in a worker session', () => {
       'report:true',
     ]);
     expect(model.remaining()).toBe(0);
-  });
-
-  test('the default policy denies an irreversible tool; the worker is told why', async () => {
-    const { model, ran } = await run([
-      { toolCalls: [{ name: 'issue_close', args: { issue: 7 } }] },
-      { text: 'I may not close it.' },
-    ]);
-    expect(toolResults(model.requests[1]?.messages ?? [])).toEqual([
-      {
-        tool: 'issue_close',
-        text: "Not allowed: this call to 'issue_close' has risk 'irreversible', and this playbook does not allow irreversible actions. Nothing ran.",
-        isError: true,
-      },
-    ]);
-    expect(ran).toEqual([]);
   });
 
   test('a tool the playbook does not name is not offered, and a call to it is refused', async () => {

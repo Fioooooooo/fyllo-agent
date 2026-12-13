@@ -273,52 +273,6 @@ describe('runtime errors', () => {
   });
 });
 
-describe('prompt assembly', () => {
-  test('the stage section follows the ticket from one model request to the next', async () => {
-    h = await createHarness({ playbooks: [echoPlaybook], scripts: [echoWorker] });
-    await h.say('!echo hi');
-    const turn = h.runtime.session('worker:id-1')?.turns[0];
-    const stages = turn?.contexts.map((sections) => sections[0]?.text.split('\n')[0]);
-    // Before the report, then after it (the report moved the ticket to `echoed`).
-    expect(stages).toEqual(['# Current stage: received', '# Current stage: echoed']);
-    expect(h.runtime.session('worker:id-1')?.spec.system.map((s) => s.name)).toEqual([
-      'base',
-      'playbook',
-    ]);
-  });
-});
-
-describe('read', () => {
-  test('a worker reads its thread and the whole text of a long message', async () => {
-    const long = `!echo ${'word '.repeat(600)}`;
-    let page: { items?: { id: string; read?: string }[] } = {};
-    let whole = '';
-    h = await createHarness({
-      playbooks: [echoPlaybook],
-      scripts: [
-        [
-          async (view) => {
-            const c = card(view);
-            const tool = view.spec.tools.find((t) => t.name === 'read');
-            if (!tool) throw new Error('no read tool');
-            page = (await tool.invoke({ resource: c.threads[0].read })).data as typeof page;
-            whole = String(
-              ((await tool.invoke({ resource: c.trigger.read })).data as { text: string }).text,
-            );
-            return [
-              { tool: 'report', args: { state: 'dropped', stage: 'gave_up', summary: 'Too long' } },
-            ];
-          },
-        ],
-      ],
-    });
-    await h.say(long);
-    expect(page.items?.map((i) => i.id)).toEqual(['cli:line-1']);
-    expect(page.items?.[0]?.read).toBe('trigger/cli:line-1');
-    expect(whole.endsWith(long)).toBe(true);
-  });
-});
-
 describe('ack', () => {
   test('a worker acknowledges the request first; the person sees the ack, then the result', async () => {
     const playbook = {

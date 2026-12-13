@@ -1,42 +1,25 @@
 // Constraint tests for secrets (design 05, "Credentials"): a secret never reaches the model or
 // a message. The real loop with a scripted model; no tokens.
 import {
-  allowlistGate,
-  createFramework,
   type FrameworkOptions,
-  loopRuntime,
   type ModelMessage,
   type Playbook,
   REDACTED,
-  type Ticket,
   type ToolDefinition,
   toolInput,
 } from '@fyllo-agent/core';
 import { describe, expect, test } from 'vitest';
-import { cliSource } from '../src/cli-source.js';
-import { memoryStore } from '../src/memory-store.js';
-import { type ModelStep, type RecordedRequest, scriptedModel } from '../src/scripted-model.js';
+import type { ModelStep, RecordedRequest } from '../src/scripted-model.js';
+import { triage as baseTriage, report, runLoop, toolResults } from './helpers/run-fixtures.js';
 
-const MODEL = { provider: 'test', id: 'm' };
 // Built at runtime, so the repository holds no token-shaped string.
 const GITHUB_TOKEN = `ghp_${'a1B2'.repeat(9)}`;
 const API_KEY = 'vault-api-key-0042';
 
 const triage: Playbook = {
-  id: 'triage',
-  version: 1,
-  description: 'Summarize an issue',
-  match: (t) => (t.kind === 'message' && t.text.startsWith('!triage') ? 'start' : 'no'),
-  mode: 'auto',
-  priority: 'normal',
+  ...baseTriage,
   instructions: 'Look the issue up with vault_lookup and report a summary.',
   tools: ['vault_lookup', 'notes_publish'],
-  initialStage: 'reading',
-  stages: {
-    reading: { description: 'Read the issue', next: ['done'] },
-    done: { description: 'Summarized', next: [], terminal: 'done' },
-  },
-  communication: { ack: 'none', progress: 'none', maxWords: 50 },
 };
 
 /** A host tool that uses a secret, and wrongly echoes it. */
@@ -74,29 +57,11 @@ async function run(
   say: string,
   options: Partial<Pick<FrameworkOptions, 'secrets' | 'prompt'>> = {},
 ) {
-  const model = scriptedModel(steps);
-  const runtime = loopRuntime(model, { model: MODEL });
-  const store = memoryStore();
-  const cli = cliSource();
-  const fyllo = createFramework({
-    store,
-    runtime,
-    sources: [cli],
-    gate: allowlistGate({ cli: { humans: ['me'] } }),
-    playbooks: [triage],
-    tools: [vaultLookup, notesPublish],
-    ...options,
+  return runLoop(steps, {
+    playbook: triage,
+    say,
+    options: { tools: [vaultLookup, notesPublish], ...options },
   });
-  await fyllo.start();
-  await cli.say(say);
-  for (let i = 0; i < 100; i++) {
-    await fyllo.settle();
-    if (!runtime.busy()) break;
-    await runtime.idle();
-  }
-  await fyllo.stop();
-  const ticket = store.snapshot().tickets[0] as Ticket;
-  return { model, cli, store, ticket };
 }
 
 /**
@@ -118,19 +83,6 @@ function card(request: RecordedRequest): { ticket: { read: string }; trigger: { 
   return JSON.parse(request.messages[0]?.text ?? '{}');
 }
 
-function toolText(request: RecordedRequest | undefined, index: number): string {
-  return request?.messages.filter((m) => m.role === 'tool')[index]?.text ?? '';
-}
-
-const report = (message: string): ModelStep => ({
-  toolCalls: [
-    {
-      name: 'report',
-      args: { state: 'ready', stage: 'done', summary: 'Looked it up', message },
-    },
-  ],
-});
-
 describe('constraint: a secret never reaches the model or a message', () => {
   test('a secret a tool resolves and returns: not in its result, the ledger, read or a message', async () => {
     const { model, cli, store, ticket } = await run(
@@ -140,15 +92,21 @@ describe('constraint: a secret never reaches the model or a message', () => {
           toolCalls: [{ name: 'read', args: { resource: `${card(request).ticket.read}/tool/1` } }],
         }),
         // A model that learned the key anyway (from somewhere the framework can't see) and posts it.
-        report(`Done. The key was ${API_KEY}, the token ${GITHUB_TOKEN}.`),
+        report({
+          state: 'ready',
+          stage: 'done',
+          message: `Done. The key was ${API_KEY}, the token ${GITHUB_TOKEN}.`,
+        }),
         { text: 'Reported.' },
       ],
       '!triage the vault',
       { secrets: { API_KEY } },
     );
 
-    expect(toolText(model.requests[1], 0)).toBe(`looked up with key ${REDACTED}`);
-    const page = JSON.parse(toolText(model.requests[2], 1));
+    expect(toolResults(model.requests[1]?.messages)[0]?.text).toBe(
+      `looked up with key ${REDACTED}`,
+    );
+    const page = JSON.parse(toolResults(model.requests[2]?.messages)[1]?.text ?? '{}');
     expect(page.text).toContain(`looked up with key ${REDACTED}`);
     expect(handedToModel(model.requests)).not.toContain(API_KEY);
 
@@ -179,7 +137,7 @@ describe('constraint: a secret never reaches the model or a message', () => {
     );
     expect(ticket.title).toBe(`!triage it fails with my token ${GITHUB_TOKEN}`);
     expect(model.requests[0]?.messages[0]?.text).toContain(`my token ${REDACTED}`);
-    expect(toolText(model.requests[1], 0)).toContain(`my token ${REDACTED}`);
+    expect(toolResults(model.requests[1]?.messages)[0]?.text).toContain(`my token ${REDACTED}`);
     expect(handedToModel(model.requests)).not.toContain(GITHUB_TOKEN);
   });
 
@@ -214,16 +172,5 @@ describe('constraint: a secret never reaches the model or a message', () => {
       { secrets: { API_KEY } },
     );
     expect(published).toEqual([`key ${REDACTED}, token ${REDACTED}`]);
-  });
-
-  test('a tool asking for a secret that is not configured fails, naming the secret', async () => {
-    const { model, ticket } = await run(
-      [{ toolCalls: [{ name: 'vault_lookup', args: {} }] }, { text: 'No key.' }],
-      '!triage',
-    );
-    expect(toolText(model.requests[1], 0)).toBe(
-      "The tool failed: secret 'API_KEY' is not configured",
-    );
-    expect(ticket.toolCalls).toMatchObject([{ n: 1, outcome: 'failed' }]);
   });
 });

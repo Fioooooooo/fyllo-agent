@@ -1,33 +1,13 @@
 // Recovery on start (design 04, "Recovery") after a graceful restart, as in a deploy. Crashes
 // mid-turn are in crash.test.ts.
-import { activityOf, allowlistGate, createFramework, type Ticket } from '@fyllo-agent/core';
+import { activityOf, type Ticket } from '@fyllo-agent/core';
 import { expect, test } from 'vitest';
-import { cliSource } from '../src/cli-source.js';
 import { fakeRuntime, type Turn } from '../src/fake-runtime.js';
-import { memoryStore } from '../src/memory-store.js';
 import { echoPlaybook } from '../src/playbooks/echo.js';
+import { restartable } from './helpers/run-fixtures.js';
 
 test('an idle worker gets its recovery note with the next message after a restart', async () => {
-  const store = memoryStore();
-  const cli = cliSource();
-  let ids = 0;
-  const engine = (runtime: ReturnType<typeof fakeRuntime>) =>
-    createFramework({
-      store: store.connect(),
-      runtime,
-      sources: [cli],
-      gate: allowlistGate({ cli: { humans: ['me'] } }),
-      playbooks: [echoPlaybook],
-      newId: () => `id-${++ids}`,
-      lease: { ttlMs: 60 },
-    });
-  const settle = async (f: ReturnType<typeof engine>, rt: ReturnType<typeof fakeRuntime>) => {
-    for (let i = 0; i < 100 && (rt.busy() || i === 0); i++) {
-      await f.settle();
-      await rt.settle();
-    }
-    await f.settle();
-  };
+  const { store, cli, engine, settle } = restartable({ playbooks: [echoPlaybook] });
 
   // Before the restart: the worker echoes and waits for the person.
   const echo: Turn = (view) => {

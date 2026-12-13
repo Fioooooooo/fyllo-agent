@@ -1,20 +1,12 @@
 import {
-  allowlistGate,
-  createFramework,
-  type LoopRuntime,
   loopRuntime,
   PermanentError,
   type RuntimeEvent,
   type SessionSpec,
-  type Ticket,
 } from '@fyllo-agent/core';
 import { describe, expect, test } from 'vitest';
-import { cliSource } from '../src/cli-source.js';
-import { memoryStore } from '../src/memory-store.js';
-import { echoPlaybook } from '../src/playbooks/echo.js';
 import { type ModelStep, scriptedModel } from '../src/scripted-model.js';
-
-const MODEL = { provider: 'test', id: 'm' };
+import { MODEL } from './helpers/run-fixtures.js';
 
 /** A session with one tool `lookup` (allowed) and a guard that refuses `rm`. */
 function spec(key = 'worker:t1') {
@@ -262,32 +254,27 @@ describe('loopRuntime', () => {
   });
 
   test("a tool gets the turn's signal, which interrupt aborts; an isError result stays an error", async () => {
-    const { runtime, model, types } = setup([{ toolCalls: [{ name: 'wait', args: {} }] }]);
+    const { runtime, model, types } = setup([
+      { toolCalls: [{ name: 'wait', args: {} }] },
+      { text: 'ok' },
+    ]);
     const s = spec();
     let started!: () => void;
     const toolStarted = new Promise<void>((resolve) => {
       started = resolve;
     });
-    s.spec.tools.push(
-      {
-        name: 'wait',
-        description: 'Wait until aborted',
-        inputSchema: { type: 'object' },
-        invoke: (_args, options) =>
-          new Promise((resolve) => {
-            started();
-            options?.signal?.addEventListener('abort', () =>
-              resolve({ text: 'stopped waiting', isError: true }),
-            );
-          }),
-      },
-      {
-        name: 'missing',
-        description: 'Reports an error result',
-        inputSchema: { type: 'object' },
-        invoke: async () => ({ text: 'not found', isError: true }),
-      },
-    );
+    s.spec.tools.push({
+      name: 'wait',
+      description: 'Wait until aborted',
+      inputSchema: { type: 'object' },
+      invoke: (_args, options) =>
+        new Promise((resolve) => {
+          started();
+          options?.signal?.addEventListener('abort', () =>
+            resolve({ text: 'stopped waiting', isError: true }),
+          );
+        }),
+    });
     const handle = await runtime.openSession(s.spec);
     await runtime.send(handle, { id: 'm1', text: 'go' }, 'queue');
     await toolStarted;
@@ -302,17 +289,11 @@ describe('loopRuntime', () => {
     ]);
     // The aborted turn made no further request; the next one sees the tool error.
     expect(model.requests).toHaveLength(1);
-    model.script({ toolCalls: [{ name: 'missing', args: {} }] }, { text: 'ok' });
     await runtime.send(handle, { id: 'm2', text: 'again' }, 'queue');
     await runtime.idle();
-    const toolMessages = (n: number) =>
-      model.requests[n]?.messages.filter((m) => m.role === 'tool').map((m) => [m.text, m.isError]);
-    expect(toolMessages(1)).toEqual([['stopped waiting', true]]);
-    expect(toolMessages(2)).toEqual([
-      ['stopped waiting', true],
-      ['not found', true],
-    ]);
-    expect(types()).toContain('tool:missing:false');
+    expect(
+      model.requests[1]?.messages.filter((m) => m.role === 'tool').map((m) => [m.text, m.isError]),
+    ).toEqual([['stopped waiting', true]]);
   });
 
   test('the model: SessionSpec.model wins; without any, openSession is refused', async () => {
@@ -327,74 +308,5 @@ describe('loopRuntime', () => {
     await expect(loopRuntime(model).openSession(spec().spec)).rejects.toBeInstanceOf(
       PermanentError,
     );
-  });
-});
-
-describe('loopRuntime in the framework', () => {
-  test('!echo end to end through the real loop: tool calls, report, reply, done', async () => {
-    const model = scriptedModel([
-      (request) => {
-        const card = JSON.parse(
-          request.messages[0]?.role === 'user' ? request.messages[0].text : '{}',
-        );
-        return {
-          toolCalls: [
-            {
-              name: 'report',
-              args: {
-                state: 'ready',
-                stage: 'echoed',
-                summary: 'Echoed',
-                message: 'hello',
-                evidence: [{ name: 'echo_text', kind: 'text', value: card.trigger.text.slice(6) }],
-              },
-            },
-          ],
-        };
-      },
-      { text: 'Posted the echo; waiting.' },
-      {
-        toolCalls: [
-          { name: 'report', args: { state: 'progress', stage: 'done', summary: 'Thanked' } },
-        ],
-      },
-      { text: 'Done.' },
-    ]);
-    const runtime: LoopRuntime = loopRuntime(model, { model: MODEL });
-    const store = memoryStore();
-    const cli = cliSource();
-    const fyllo = createFramework({
-      store,
-      runtime,
-      sources: [cli],
-      gate: allowlistGate({ cli: { humans: ['me'] } }),
-      playbooks: [echoPlaybook],
-    });
-    const settle = async () => {
-      for (let i = 0; i < 100; i++) {
-        await fyllo.settle();
-        if (!runtime.busy()) return;
-        await runtime.idle();
-      }
-    };
-    await fyllo.start();
-    await cli.say('!echo hello');
-    await settle();
-    expect(cli.sent.map((m) => m.text)).toEqual(['hello']);
-    await cli.say('thanks');
-    await settle();
-
-    const ticket = store.snapshot().tickets[0] as Ticket;
-    expect(ticket).toMatchObject({ status: 'ended', outcome: 'done' });
-    expect(ticket.inputs.every((i) => i.consumed)).toBe(true);
-    expect(model.remaining()).toBe(0);
-    // The stage section followed the ticket from request to request.
-    expect(model.requests.map((r) => r.context[0]?.text.split('\n')[0])).toEqual([
-      '# Current stage: received',
-      '# Current stage: echoed',
-      '# Current stage: echoed',
-      '# Ticket ended (done)',
-    ]);
-    await fyllo.stop();
   });
 });

@@ -1,12 +1,7 @@
 // Reading through a Source end to end (design 02, v0.25): the card's `source` pointer, the
 // worker's scope, a host tool's `ToolContext.sources`, redaction, and the startup check.
 import {
-  allowlistGate,
-  createFramework,
-  loopRuntime,
-  type ModelMessage,
   type PageRequest,
-  type Playbook,
   type ResourcePage,
   type Source,
   type ThreadRef,
@@ -15,34 +10,15 @@ import {
   toolInput,
 } from '@fyllo-agent/core';
 import { describe, expect, test } from 'vitest';
-import { cliSource } from '../src/cli-source.js';
-import { memoryStore } from '../src/memory-store.js';
-import { type ModelStep, scriptedModel } from '../src/scripted-model.js';
+import type { CliSource } from '../src/cli-source.js';
+import type { ModelStep } from '../src/scripted-model.js';
+import { runLoop, toolResults, triage } from './helpers/run-fixtures.js';
 
-const MODEL = { provider: 'test', id: 'm' };
 const SECRET = 'sk-live-0123456789abcdef';
 
-const triage: Playbook = {
-  id: 'triage',
-  version: 1,
-  description: 'Summarize a conversation',
-  match: (t) => (t.kind === 'message' && t.text.startsWith('!triage') ? 'start' : 'no'),
-  mode: 'auto',
-  priority: 'normal',
-  instructions: 'Read the conversation and report a summary.',
-  initialStage: 'reading',
-  stages: {
-    reading: { description: 'Read', next: ['done'] },
-    done: { description: 'Summarized', next: [], terminal: 'done' },
-  },
-  communication: { ack: 'none', progress: 'none', maxWords: 50 },
-};
-
-/** The CLI Source, readable: `<thread>` is the conversation now, `<thread>/<n>` one line. */
-function readableCli() {
-  const cli = cliSource();
-  const reads: { ref: string; page: PageRequest }[] = [];
-  const source: Source & { say: typeof cli.say } = {
+/** Makes the CLI Source readable: `<thread>` is the conversation now, `<thread>/<n>` one line. */
+function readable(reads: { ref: string; page: PageRequest }[]) {
+  return (cli: CliSource): Source => ({
     ...cli,
     threadOf: (ref) => `cli:${ref.split('/')[0]}` as ThreadRef,
     async read(ref, page): Promise<ResourcePage | null> {
@@ -50,35 +26,17 @@ function readableCli() {
       if (ref === 'main') return textPage(`the conversation now (edited); token ${SECRET}`, page);
       return null;
     },
-  };
-  return { source, reads };
-}
-
-function toolResults(messages: ModelMessage[]) {
-  return messages.flatMap((m) => (m.role === 'tool' ? [{ tool: m.toolName, text: m.text }] : []));
+  });
 }
 
 async function run(steps: ModelStep[], tools: ToolDefinition[] = []) {
-  const model = scriptedModel(steps);
-  const runtime = loopRuntime(model, { model: MODEL });
-  const { source, reads } = readableCli();
-  const fyllo = createFramework({
-    store: memoryStore(),
-    runtime,
-    sources: [source],
-    gate: allowlistGate({ cli: { humans: ['me'] } }),
-    playbooks: [{ ...triage, tools: tools.map((t) => t.name) }],
-    tools,
-    secrets: { API_TOKEN: SECRET },
+  const reads: { ref: string; page: PageRequest }[] = [];
+  const { model } = await runLoop(steps, {
+    playbook: { ...triage, tools: tools.map((t) => t.name) },
+    say: '!triage this',
+    source: readable(reads),
+    options: { tools, secrets: { API_TOKEN: SECRET } },
   });
-  await fyllo.start();
-  await source.say('!triage this');
-  for (let i = 0; i < 100; i++) {
-    await fyllo.settle();
-    if (!runtime.busy()) break;
-    await runtime.idle();
-  }
-  await fyllo.stop();
   return { model, reads };
 }
 
