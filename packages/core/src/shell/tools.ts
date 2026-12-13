@@ -20,13 +20,13 @@ import type { WorkspaceHandle, WorkspaceProvider } from '../spi/workspace.js';
 import type { Redactor } from './redact.js';
 
 /** A host tool checked at startup, with its input converted once. */
-export interface PreparedTool {
+interface PreparedTool {
   definition: ToolDefinition;
   inputSchema: JsonSchema;
 }
 
 /** Host tools, with their inputs converted once. */
-export interface PreparedTools {
+interface PreparedTools {
   /** The application's tools (`createFramework({ tools })`), by name. */
   tools: Map<string, PreparedTool>;
   /** The tools each workspace kind brings. */
@@ -67,7 +67,7 @@ export interface ToolLedger {
   end(n: number, ended: ToolCallEnd): Promise<void>;
 }
 
-export interface BindOptions {
+interface BindOptions {
   ticketId: TicketId;
   /** The ticket as it is now. */
   ticket(): Promise<TicketInfo>;
@@ -219,7 +219,7 @@ export function bindTool(tool: PreparedTool, options: BindOptions): ToolBinding 
 }
 
 /** The text the model gets: cut at `TOOL_TEXT_INLINE_MAX`, with a pointer to the whole. */
-export function capForModel(text: string, ticket: TicketId, n: number | undefined): string {
+function capForModel(text: string, ticket: TicketId, n: number | undefined): string {
   if (text.length <= TOOL_TEXT_INLINE_MAX) return text;
   const where = n === undefined ? '' : ` The whole result: read ticket/${ticket}/tool/${n}`;
   return `${text.slice(0, TOOL_TEXT_INLINE_MAX)}\n… (${text.length} chars)${where}`;

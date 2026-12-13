@@ -4,7 +4,7 @@ import type { Logger } from '../spi/logger.js';
 import type { Store, StoredEffect } from '../spi/store.js';
 
 /** Runs one effect. Throw `Later`, `PermanentError` or anything else (transient). */
-export type EffectHandler = (effect: StoredEffect) => Promise<void>;
+type EffectHandler = (effect: StoredEffect) => Promise<void>;
 
 /** What the dispatcher reports about an effect, after the store has recorded it. */
 export type EffectOutcome =
@@ -15,7 +15,7 @@ export type EffectOutcome =
   /** Succeeded after it was reported as `failing`. */
   | { type: 'recovered'; effect: StoredEffect };
 
-export interface DispatcherOptions {
+interface DispatcherOptions {
   store: Store;
   clock: () => Date;
   handlers: Record<EffectKind, EffectHandler>;
@@ -27,7 +27,7 @@ export interface DispatcherOptions {
 }
 
 /** Consecutive transient failures that make an effect Attention (design 04). */
-export const FAILING_AFTER = 3;
+const FAILING_AFTER = 3;
 
 export interface Dispatcher {
   /** Look for due effects now (after a commit that enqueued some). */

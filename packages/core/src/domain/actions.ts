@@ -37,6 +37,3 @@ export const DEFAULT_ACTIONS: Readonly<ActionPolicy> = Object.freeze({
 export function actionFor(policy: ActionPolicy, risk: Risk): 'auto' | 'deny' {
   return policy[risk] === 'auto' ? 'auto' : 'deny';
 }
-
-/** The names of the protocol tools: always present, never replaced. */
-export const PROTOCOL_TOOLS: readonly string[] = ['report', 'ack', 'handback', 'read'];

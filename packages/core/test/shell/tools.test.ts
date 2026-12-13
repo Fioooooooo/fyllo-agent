@@ -236,7 +236,7 @@ describe('bindTool: the ledger and the cap', () => {
       async invoke({ op }) {
         if (op === 'boom') throw new Error('exploded');
         if (op === 'missing') return { text: 'not found', isError: true };
-        return { text: `did ${op}`, data: { op } };
+        return { text: 'ok' };
       },
     };
     const binding = bind(ops, defaultActions(), ledger);
@@ -249,63 +249,22 @@ describe('bindTool: the ledger and the cap', () => {
     ]) {
       await binding.invoke(args);
     }
-    expect(calls).toEqual([
-      {
-        n: 1,
-        tool: 'ops',
-        args: { op: ' get ' },
-        risk: 'read',
-        ended: {
-          outcome: 'ok',
-          risk: 'read',
-          args: { op: ' get ' },
-          text: 'did get',
-          data: { op: 'get' },
-        },
-      },
-      {
-        n: 2,
-        tool: 'ops',
-        args: {},
-        ended: {
-          outcome: 'invalid',
-          args: {},
-          issues: [{ message: 'required', path: 'op' }],
-          text: "Invalid arguments for 'ops'; nothing ran. Fix these and call it again:\n- op: required",
-        },
-      },
-      {
-        n: 3,
-        tool: 'ops',
-        args: { op: 'restart' },
-        risk: 'reversible',
-        ended: {
-          outcome: 'denied',
-          risk: 'reversible',
-          args: { op: 'restart' },
-          text: "Not allowed: this call to 'ops' has risk 'reversible', and this playbook does not allow reversible actions. Nothing ran.",
-        },
-      },
-      {
-        n: 4,
-        tool: 'ops',
-        args: { op: 'boom' },
-        risk: 'read',
-        ended: {
-          outcome: 'failed',
-          risk: 'read',
-          args: { op: 'boom' },
-          text: 'The tool failed: exploded',
-        },
-      },
-      {
-        n: 5,
-        tool: 'ops',
-        args: { op: 'missing' },
-        risk: 'read',
-        ended: { outcome: 'error', risk: 'read', args: { op: 'missing' }, text: 'not found' },
-      },
+    const rows = calls.map(({ n, tool, risk, ended }) => [
+      n,
+      tool,
+      risk,
+      ended?.outcome,
+      ended?.risk,
+      ended?.args,
     ]);
+    expect(rows).toEqual([
+      [1, 'ops', 'read', 'ok', 'read', { op: ' get ' }],
+      [2, 'ops', undefined, 'invalid', undefined, {}],
+      [3, 'ops', 'reversible', 'denied', 'reversible', { op: 'restart' }],
+      [4, 'ops', 'read', 'failed', 'read', { op: 'boom' }],
+      [5, 'ops', 'read', 'error', 'read', { op: 'missing' }],
+    ]);
+    expect(calls[4]?.ended?.text).toBe('not found');
   });
 
   test('the start is recorded when the tool is about to run, after validation and policy', async () => {

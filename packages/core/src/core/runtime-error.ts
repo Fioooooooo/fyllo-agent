@@ -7,9 +7,9 @@ import { closeSession, endTicket, liveAssignment } from './worker.js';
 type Of<T extends Command['type']> = Extract<Command, { type: T }>;
 
 /** New Assignments after transient runtime errors in a row, before the Ticket fails. */
-export const RUNTIME_RETRIES = 2;
+const RUNTIME_RETRIES = 2;
 /** Delay before the first retry; it doubles for each further one. */
-export const RUNTIME_RETRY_DELAY_MS = 10_000;
+const RUNTIME_RETRY_DELAY_MS = 10_000;
 
 /** What people are told when the Ticket fails because the runtime kept failing. */
 export const RUNTIME_FAILURE_MESSAGE =

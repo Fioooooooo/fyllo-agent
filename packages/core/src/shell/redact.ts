@@ -9,13 +9,13 @@ import type { SecretResolver } from '../spi/secrets.js';
 export const REDACTED = '[REDACTED]';
 
 /** Shorter values are not matched: they would cut ordinary words out of text. */
-export const MIN_SECRET_LENGTH = 8;
+const MIN_SECRET_LENGTH = 8;
 
 /**
  * A token format. The whole match is redacted, except a named group `keep`, which stays (the
  * header name in `Authorization: Bearer …`, the user in a URL).
  */
-export interface TokenPattern {
+interface TokenPattern {
   name: string;
   pattern: RegExp;
 }

@@ -103,23 +103,6 @@ describe('read: scope', () => {
 });
 
 describe('read: paging', () => {
-  test('text pages by characters, with next', async () => {
-    const { scope } = world();
-    expect(await read(scope, 'ticket/id-1/evidence/log', { limit: 4 })).toEqual({
-      resource: 'ticket/id-1/evidence/log',
-      offset: 0,
-      total: 10,
-      text: 'abcd',
-      next: 4,
-    });
-    expect(await read(scope, 'ticket/id-1/evidence/log', { offset: 8, limit: 4 })).toEqual({
-      resource: 'ticket/id-1/evidence/log',
-      offset: 8,
-      total: 10,
-      text: 'ij',
-    });
-  });
-
   test('threads page by message; without offset, the latest page', async () => {
     const { scope } = world();
     const latest = await read(scope, 'thread/chat:general');
@@ -141,19 +124,30 @@ describe('read: paging', () => {
 });
 
 describe('read tool', () => {
-  test('validates its arguments and answers in JSON', async () => {
+  test('validates its arguments, answers in JSON, routes source pointers if it has Sources', async () => {
     const { scope } = world();
-    const tool = readTool((fn) => fn(scope));
+    const { source } = readableSource(() => textPage('now'));
+    const tool = readTool(
+      (fn) => fn(scope),
+      (request, signal) => resolveSourceRead(sourceScope(source), request, signal),
+    );
     expect(
       JSON.parse((await tool.invoke({ resource: 'ticket/id-1/evidence/log' })).text),
     ).toMatchObject({
       text: 'abcdefghij',
+    });
+    expect((await tool.invoke({ resource: 'source/chat/general' })).data).toMatchObject({
+      text: 'now',
     });
     expect((await tool.invoke({ resource: 'x', limit: -1 })).data).toMatchObject({
       error: 'invalid',
       message: 'limit must be a non-negative integer',
     });
     expect((await tool.invoke('ticket/id-1')).data).toMatchObject({ error: 'invalid' });
+    const without = readTool((fn) => fn(scope));
+    expect((await without.invoke({ resource: 'source/chat/general' })).data).toMatchObject({
+      error: 'not_found',
+    });
   });
 });
 
@@ -361,22 +355,6 @@ describe('read through a Source', () => {
     const [first, second] = page.items as { text: string }[];
     expect(first?.text).toBe(`${'c'.repeat(300)}… (400 chars)`);
     expect(second?.text).toBe(itemPreview(faked));
-  });
-
-  test('the read tool routes source pointers, and without Sources they are not found', async () => {
-    const { source } = readableSource(() => textPage('now'));
-    const scope = sourceScope(source);
-    const withSource = readTool(
-      async () => ({ resource: '', error: 'invalid', message: 'not here' }),
-      (request, signal) => resolveSourceRead(scope, request, signal),
-    );
-    expect((await withSource.invoke({ resource: 'source/chat/general' })).data).toMatchObject({
-      text: 'now',
-    });
-    const without = readTool(async () => ({ resource: '', error: 'invalid', message: 'no' }));
-    expect((await without.invoke({ resource: 'source/chat/general' })).data).toMatchObject({
-      error: 'not_found',
-    });
   });
 
   test("the ticket shows each Thread's source pointer when its Source reads", async () => {

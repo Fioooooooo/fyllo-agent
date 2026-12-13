@@ -19,8 +19,8 @@ import type {
 // (`source/<id>/<ref>`), only refs that belong to one of the Ticket's Threads (design 02).
 
 /** Text pages, in characters. */
-export const READ_TEXT_LIMIT = 8000;
-export const READ_TEXT_MAX = 20_000;
+const READ_TEXT_LIMIT = 8000;
+const READ_TEXT_MAX = 20_000;
 /** Thread pages, in Triggers. */
 export const READ_ITEMS_LIMIT = 20;
 export const READ_ITEMS_MAX = 50;
@@ -49,7 +49,7 @@ export interface ReadScope {
 export type { ReadPage };
 
 /** A Trigger in a Thread page. */
-export interface ThreadItem extends ResourceItem {
+interface ThreadItem extends ResourceItem {
   id: TriggerId;
   at: Date;
   from: string;
