@@ -2,6 +2,8 @@ node_modules/
 dist/
 # Usage docs copied in at pack time (source: docs/usage)
 packages/core/docs/
+# LICENSE copied in at pack time (source: LICENSE)
+packages/*/LICENSE
 *.tsbuildinfo
 coverage/
 .env

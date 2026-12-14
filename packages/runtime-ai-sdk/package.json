@@ -2,7 +2,7 @@
   "name": "@fyllo-agent/runtime-ai-sdk",
   "version": "0.0.1-beta",
   "description": "Fyllo ModelClient on AI SDK: any AI SDK provider for loopRuntime.",
-  "license": "UNLICENSED",
+  "license": "Apache-2.0",
   "type": "module",
   "sideEffects": false,
   "exports": {
@@ -14,6 +14,9 @@
   "files": [
     "dist"
   ],
+  "scripts": {
+    "prepack": "node ../../scripts/copy-license.mjs"
+  },
   "engines": {
     "node": ">=22.13"
   },

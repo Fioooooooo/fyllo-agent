@@ -2,7 +2,7 @@
   "name": "@fyllo-agent/core",
   "version": "0.0.1-beta",
   "description": "Fyllo engine, domain model and SPI. No runtime dependencies.",
-  "license": "UNLICENSED",
+  "license": "Apache-2.0",
   "type": "module",
   "sideEffects": false,
   "exports": {
@@ -20,7 +20,7 @@
     "docs"
   ],
   "scripts": {
-    "prepack": "node ../../scripts/copy-usage-docs.mjs"
+    "prepack": "node ../../scripts/copy-usage-docs.mjs && node ../../scripts/copy-license.mjs"
   },
   "engines": {
     "node": ">=22.13"
