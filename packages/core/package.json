@@ -22,6 +22,9 @@
   "scripts": {
     "prepack": "node ../../scripts/copy-usage-docs.mjs && node ../../scripts/copy-license.mjs"
   },
+  "publishConfig": {
+    "access": "public"
+  },
   "engines": {
     "node": ">=22.13"
   },
