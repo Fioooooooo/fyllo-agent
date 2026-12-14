@@ -16,7 +16,7 @@ Keep stages coarse: 3–6 per playbook. If a playbook needs 15 stages, it has be
 
 ## Definition
 
-**Decision (v0.13):** an application declares each playbook in its own file with `definePlaybook`, as a Vite config uses `defineConfig`. `definePlaybook` returns the object unchanged, typed, and throws at once when the checks that need only this playbook fail ([validation](#validation-at-startup)), so the error points at the playbook's file. Fyllo ships no ready-made playbooks; its usage docs carry tested examples to copy and adapt ([02](02-spi.md#packages)).
+An application declares each playbook in its own file with `definePlaybook`, as a Vite config uses `defineConfig`. `definePlaybook` returns the object unchanged; it only adds the type. Fyllo ships no ready-made playbooks; its usage docs carry tested examples to copy and adapt ([02](02-spi.md#packages)).
 
 ```ts
 // playbooks/bugfix.ts
@@ -178,7 +178,7 @@ The framework executes the approved call itself, rather than letting the worker 
 
 A workspace's tools are guarded like any other tool ([02](02-spi.md#workspace)).
 
-**Decision (v0.17):** without `actions`, a playbook gets `read: 'auto', draft: 'auto', reversible: 'deny', irreversible: 'deny'`: it may create what a person reviews, and nothing that changes live state. `approve` needs the Approval lifecycle (M7 in [08](08-roadmap.md)); until then a playbook that uses it is refused at startup.
+Without `actions`, a playbook gets `read: 'auto', draft: 'auto', reversible: 'deny', irreversible: 'deny'`: it may create what a person reviews, and nothing that changes live state. `approve` needs the Approval lifecycle, which is not built yet, so a call that needs approval is refused.
 
 ## Hooks
 
@@ -224,7 +224,7 @@ Stage information is re-rendered on every model request, so it is always current
 
 ## No validation at startup
 
-**Decision (2026-12-12):** v0.1.0 doesn't check playbooks, tools or workspaces at startup. Types describe their shape; the rules (stages that exist, a reachable terminal stage, tool names that are registered and unique) are the application's to keep, and the usage guide lists them. A playbook that names a missing tool fails its ticket's launch, which shows as blocked. The framework still validates what the model sends: tool arguments, reports and read requests.
+Fyllo doesn't check playbooks, tools or workspaces at startup. Types describe their shape; the rules (stages that exist, a reachable terminal stage, tool names that are registered and unique) are the application's to keep, and the usage guide lists them. A playbook that names a missing tool fails its ticket's launch, which shows as blocked. The framework validates what the model sends: tool arguments, reports and read requests.
 
 ## Versioning
 

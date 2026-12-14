@@ -1,4 +1,4 @@
-// M1 "done when", in process: kill the engine mid-turn; on restart the ticket recovers with a
+// In process: kill the engine mid-turn; on restart the ticket recovers with a
 // recovery note and nothing is sent twice. The real-process version (SIGKILL on SQLite) is in
 // @fyllo-agent/store-sqlite. Crashes are simulated with harness.crash(): the engine's store
 // handle and runtime die where they are, and nothing is stopped or released.

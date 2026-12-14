@@ -2,7 +2,7 @@
 
 A playbook defines one kind of work: what starts it, what the worker is told, and the milestones (stages) the work must pass. The rules in a playbook are enforced in code; only `instructions` is free text for the model.
 
-> **Status (M3, in progress):** this page covers the fields available today. Correlation, workspaces, `endOn`, approvals, limits, hooks and child tickets are added in later milestones.
+> **Status:** this page covers the fields available today. Correlation, `endOn`, approvals, limits, hooks and child tickets are not built yet.
 
 ## A complete example
 

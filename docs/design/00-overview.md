@@ -37,14 +37,6 @@ Any system can become a Source if it implements the `Source` interface. PRDs, co
 5. **Testable without tokens.** The engine runs against an in-memory store, a fake runtime and simulated sources.
 6. **Minimal human attention.** The framework enforces communication rules, such as one acknowledgement, a result, or a question, rather than leaving them only to prompts.
 
-## Non-goals (v1)
-
-- A general workflow engine. Playbooks define milestones and guardrails, not scripts (see [03](03-playbooks.md)).
-- Multi-tenant hosting. One deployment serves one team or organization.
-- Horizontal scaling of the engine. v1 runs one active engine process (others stand by). Workers can run anywhere their runtime allows.
-- A rich UI. A panel that lists what needs a person comes later, as an optional package, once the problems it must solve are clear. Until then the framework offers query APIs (`fyllo.disposition`, `fyllo.decisions`) that any UI can build on.
-- Long-term memory beyond what is stored in tickets and threads.
-
 ## Principles
 
 1. **Take as little human attention as possible, give as much value as possible.** (From DeepSeek, adopted as is.)
@@ -54,9 +46,9 @@ Any system can become a Source if it implements the `Source` interface. PRDs, co
 5. **Few concepts.** A new need becomes an attribute of an existing concept or a playbook rule, not a new concept.
 6. **Honest state.** A draft is a draft, a failure is a failure, and a skipped step is reported as skipped.
 
-## v1 scope
+## Example scenarios
 
-Two scenarios, chosen because they exercise different Sources, Workspaces and risk levels:
+Two example scenarios show how Fyllo works. They use different Sources, Workspaces and risk levels:
 
 | | Scenario 1: bug fix ([06](06-scenario-bugfix.md)) | Scenario 2: incident ([07](07-scenario-incident.md)) |
 |---|---|---|
@@ -66,8 +58,6 @@ Two scenarios, chosen because they exercise different Sources, Workspaces and ri
 | Riskiest action | Opening a PR (reviewed by a human) | Restarting or rolling back a live service |
 | Output | PR + issue comment | Remediation + incident log |
 | Links | — | Can start a bug-fix ticket when the root cause is a code bug |
-
-Later scenarios (not in v1): meeting transcript → PRD in Confluence; PRD → technical approach → task breakdown; parallel execution of development tasks.
 
 ## Architecture at a glance
 

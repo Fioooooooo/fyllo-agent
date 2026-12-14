@@ -16,11 +16,11 @@ This document defines the contracts between the framework and the application. I
 @fyllo-agent/web-ui            a panel (optional; later, name not final)
 ```
 
-**Decision (v0.13):** Fyllo ships no playbook packages. A playbook is a team's policy and changes with it, so a package would be configured until nothing of it is left. The usage docs carry tested example playbooks (the GitHub bug fix first) that an application, or its coding agent, copies and adapts. An application keeps one file per playbook (`export default definePlaybook({ … })`, see [03](03-playbooks.md#definition)) and imports them in its entry file. A Source package ships the integration only: events in, messages out, and later the host tools for that system.
+Fyllo ships no playbook packages. A playbook is a team's policy and changes with it, so a package would be configured until nothing of it is left. The usage docs carry tested example playbooks (the GitHub bug fix first) that an application, or its coding agent, copies and adapts. An application keeps one file per playbook (`export default definePlaybook({ … })`, see [03](03-playbooks.md#definition)) and imports them in its entry file. A Source package ships the integration only: events in, messages out, and the host tools for that system.
 
-**Decision:** `@fyllo-agent/core` depends on no vendor SDK. Adapters are separate packages, so applications install only what they use.
+`@fyllo-agent/core` depends on no vendor SDK. Adapters are separate packages, so applications install only what they use.
 
-**Decision: two entry points.** `@fyllo-agent/core` is for applications: assembly, playbooks, the Gate, tools, domain types, errors and the engine core. `@fyllo-agent/core/spi` is for adapter authors: the `Source`, `Store`, `AgentRuntime`, `ModelClient` and `WorkspaceProvider` interfaces with their types and helpers. Each name is exported from one entry only. An application developer remembers one import; an adapter imports from both. The entries follow the audience, not the source folders, so moving a file changes no import.
+**Two entry points.** `@fyllo-agent/core` is for applications: assembly, playbooks, the Gate, tools, domain types, errors and the engine core. `@fyllo-agent/core/spi` is for adapter authors: the `Source`, `Store`, `AgentRuntime`, `ModelClient` and `WorkspaceProvider` interfaces with their types and helpers. Each name is exported from one entry only. An application developer remembers one import; an adapter imports from both. The entries follow the audience, not the source folders, so moving a file changes no import.
 
 **Installing.** An application picks the packages it needs. Installing `@fyllo-agent/core` installs no adapter. For example, an application that calls a model through an internal OpenAI-compatible gateway installs:
 
@@ -67,7 +67,7 @@ await fyllo.decisions({ playbook: 'bugfix' });  // newest first
 await fyllo.trigger(triggerId);                      // a stored Trigger
 ```
 
-**Decision (v0.13):** the framework exposes read-only queries over what it recorded: `disposition(triggerId)`, `decisions(query)` (filter `playbook`; newest first by `at`, then `id`) and `trigger(id)`. They are what a review of `observe` mode needs in M2, and what a panel builds on later.
+The framework exposes read-only queries over what it recorded: `disposition(triggerId)`, `decisions(query)` (filter `playbook`; newest first by `at`, then `id`) and `trigger(id)`. A review of `observe` mode uses them, and a panel can build on them.
 
 ## Common types
 
@@ -120,7 +120,7 @@ interface SourceContext {
   receive(trigger: TriggerInput): Promise<'accepted' | 'duplicate'>;
   /** Persistent key-value state for this Source instance (cursors, etags). */
   state: KeyValue;
-  /** Register HTTP routes (webhooks, interactive callbacks). From M6, with the framework's HTTP server. */
+  /** Register HTTP routes (webhooks, interactive callbacks). Not built yet: it needs the framework's HTTP server. */
   http: HttpRouter;
   /** Periodic work (reconcile polling). Errors are counted toward the Source's health. */
   every(ms: number, task: () => Promise<void>): Disposable;
@@ -136,7 +136,7 @@ interface TriggerInput {
   threads: ThreadRef[];               // first one is primary
   actor: Actor;
   addressed: 'mention' | 'direct' | null;   // did it address the agent?
-  title?: string;                     // one line: what it is about (the issue's or alert's title), v0.28
+  title?: string;                     // one line: what it is about (the issue's or alert's title)
   text: string;                       // human-readable body (may be long; the framework caps it in cards)
   at: Date;
   replyTo: ChannelAddress[];
@@ -159,7 +159,7 @@ type SendResult =
   | { ok: false; retry: boolean; gone?: boolean; reason: string };   // gone: the destination can never receive it
 ```
 
-**Decision (v0.28): a Ticket's title.** A Ticket created from a Trigger is titled `trigger.title` when it is set and not blank, otherwise the first line of `text`; at most 80 characters. The title gives the short name ([01](01-domain-model.md)), and so the branch and directory names, and the Mandate's scope. A Trigger's text says what happened, which is not always what it is about: a label event's text is `labeled bug`, a comment's is the comment. A Source whose events belong to an object with a name (an issue, an alert) sets `title` to that name on every kind; a chat message has no such name and leaves it out. `receive` rejects a `title` that isn't a string.
+**A Ticket's title.** A Ticket created from a Trigger is titled `trigger.title` when it is set and not blank, otherwise the first line of `text`; at most 80 characters. The title gives the short name ([01](01-domain-model.md)), and so the branch and directory names, and the Mandate's scope. A Trigger's text says what happened, which is not always what it is about: a label event's text is `labeled bug`, a comment's is the comment. A Source whose events belong to an object with a name (an issue, an alert) sets `title` to that name on every kind; a chat message has no such name and leaves it out. `receive` rejects a `title` that isn't a string.
 
 ```ts
 /** Source-defined, e.g. 'org/repo#123', 'org/repo#123/comment/456'. Read as `source/<sourceId>/<ref>`. */
@@ -192,9 +192,9 @@ interface KeyValue {
 }
 ```
 
-**Decision (v0.13):** `state` is stored in the Store's `kv` under `source/<sourceId>/<key>`, one transaction per call. It survives restarts and a standby takeover, and two Source instances never share keys.
+`state` is stored in the Store's `kv` under `source/<sourceId>/<key>`, one transaction per call. It survives restarts and a standby takeover, and two Source instances never share keys.
 
-**Decision (v0.25): reading through a Source.** A worker reads Source content as `source/<sourceId>/<ref>`, with the same `read` tool as everything else ([04](04-engine.md#workers)). What it may read stays its own ticket's world:
+**Reading through a Source.** A worker reads Source content as `source/<sourceId>/<ref>`, with the same `read` tool as everything else ([04](04-engine.md#workers)). What it may read stays its own ticket's world:
 - **Scope by Thread.** A Source with `read` also implements `threadOf(ref)`: the Thread a ref belongs to, worked out from the ref alone (no request). The framework calls `read` only when that Thread is one of the ticket's Threads (an `owner` or `context` Subscription); for any other ref, an unknown Source, or a Source without `read`, the answer is `not_found` and no request is made.
 - **The Source checks what it returns.** `read` returns `null` when the ref names nothing, and also when the object exists but doesn't belong to the Thread `threadOf` gave (a comment id from another issue). The framework then answers `not_found`. Pointers in a page are full read pointers and pass the same check when the worker follows them.
 - **A Thread's own object.** The ref equal to a Thread's key (its `ThreadRef` without `<sourceId>:`) names the Thread's object on its Source as it is now: for `github-main:org/repo#123`, `source/github-main/org/repo#123` is the issue. So the framework adds a `source` pointer next to `thread/<ref>` in the assignment card and in `ticket/<id>` for every Source with `read`. `thread/<ref>` is what the Source recorded as Triggers; `source/…` is what the system holds now (edits, history from before the Source started).
@@ -302,19 +302,19 @@ type ToolGuard = (call: { session: string; tool: string; args: unknown }) =>
 
 **Adapter requirements**
 
-- The guard is **mandatory**. Workers get only host-side tools: a runtime's own built-in tools are not used in v0.1.0.
+- The guard is **mandatory**. Workers get only host-side tools: a runtime's own built-in tools are not used.
 - `send` must be idempotent: deduplicate by `msg.id` against the session's history.
 - Without `inputConsumed`, the framework treats every Input delivered before `turn.ended` as consumed at turn end.
 - Without `resume`, the framework recreates the session on restart and sends a recovery note built from the stored Ticket ([04](04-engine.md)).
 
-**Decision:** the worker's model is resolved in this order: the playbook's `model`, then `roles.worker.model`, then the runtime's default. When none is set, `SessionSpec.model` is omitted. A runtime without a default model refuses `openSession` with `PermanentError`, which parks the `launch` effect and shows on the Ticket as Attention.
+The worker's model is resolved in this order: the playbook's `model`, then `roles.worker.model`, then the runtime's default. When none is set, `SessionSpec.model` is omitted. A runtime without a default model refuses `openSession` with `PermanentError`, which parks the `launch` effect and shows on the Ticket as Attention.
 
 **Two kinds of runtime**
 
-- A **model client** only calls a model. Fyllo's loop helper (below) wraps it into a full `AgentRuntime`. v1 ships one: `@fyllo-agent/runtime-ai-sdk`.
-- A **harness** has its own agent loop and built-in tools (shell, file editing), e.g. the Claude Agent SDK. It implements `AgentRuntime` directly, as a separate adapter package. Not in v1.
+- A **model client** only calls a model. Fyllo's loop helper (below) wraps it into a full `AgentRuntime`. Fyllo ships one: `@fyllo-agent/runtime-ai-sdk`.
+- A **harness** has its own agent loop and built-in tools (shell, file editing), e.g. the Claude Agent SDK. It implements `AgentRuntime` directly, as a separate adapter package. Fyllo ships none.
 
-| Capability | AI SDK via the loop helper (v1) | Claude Agent SDK (harness, later) |
+| Capability | AI SDK via the loop helper | Claude Agent SDK (harness, not shipped) |
 |---|---|---|
 | steer | loop helper injects between steps | streaming input |
 | resume | loop helper keeps the transcript in the Store | session resume by id |
@@ -323,7 +323,7 @@ type ToolGuard = (call: { session: string; tool: string; args: unknown }) =>
 
 ### Model clients and the loop helper
 
-**Decision:** `@fyllo-agent/core` includes a **loop helper**, `loopRuntime(client, options)`. It turns any `ModelClient` into a full `AgentRuntime`: steering, the guard, interrupts, budgets, events and transcripts stored for resume all come from the loop helper, not from the model client.
+`@fyllo-agent/core` includes a **loop helper**, `loopRuntime(client, options)`. It turns any `ModelClient` into a full `AgentRuntime`: steering, the guard, interrupts, budgets, events and transcripts stored for resume all come from the loop helper, not from the model client.
 
 ```ts
 // @fyllo-agent/core/spi. Fyllo's own types, no dependencies.
@@ -347,9 +347,9 @@ interface ModelClient {
 function loopRuntime(client: ModelClient, options?: { model?: ModelRef; maxSteps?: number; log?: Logger }): LoopRuntime;
 ```
 
-**Decision (v0.10): sections, not a string.** `system` and `context` stay separate `PromptSection[]`, so a client can put a cache breakpoint after the stable sections and keep the volatile ones out of the cached prefix. A string would break the cache on every stage change.
+**Sections, not a string.** `system` and `context` stay separate `PromptSection[]`, so a client can put a cache breakpoint after the stable sections and keep the volatile ones out of the cached prefix. A string would break the cache on every stage change.
 
-**Decision (v0.10): the M1 loop helper.**
+**The loop helper.**
 
 - Per turn: call `context()`, request one step, run the tool calls in order (guard first; a refused or unknown tool, one that throws, or a result with `isError` becomes a tool result with `isError`; `invoke` gets the turn's abort signal), repeat until a step has no tool calls. `turn.ended` carries the last text.
 - Steering: a `steer` message that arrives during a turn joins the conversation before the next request; a `queue` message starts the next turn. `input.consumed` is emitted when a message joins the conversation.
@@ -359,16 +359,16 @@ function loopRuntime(client: ModelClient, options?: { model?: ModelRef; maxSteps
 - Transcripts live in memory: `capabilities.resume` is false. After a restart the framework opens a fresh session with a recovery note ([04](04-engine.md#recovery)). Stored transcripts and resume come later.
 - `LoopRuntime` adds `busy()` and `idle()` for tests and graceful shutdown.
 
-**Decision:** v1 ships one model client, `@fyllo-agent/runtime-ai-sdk`, built on [AI SDK](https://ai-sdk.dev). AI SDK handles provider differences, streaming, tool-call parsing and retries; Fyllo keeps the loop. Rules for the adapter:
+Fyllo ships one model client, `@fyllo-agent/runtime-ai-sdk`, built on [AI SDK](https://ai-sdk.dev). AI SDK handles provider differences, streaming, tool-call parsing and retries; Fyllo keeps the loop. Rules for the adapter:
 
 - **One step per call.** The adapter makes one AI SDK call per `complete()` and passes tools without `execute`, so AI SDK returns tool calls instead of running them. AI SDK's own multi-step loop is not used, because the guard, steering, `input.consumed` and budget checks must run between steps.
 - **AI SDK types stay inside the adapter.** Core and the SPI use only Fyllo's types; the adapter translates. Replacing AI SDK, or adding a plain `fetch` client for an internal gateway, then touches one package.
 - **`ai` is a peer dependency** (`^7`); provider packages (`@ai-sdk/openai-compatible`, `@ai-sdk/anthropic`, …) are installed by the application and passed to `aiSdkClient({ providers })`, keyed by `ModelRef.provider`.
-- **Verified against `ai` 7.0.181 and 7.0.187 (v0.11).** A tool without `execute` comes back as a tool call with `finishReason: 'tool-calls'`, and the default stop condition is one step (`isStepCount(1)`; the adapter sets it anyway). AI SDK 7 calls the system prompt `instructions` and accepts an array of system messages, each with its own `providerOptions`.
-- **Decision (v0.11): prompt layout.** Two system messages: the stable sections, then the context sections. `stableSystemOptions` puts provider options (an explicit cache breakpoint) on the first one only. OpenAI-compatible APIs cache prefixes automatically.
-- **Decision (v0.11): effort** maps to AI SDK's provider-neutral `reasoning` setting (`none` … `max`; `reasoning_effort` on OpenAI-compatible APIs). Another value is a `PermanentError`.
-- **Decision (v0.11): invalid tool calls.** A call AI SDK marks invalid (unparsable arguments, unknown tool) is passed to the loop unchanged, which answers it with an error result; the model can retry. Sent back in the conversation, unusable arguments become `{}`.
-- **Decision (v0.11): errors.** AI SDK retries inside the step (`maxRetries`, default 2); then the last `APICallError` is classified: 400, 401, 403, 404, 405, 413, 422 are permanent, other statuses and network errors transient. Errors in the request or setup (invalid prompt, unknown model, missing API key) are permanent. An abort passes through.
+- **Verified against `ai` 7.0.181 and 7.0.187.** A tool without `execute` comes back as a tool call with `finishReason: 'tool-calls'`, and the default stop condition is one step (`isStepCount(1)`; the adapter sets it anyway). AI SDK 7 calls the system prompt `instructions` and accepts an array of system messages, each with its own `providerOptions`.
+- **Prompt layout.** Two system messages: the stable sections, then the context sections. `stableSystemOptions` puts provider options (an explicit cache breakpoint) on the first one only. OpenAI-compatible APIs cache prefixes automatically.
+- **Effort** maps to AI SDK's provider-neutral `reasoning` setting (`none` … `max`; `reasoning_effort` on OpenAI-compatible APIs). Another value is a `PermanentError`.
+- **Invalid tool calls.** A call AI SDK marks invalid (unparsable arguments, unknown tool) is passed to the loop unchanged, which answers it with an error result; the model can retry. Sent back in the conversation, unusable arguments become `{}`.
+- **Errors.** AI SDK retries inside the step (`maxRetries`, default 2); then the last `APICallError` is classified: 400, 401, 403, 404, 405, 413, 422 are permanent, other statuses and network errors transient. Errors in the request or setup (invalid prompt, unknown model, missing API key) are permanent. An abort passes through.
 - **Contract tests.** The adapter runs the suite through `@ai-sdk/openai-compatible` against a local fake chat-completions server, so the provider's real translation is covered. An opt-in live test runs the echo playbook against a real model when `FYLLO_LIVE_BASE_URL`, `FYLLO_LIVE_API_KEY` and `FYLLO_LIVE_MODEL` are set. `@fyllo-agent/testing/contract` provides `modelClientContract(name, scenario => client)`. The adapter's test connects each scenario to its own mock layer (a mock provider, a fake server): echo the last message, echo the prompt sections (order checked), return a tool call, report usage, hang until aborted, fail with 400/401 (must be `PermanentError`) or 429/500/503 (must not be). Echo scenarios check the translation both ways without tokens. Every model client must pass it; run it again on each AI SDK upgrade.
 
 ## Workspace
@@ -391,34 +391,34 @@ interface WorkspaceHandle {
 
 A workspace defines what the worker can touch without asking. It never contains production credentials ([05](05-safety.md)).
 
-**Decision (v0.21): the lifecycle.**
+**The lifecycle.**
 
-- **Prepare.** A playbook with `workspace` gives its Ticket a workspace record (`kind`) when the Ticket is created. The accept queues `prepare_workspace` before `launch`, both on the session's order key (`<ticket>:session`), so the workspace is ready before the worker starts. It calls `prepare(ticket, signal)` (the signal aborts when the engine stops) and records `WorkspacePrepared` (handle `id`, `cwd`) on the Ticket. Every `launch` calls `prepare` again: it is idempotent per ticket, so it returns the existing workspace and rebuilds what is missing after a restart (a removed container). The handle reaches the session (`SessionSpec.workspace`), every host tool (`ToolContext.workspace`) and the prompt (`describe`, section 5 in [04](04-engine.md#prompt-assembly)). A failure follows the effect rules: a transient one retries; a permanent one parks the effect, and the Ticket shows `needs_person/blocked`. An invalid handle (no `id`, no `describe`, no `env`) is a permanent failure.
+- **Prepare.** A playbook with `workspace` gives its Ticket a workspace record (`kind`) when the Ticket is created. The accept queues `prepare_workspace` before `launch`, both on the session's order key (`<ticket>:session`), so the workspace is ready before the worker starts. It calls `prepare(ticket, signal)` (the signal aborts when the engine stops) and records `WorkspacePrepared` (handle `id`, `cwd`) on the Ticket. Every `launch` calls `prepare` again: it is idempotent per ticket, so it returns the existing workspace and rebuilds what is missing after a restart. The handle reaches the session (`SessionSpec.workspace`), every host tool (`ToolContext.workspace`) and the prompt (`describe`, section 5 in [04](04-engine.md#prompt-assembly)). A failure follows the effect rules: a transient one retries; a permanent one parks the effect, and the Ticket shows `needs_person/blocked`. An invalid handle (no `id`, no `describe`, no `env`) is a permanent failure.
 - **Release.** When the Ticket ends, `release_workspace` is queued on the session's order key with the mode for its outcome: `done`, `dropped` and `closed` **destroy** (the work is finished or not wanted); `failed` and `stopped` **keep** (a person may want to look). It never runs under a turn: while the worker's last turn still runs in this process, the effect waits (`Later`), and the turn's end queues it again, due at once. After a crash nothing runs, so it goes ahead. The Ticket records `WorkspaceReleased` with the mode, and a released workspace is not released again.
 - **The provider's side:** `prepare` returns the same workspace for the same ticket, also after `keep` (the kept work); after `destroy` it makes a new one. `release` is idempotent in both modes and succeeds for a ticket that was never prepared. The contract suite in `@fyllo-agent/testing/contract` checks this for every provider.
 - **Tools:** a worker gets its playbook's `tools` plus its workspace's `tools`, all through the same binding (validation of the arguments, risk, policy, ledger, redaction). A playbook doesn't list a workspace's tools in its own `tools`: they come with the workspace.
 
-**Decision (v0.17): a workspace brings its tools.** With a runtime that has no built-in tools (the AI SDK runtime), reading, editing and running code are host tools. A `WorkspaceProvider` declares them in `tools`; every worker on a playbook with that `workspace` gets them, next to the playbook's own `tools`. Their `invoke` acts on `ctx.workspace` and never sees credentials.
+**A workspace brings its tools.** With a runtime that has no built-in tools (the AI SDK runtime), reading, editing and running code are host tools. A `WorkspaceProvider` declares them in `tools`; every worker on a playbook with that `workspace` gets them, next to the playbook's own `tools`. Their `invoke` acts on `ctx.workspace` and never sees credentials.
 
-**Decision (v0.17, revised in v0.22): `@fyllo-agent/workspace-git`** (kind `git`):
+**`@fyllo-agent/workspace-git`** (kind `git`):
 
 - **Which repository.** The provider's `repository` option: a URL, or `{ url, base? }`, one for every ticket. `base` is the branch the work starts from; by default the repository's default branch.
-- **On the host,** a bare mirror per repository (branches and tags only), fetched when a ticket's checkout is made, with credentials from a host-side function the application passes in (`credentials(url) → { username, password } | undefined`; `@fyllo-agent/source-github` provides one built on its token, `githubSource(…).gitCredentials`, for its watched repositories only (v0.26)). Credentials reach git through `GIT_ASKPASS` for that one command; they are never written into a configuration or a URL. Credentials never enter a workspace.
-- **Per ticket, a clone (v0.22),** not a `git worktree`: a local clone of the mirror (objects hardlinked, so it is cheap) on the branch `fyllo/<ticket short name>` from `base`, with `origin` set to the repository URL; when the repository already has that branch (pushed before, the Ticket resumed), the clone continues it. A linked worktree's `.git` points into the mirror, so one ticket's git commands could rewrite every other ticket's branches. The clone is made in a temporary directory and renamed when complete, so a crash leaves no half-made checkout. Next to it, a per-ticket home directory (`HOME` for commands, with the git identity `Fyllo <fyllo@localhost>` for commits). `release` with `destroy` removes both; with `keep` it keeps the files.
-- **The checkout belongs to the worker (v0.22).** The worker's commands control everything in it, `.git/config` and hooks included, so the host never runs git inside a checkout once it is made (see Pushing). The file tools read and write files directly, at the path joined to the checkout; they don't check it, since a command can reach any file anyway. Search runs `grep`, not `git grep`, so the checkout's git configuration runs nothing.
+- **On the host,** a bare mirror per repository (branches and tags only), fetched when a ticket's checkout is made, with credentials from a host-side function the application passes in (`credentials(url) → { username, password } | undefined`; `@fyllo-agent/source-github` provides one built on its token, `githubSource(…).gitCredentials`, for its watched repositories only). Credentials reach git through `GIT_ASKPASS` for that one command; they are never written into a configuration or a URL. Credentials never enter a workspace.
+- **Per ticket, a clone,** not a `git worktree`: a local clone of the mirror (objects hardlinked, so it is cheap) on the branch `fyllo/<ticket short name>` from `base`, with `origin` set to the repository URL; when the repository already has that branch (pushed before, the Ticket resumed), the clone continues it. A linked worktree's `.git` points into the mirror, so one ticket's git commands could rewrite every other ticket's branches. The clone is made in a temporary directory and renamed when complete, so a crash leaves no half-made checkout. Next to it, a per-ticket home directory (`HOME` for commands, with the git identity `Fyllo <fyllo@localhost>` for commits). `release` with `destroy` removes both; with `keep` it keeps the files.
+- **The checkout belongs to the worker.** The worker's commands control everything in it, `.git/config` and hooks included, so the host never runs git inside a checkout once it is made (see Pushing). The file tools read and write files directly, at the path joined to the checkout; they don't check it, since a command can reach any file anyway. Search runs `grep`, not `git grep`, so the checkout's git configuration runs nothing.
 - **Commands run on the host,** in the checkout, as the engine's user. There is no container: a command can read any file that user can and reach any network the host can. The usage guide says so: run the engine as a dedicated user on a machine that holds nothing the model shouldn't read. A command gets a clean environment, never the engine's (which holds secrets): `PATH`, the per-ticket `HOME`, `GIT_TERMINAL_PROMPT=0`.
-- **Stopping a command (v0.23).** At the time limit or on interrupt the command's whole process group gets `SIGTERM`, then `SIGKILL` 2 s later. The group is also killed when the command ends, so nothing it started outlives it.
+- **Stopping a command.** At the time limit or on interrupt the command's whole process group gets `SIGTERM`, then `SIGKILL` 2 s later. The group is also killed when the command ends, so nothing it started outlives it.
 - **Pushing.** `GitWorkspace.push(ticket, { signal })` pushes the ticket's branch, host-side, and `GitWorkspace.checkout(ticket)` tells what a ticket's checkout was made from (`url`, `base`, `baseCommit`, `branch`, `startedFrom`; `undefined` without one), from the record the provider keeps outside the checkout.
   1. **In the mirror** (under its lock): a fetch of `refs/heads/<ticket branch>` from the checkout into a private ref `refs/fyllo/push/<short name>`, with no credentials. A fetch from a local repository follows its redirects (a `.git` file, `objects/info/alternates`), so the worker could make it read another repository on the host; with commands on the host the worker can read those files anyway, so this adds nothing.
   2. `git push origin refs/fyllo/push/<short name>:refs/heads/<branch>` from the mirror, with `credentials`, **fast-forward only**: a branch that changed on the remote (a person pushed to it), or history the worker rewrote, is refused with the reason. No command with credentials runs inside the checkout, where its hooks and configuration would run. On success the mirror's `refs/heads/<branch>` follows, so a resumed ticket continues from what was pushed.
-  The result: `{ url, branch, commit, created, upToDate }`. Only the ticket's own branch is pushed, never one the worker names. Failures the worker can act on (nothing to push, refused as not a fast-forward, the branch unreadable, no checkout) are a `GitPushError` with a `code`; the hosting tool shows them as tool errors. Forcing a push, and bringing a remote change into the checkout, come with pull request reviews ([08](08-roadmap.md), M5).
+  The result: `{ url, branch, commit, created, upToDate }`. Only the ticket's own branch is pushed, never one the worker names. Failures the worker can act on (nothing to push, refused as not a fast-forward, the branch unreadable, no checkout) are a `GitPushError` with a `code`; the hosting tool shows them as tool errors. Forcing a push, and bringing a remote change into the checkout, come with pull request reviews, which are not built yet.
 - **Its tools:** `workspace_read_file`, `workspace_search` (`read`), `workspace_write_file`, `workspace_edit_file` (`draft`; replaces a text that occurs exactly once, or every occurrence when asked) and `workspace_exec` (a command in the checkout). `workspace_exec` has a time limit (default 120 s, at most 600 s; at the limit, or when the turn is interrupted, its whole process group is killed). Its result starts with the exit code and the output's last 3,000 characters, then repeats the whole output (cut in the middle beyond 200,000 characters), so the model sees the end inline and can `read` the rest. `workspace_exec` is `draft`: the workspace holds no secrets, and the deployment keeps the engine's machine away from production. Pushing is a host tool of the git hosting's package (`github_push_branch`), built on the provider's `push` below.
 
 ## Tools
 
 Tools run **host-side** in the framework process, not in the model's sandbox. Credentials therefore stay out of the model's context.
 
-**Kinds of tools.** A worker's tool list ([03](03-playbooks.md#how-a-playbook-reaches-the-agents)) mixes four kinds. Only the second and third use `ToolDefinition`:
+**Kinds of tools.** A worker's tool list ([03](03-playbooks.md#how-a-playbook-reaches-the-agents)) mixes three kinds. Only the second and third use `ToolDefinition`:
 
 | Kind | Written by | Examples |
 |---|---|---|
@@ -456,7 +456,7 @@ interface ToolContext {
   workspace?: WorkspaceHandle;
   sources: { read(resource: string, page?: PageRequest): Promise<ReadPage> };   // 'source/<id>/<ref>', the worker's scope
   secrets: SecretResolver;                   // host-side only; never returned to the model
-  redact(text: string): string;              // v0.27: the framework's redaction, for text the tool publishes
+  redact(text: string): string;              // the framework's redaction, for text the tool publishes
   signal: AbortSignal;
   log: Logger;
 }
@@ -473,22 +473,22 @@ interface ToolResult {
 }
 ```
 
-**Decision (v0.17): tool names** match `^[a-zA-Z0-9_-]{1,64}$`, the rule the model APIs enforce (dots are refused), and are unique across protocol, application and workspace tools. Nothing checks this (see [03](03-playbooks.md#no-validation-at-startup)). Prefix a tool with its system: `github_open_pr`, `metrics_query`.
+**Tool names** match `^[a-zA-Z0-9_-]{1,64}$`, the rule the model APIs enforce (dots are refused), and are unique across protocol, application and workspace tools. Nothing checks this (see [03](03-playbooks.md#no-validation-at-startup)). Prefix a tool with its system: `github_open_pr`, `metrics_query`.
 
-**Decision:** tool inputs use the [Standard Schema](https://standardschema.dev) interface, not a specific library. Core copies the interfaces in as types, so it keeps no runtime dependency, and applications use any library that implements them.
+Tool inputs use the [Standard Schema](https://standardschema.dev) interface, not a specific library. Core copies the interfaces in as types, so it keeps no runtime dependency, and applications use any library that implements them.
 
-**Decision (v0.16): one schema serves the model and the guard.** A tool's `input` implements both `StandardSchemaV1` (validation) and `StandardJSONSchemaV1` (conversion to JSON Schema), both from `@standard-schema/spec` 1.1, whose authors invite copying the types. There is no separate hand-written JSON Schema field, so the description the model sees and the validation that runs can't drift apart. What the framework does with it:
+**One schema serves the model and the guard.** A tool's `input` implements both `StandardSchemaV1` (validation) and `StandardJSONSchemaV1` (conversion to JSON Schema), both from `@standard-schema/spec` 1.1, whose authors invite copying the types. There is no separate hand-written JSON Schema field, so the description the model sees and the validation that runs can't drift apart. What the framework does with it:
 
 1. **At startup**, `createFramework` converts every tool's input once: `input['~standard'].jsonSchema.input({ target: 'draft-07', libraryOptions: jsonSchemaOptions })`. The *input* schema is the right one for the model: a field with a default is optional there, and a transform is described by what it accepts. `draft-07` is the target every implementing library supports and the dialect AI SDK's tool schemas use. A tool whose input lacks the converter, or whose conversion throws (a `Date` field, a check the library can't express), makes `createFramework` throw the library's error.
 2. **The runtime sees a `ToolBinding`**: the tool's name, description, the converted JSON Schema, and an `invoke(args, { signal })` that runs the steps below; `signal` is the turn's abort signal and becomes `ToolContext.signal`. Rewriting a schema for one provider's dialect (`additionalProperties`, `$schema`, OpenAPI subsets) is the model client adapter's job, not core's.
-3. **On every call**, the runtime calls the guard first; it checks that the tool is available to this session (the playbook names it, or its workspace brings it). Then the binding awaits `input['~standard'].validate(args)`. On issues, the tool does not run; the model gets a tool error (`isError`) listing each issue's path and message, so it can correct itself. On success, the binding computes the risk from the validated value (`risk(value)`; a function that throws or returns no risk level means `irreversible`) and applies the playbook's `ActionPolicy` ([03](03-playbooks.md#actions-and-approvals)): `deny` is a tool error with the reason. **Decision (v0.18):** the policy applies after validation, not in the guard, because a tool's risk depends on its validated arguments. Then `invoke` gets the validated value, and its result is capped and redacted ([04](04-engine.md#context-management), [05](05-safety.md#credentials)).
+3. **On every call**, the runtime calls the guard first; it checks that the tool is available to this session (the playbook names it, or its workspace brings it). Then the binding awaits `input['~standard'].validate(args)`. On issues, the tool does not run; the model gets a tool error (`isError`) listing each issue's path and message, so it can correct itself. On success, the binding computes the risk from the validated value (`risk(value)`; a function that throws or returns no risk level means `irreversible`) and applies the playbook's `ActionPolicy` ([03](03-playbooks.md#actions-and-approvals)): `deny` is a tool error with the reason. The policy applies after validation, not in the guard, because a tool's risk depends on its validated arguments. Then `invoke` gets the validated value, and its result is capped and redacted ([04](04-engine.md#context-management), [05](05-safety.md#credentials)).
 4. **What is stored is the raw JSON arguments**, not the validated value (which may hold Dates or class instances): the guard's view, the ticket ledger, and an Approval's stored call ([03](03-playbooks.md#actions-and-approvals)), which is validated again just before the framework executes it.
 
 Some things a schema checks can't be expressed in JSON Schema. Libraries differ: Zod and ArkType leave a custom check out of the converted schema, Valibot throws unless `jsonSchemaOptions: { errorMode: 'ignore' }`, and ArkType turns a `Date` into an empty schema. Validation still enforces all of it; the tool's `description` should tell the model about constraints the schema can't show. `toolInput()` serves applications without a schema library and Fyllo's own tool packages, which stay free of dependencies. Protocol tools keep their hand-written schemas inside core.
 
-**Decision (v0.27): tools don't message people; what they publish is redacted.** A message to people goes through the outbox ([05](05-safety.md#communication-safety)): `maxWords`, the destination, frequency, the prefix, the cross-Source privacy rule, redaction, the duplicate rule, the message ledger and the crash-safe send. A host tool that posts a comment would skip all of it, so tools create artifacts (a branch, a pull request, a query result) and the worker talks to people with `report` and `ack`. A reply on a particular thread of the ticket (under a review comment) is a `report` feature that comes with pull request threads ([08](08-roadmap.md), M5). Text an artifact carries (a pull request's title and body) still leaves the host, and the model wrote it; tool arguments are not redacted (they are what an Approval binds), so a tool passes such text through `ctx.redact` before it sends it.
+**Tools don't message people; what they publish is redacted.** A message to people goes through the outbox ([05](05-safety.md#communication-safety)): `maxWords`, the destination, frequency, the prefix, the cross-Source privacy rule, redaction, the duplicate rule, the message ledger and the crash-safe send. A host tool that posts a comment would skip all of it, so tools create artifacts (a branch, a pull request, a query result) and the worker talks to people with `report` and `ack`. A reply on a particular thread of the ticket (under a review comment) is a `report` feature that comes with pull request threads, which are not built yet. Text an artifact carries (a pull request's title and body) still leaves the host, and the model wrote it; tool arguments are not redacted (they are what an Approval binds), so a tool passes such text through `ctx.redact` before it sends it.
 
-**Decision (v0.19): a tool result carries no evidence.** Evidence names belong to a playbook (`test_output`), and a generic tool (`workspace_exec`) can't know which of its results is which. Evidence comes from the worker's `report`. A report citing a tool call as evidence (`ticket/<id>/tool/<n>`, checked by the framework) is a possible later addition.
+**A tool result carries no evidence.** Evidence names belong to a playbook (`test_output`), and a generic tool (`workspace_exec`) can't know which of its results is which. Evidence comes from the worker's `report`. A report citing a tool call as evidence (`ticket/<id>/tool/<n>`, checked by the framework) is a possible later addition.
 
 Risk levels and what the engine does with them are defined in [05](05-safety.md). Protocol tools (`report`, `ack`, `handback`, …) are built in and cannot be replaced ([04](04-engine.md)).
 
@@ -521,11 +521,11 @@ interface Tx {
 }
 ```
 
-**Decision:** domain records are stored as JSON documents plus a few indexed columns for working sets (open tickets, pending effects, subscribed threads), as DeepSeek did. Schema migrations are part of the store package.
+Domain records are stored as JSON documents plus a few indexed columns for working sets (open tickets, pending effects, subscribed threads), as DeepSeek did. Schema migrations are part of the store package.
 
-**Decision:** documents contain only JSON values and `Date`s. Core exports one codec (`encodeDocument` / `decodeDocument`) that tags Dates, and every store, including the in-memory one, round-trips documents through it. A store therefore fails the same way on data that isn't JSON, whichever store a test uses. A Source's `TriggerInput.data` must follow the same rule.
+Documents contain only JSON values and `Date`s. Core exports one codec (`encodeDocument` / `decodeDocument`) that tags Dates, and every store, including the in-memory one, round-trips documents through it. A store therefore fails the same way on data that isn't JSON, whichever store a test uses. A Source's `TriggerInput.data` must follow the same rule.
 
-**Decision: the lease.** One engine is active at a time. `acquireLease` waits until the lease is free or expired, takes it, and renews it every `ttlMs / 3` (default ttl 15 s). Stores **fence** writes: once another owner has taken the lease, every write transaction of the old owner fails, so an engine that stalled (a long GC pause, a suspended VM) and wakes up cannot commit. When the lease is lost, the engine stops its Sources and its effect dispatcher, emits `health: error`, and `lost` resolves; the application should exit and let its supervisor restart it. After a crash, the next engine takes over once the old lease expires (at most one ttl). The SQLite store implements the lease as a row with an owner and an expiry, and fences by checking that row inside every write transaction. It uses the engine's clock.
+**The lease.** One engine is active at a time. `acquireLease` waits until the lease is free or expired, takes it, and renews it every `ttlMs / 3` (default ttl 15 s). Stores **fence** writes: once another owner has taken the lease, every write transaction of the old owner fails, so an engine that stalled (a long GC pause, a suspended VM) and wakes up cannot commit. When the lease is lost, the engine stops its Sources and its effect dispatcher, emits `health: error`, and `lost` resolves; the application should exit and let its supervisor restart it. After a crash, the next engine takes over once the old lease expires (at most one ttl). The SQLite store implements the lease as a row with an owner and an expiry, and fences by checking that row inside every write transaction. It uses the engine's clock.
 
 A shared **contract test suite** in `@fyllo-agent/testing` checks every store: document round trips (including Dates), rollback, the effect queue rules ([04](04-engine.md#durability-the-effect-queue)), `listOpen`, the decision list, `kv`, and the lease with fencing.
 

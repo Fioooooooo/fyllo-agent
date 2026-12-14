@@ -3,7 +3,7 @@ import type { ModelUsage } from './model.js';
 import type { WorkspaceHandle } from './workspace.js';
 
 /**
- * Runs agent sessions. M0 subset of the design: the framework calls `openSession`, `send` and
+ * Runs agent sessions. A subset of the design: the framework calls `openSession`, `send` and
  * `close`, and turns `onEvent` events into engine commands.
  */
 export interface AgentRuntime {

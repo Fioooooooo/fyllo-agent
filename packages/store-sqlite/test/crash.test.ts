@@ -1,4 +1,4 @@
-// M1 "done when": kill the process mid-turn; on restart the ticket recovers with a recovery
+// Kill the process mid-turn; on restart the ticket recovers with a recovery
 // note and nothing is sent twice. A real process on a real SQLite file, killed with SIGKILL.
 // The child runs the TypeScript sources through scripts/source-hooks.mjs, without a build.
 import { type ChildProcess, spawn } from 'node:child_process';

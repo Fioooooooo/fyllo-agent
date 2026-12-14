@@ -5,7 +5,7 @@ Fyllo's concepts come in two levels:
 1. **What you build.** Your application provides these parts and hands them to `createFramework`. Each part is an interface you implement or a definition you write, and Fyllo's packages provide ready-made ones.
 2. **What Fyllo creates.** The engine creates and keeps these records while it runs. You read them in tests, logs and queries, but you never implement them.
 
-> **Status (M3):** the router and approvals are not available yet. A Trigger that needs the router waits for it. A playbook whose action policy uses `approve` is refused at startup.
+> **Status:** the router and approvals are not available yet. A Trigger that needs the router waits for it. A tool call that the action policy sends to `approve` is refused.
 
 ## What you build
 

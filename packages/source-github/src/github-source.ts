@@ -187,7 +187,7 @@ export function githubSource(options: GitHubSourceOptions): GitHubSource {
     for (const issue of issues) {
       const updated = new Date(issue.updated_at);
       if (updated > cursor) cursor = updated;
-      if (issue.pull_request !== undefined) continue; // pull requests come in M5
+      if (issue.pull_request !== undefined) continue; // pull requests are not read yet
       await receiveAll(await issueTriggers(repo, issue, since, state.baseline));
     }
     if (cursor > state.cursor) {

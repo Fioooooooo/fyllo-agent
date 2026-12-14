@@ -5,8 +5,8 @@ import type { KeyValue } from './store.js';
 
 /**
  * A system that produces events and receives replies. Subset of the design:
- * `follow`/`unfollow`, and the context's `http`, `every`, `followedThreads` and `health` come
- * in later milestones.
+ * `follow`/`unfollow`, and the context's `http`, `every`, `followedThreads` and `health` are
+ * not built yet.
  */
 export interface Source {
   /** Instance id, e.g. `github-main`. Trigger ids and thread refs start with `<id>:`. */

@@ -1,7 +1,7 @@
-// M3 acceptance (design 08): the 06 walkthrough from accept to `pr_open` with the guide's example
+// Acceptance: the design's 06 walkthrough from accept to `pr_open` with the guide's example
 // playbook, the fake GitHub API, a scripted model and a real git workspace
 // on a local bare repository that stands for GitHub's. Steps 6–9 (CI, review, `endOn`, resume)
-// need M5. No tokens.
+// are not built yet. No tokens.
 import { rmSync } from 'node:fs';
 import { allowlistGate, createFramework, loopRuntime, type Ticket } from '@fyllo-agent/core';
 import type { ModelMessage, ModelRequest } from '@fyllo-agent/core/spi';

@@ -6,10 +6,10 @@ A tester opens a GitHub issue labelled `bug`. The system checks whether it is a 
 
 | Part | Implementation |
 |---|---|
-| Source | `@fyllo-agent/source-github`: a poll of the REST API; see [The GitHub Source](#the-github-source). Issues in M2; pull requests, reviews and checks in M5 ([08](08-roadmap.md)) |
+| Source | `@fyllo-agent/source-github`: a poll of the REST API; see [The GitHub Source](#the-github-source). It reads issues; pull requests, reviews and checks are not built yet |
 | Gate | Allowlist: QA and dev accounts are `explicit` when they mention the agent, `inferred` otherwise; `dependabot[bot]` is `inferred`; everyone else `none` |
 | Workspace | `git` from `@fyllo-agent/workspace-git`: a checkout (a clone of a host-side mirror) on branch `fyllo/<short-name>`; commands run on the host, in the checkout. No secrets. |
-| Host tools | `github_push_branch` (built on `GitWorkspace.push`, v0.26) and `github_open_pr`; see [The GitHub tools](#the-github-tools). People are answered with `report` and `ack`, not a comment tool (v0.27). |
+| Host tools | `github_push_branch` (built on `GitWorkspace.push`) and `github_open_pr`; see [The GitHub tools](#the-github-tools). People are answered with `report` and `ack`, not a comment tool. |
 | Workspace tools | `workspace_read_file`, `workspace_search`, `workspace_write_file`, `workspace_edit_file`, `workspace_exec` (in the checkout; no credentials, so it can't push) |
 
 ## Threads and triggers
@@ -28,9 +28,9 @@ GitHub records no event when an issue's body is edited, so the Source has no `is
 
 ## The GitHub Source
 
-Checked against GitHub's REST API documentation on 2026-12-03 (API version `2026-03-10`). M2 covers issues; pull requests are skipped until M5 ([08](08-roadmap.md)).
+The Source uses GitHub's REST API version `2026-03-10`. It reads issues; pull requests are not built yet.
 
-**Decision: polling only.** The Source builds Triggers from REST objects, found by a periodic poll. Webhooks are not used in v0.1.0: GitHub's `issues` webhook carries no id of the issue event it reports, so they could only nudge a poll, and polling alone is complete.
+**Polling only.** The Source builds Triggers from REST objects, found by a periodic poll. Webhooks are not used: GitHub's `issues` webhook carries no id of the issue event it reports, so they could only nudge a poll, and polling alone is complete.
 
 | Trigger | Id | From | Text | `data` beyond the common fields |
 |---|---|---|---|---|
@@ -39,7 +39,7 @@ Checked against GitHub's REST API documentation on 2026-12-03 (API version `2026
 | `issue.labeled`, `issue.unlabeled` | `<src>:event/<event id>` | issue events | `labeled bug` | `label` |
 | `issue.closed`, `issue.reopened` | `<src>:event/<event id>` | issue events | `closed` | `stateReason` when GitHub gives one |
 
-- **`title`** (v0.28): the issue's title, on every kind, so a ticket started by `issue.labeled` is named after the issue, not `labeled bug`.
+- **`title`:** the issue's title, on every kind, so a ticket started by `issue.labeled` is named after the issue, not `labeled bug`.
 - **Common `data`:** `repo` (`owner/repo`), `number`, `title`, `url`, `state`, `labels` (the issue's labels when the Source fetched it), `author` (login).
 - **Thread** `<src>:<owner>/<repo>#<n>`; **replyTo** `{ source: <src>, target: '<owner>/<repo>#<n>' }`.
 - **Actor:** `{ id: login, kind: 'bot' | 'human', name: login }`, `bot` when GitHub's `user.type` is `Bot`. Gate allowlists list logins.
@@ -50,9 +50,9 @@ Checked against GitHub's REST API documentation on 2026-12-03 (API version `2026
 - **Sending:** one comment per message, with a hidden marker `<!-- fyllo:message:<id> -->`. Before posting, the Source looks for a comment by the agent with that marker, so a retry after a crash never posts twice (GitHub keeps HTML comments in the body). `404`/`410`: `gone`. `401`, `422`, and a `403` that isn't a rate limit: permanent. `429`, a rate-limited `403`, `5xx` and network errors: retry.
 - **Rate limits:** requests run one at a time. On a rate limit the Source waits for `retry-after`, else for `x-ratelimit-reset`, else at least a minute.
 - **Auth:** a bot account's token (a fine-grained PAT). No SDK: `fetch` only.
-- **Git credentials (v0.26):** `gitCredentials(url)` for `gitWorkspace({ credentials })`: for an HTTPS URL of a watched repository on github.com, `{ username: 'x-access-token', password }` with the token; `undefined` for anything else. Pushing needs the token to have `contents: write`.
+- **Git credentials:** `gitCredentials(url)` for `gitWorkspace({ credentials })`: for an HTTPS URL of a watched repository on github.com, `{ username: 'x-access-token', password }` with the token; `undefined` for anything else. Pushing needs the token to have `contents: write`.
 
-**Decision (v0.25): resources.** The Source implements `read` and `threadOf` ([02](02-spi.md#source)) for an issue of a configured repository; every ref belongs to the Thread `<src>:<owner>/<repo>#<n>`:
+**Resources.** The Source implements `read` and `threadOf` ([02](02-spi.md#source)) for an issue of a configured repository; every ref belongs to the Thread `<src>:<owner>/<repo>#<n>`:
 
 | Ref | Page | From |
 |---|---|---|
@@ -62,18 +62,18 @@ Checked against GitHub's REST API documentation on 2026-12-03 (API version `2026
 
 They show the issue as it is now: GitHub records no event for an edited body or comment, and comments made before the Source's baseline never became Triggers. A `404` or `410` is `null`; other failures throw like the poll's.
 
-**Labels set at creation (checked against github.com, 2026-12-03, v0.14):** GitHub records a `labeled` issue event for every label chosen when an issue is created, from the web form and from the API alike (about 2 s after `created_at`). So `issue.labeled` alone tells a playbook that an issue got a label, once per label, whether it was set at creation or later. `issue.opened`'s `data.labels` are the labels when the Source fetched the issue and may already include them; a playbook that starts on both would count every new labelled issue twice. The `bugfix` playbook therefore starts on `issue.labeled` only.
+**Labels set at creation (checked against github.com):** GitHub records a `labeled` issue event for every label chosen when an issue is created, from the web form and from the API alike (about 2 s after `created_at`). So `issue.labeled` alone tells a playbook that an issue got a label, once per label, whether it was set at creation or later. `issue.opened`'s `data.labels` are the labels when the Source fetched the issue and may already include them; a playbook that starts on both would count every new labelled issue twice. The `bugfix` playbook therefore starts on `issue.labeled` only.
 
 ## The GitHub tools
 
-**Decision (v0.27).** `githubSource(…).tools({ workspace, repoOf? })` returns them; they use the Source's client (its one-request-at-a-time queue, the agent's identity). `workspace` is what the ticket's git workspace offers (`checkout(ticket)`, `push(ticket, { signal })`, as `GitWorkspace` has them, [02](02-spi.md#workspace)); the GitHub package doesn't depend on the workspace package. The repository is the workspace's, `repoOf(checkout.url)`, by default the watched repository its HTTPS URL names; a URL that names none makes the tools refuse. They act only on what the ticket's work created, its branch and the pull request whose head is that branch, so they need no list of the ticket's threads.
+`githubSource(…).tools({ workspace, repoOf? })` returns them; they use the Source's client (its one-request-at-a-time queue, the agent's identity). `workspace` is what the ticket's git workspace offers (`checkout(ticket)`, `push(ticket, { signal })`, as `GitWorkspace` has them, [02](02-spi.md#workspace)); the GitHub package doesn't depend on the workspace package. The repository is the workspace's, `repoOf(checkout.url)`, by default the watched repository its HTTPS URL names; a URL that names none makes the tools refuse. They act only on what the ticket's work created, its branch and the pull request whose head is that branch, so they need no list of the ticket's threads.
 
 | Tool | Risk | Arguments | Does |
 |---|---|---|---|
 | `github_push_branch` | `draft` | none | `workspace.push`: the ticket's branch, fast-forward only. The result names the commit and a compare link; a `GitPushError` becomes a tool error with its reason. |
 | `github_open_pr` | `draft` | `title`, `body`, `base?`, `draft?` | A pull request from the ticket's branch into `base` (default: the branch the work started from). If one is already open for that head, it is returned instead, so a call repeated after a crash opens nothing twice. Title and body go through `ctx.redact`. GitHub's validation errors (no commits between the branches, the branch not pushed) come back as tool errors with GitHub's messages. |
 
-The pull request opened by the agent becomes the ticket's thread only in M5, when the Source reads pull requests and the work's own threads become `owner` Subscriptions ([08](08-roadmap.md)). Until then the worker reports the number, and the walkthrough stops at `pr_open`.
+The pull request opened by the agent becomes the ticket's thread only when the Source reads pull requests and the work's own threads become `owner` Subscriptions. Until then the worker reports the number, and the walkthrough stops at `pr_open`.
 
 ## Playbook
 
@@ -148,7 +148,7 @@ export const bugfix: Playbook = {
 4. If the expected behaviour is unclear or the fix would change a product decision, report `blocked`, stage `needs_decision`, with one question.
 5. Fix the root cause, not the symptom. Keep the change focused. Run the failing test and the relevant suite.
 6. Push via `github_push_branch` and open a PR via `github_open_pr` that references the issue. The PR body states the cause, the fix, and the evidence. Report `ready`, stage `pr_open`, with the PR number.
-7. Handle review comments and CI failures on the PR. Resolve them silently when fixed, and give one sentence of reason when declining (a `report` message, replying on the PR from M5).
+7. Handle review comments and CI failures on the PR. Resolve them silently when fixed, and give one sentence of reason when declining (a `report` message; replying on the PR comes later).
 8. Never merge. Never touch unrelated code.
 
 ## Walkthrough
@@ -160,7 +160,7 @@ export const bugfix: Playbook = {
 | 2 | Slot free | Checkout prepared. Worker session opened with the assignment card. | Concurrency |
 | 3 | Worker reproduces | `report({ state: 'progress', stage: 'reproduced', evidence: [repro_steps, repro_output] })`: validated, stage updated, no message. | Stages |
 | 4 | `qa1` comments "also happens on Firefox" | Fan-out to the ticket (it owns the human message on its thread). Delivered by steer. | Ownership |
-| 5 | Worker fixes, pushes, opens PR #456 | `github_push_branch`, `github_open_pr` (draft risk, auto). `report({ state: 'ready', stage: 'pr_open', evidence: [test_output], message: 'Fixed in #456: …' })`. The ticket subscribes to `#456` (from M5). The framework posts the message on #123. | Communication |
+| 5 | Worker fixes, pushes, opens PR #456 | `github_push_branch`, `github_open_pr` (draft risk, auto). `report({ state: 'ready', stage: 'pr_open', evidence: [test_output], message: 'Fixed in #456: …' })`. The ticket subscribes to `#456` (once the Source reads pull requests). The framework posts the message on #123. | Communication |
 | 6 | CI fails on #456 | `pr.checks` (system actor) fanned out as context. It wakes the idle worker, which fixes and pushes. | Lifecycle |
 | 7 | Reviewer comments on #456 | Fan-out. The worker addresses it. If the comment asks for something else ("also refactor module X"), the worker hands it back → candidate → router (likely `ignore`, or `accept` as a new ticket if a listed dev asked). | Ownership |
 | 8 | Lead merges #456 | `endOn` → `done`. `onEnd` hook. Workspace released, session closed after a grace period. | Lifecycle |

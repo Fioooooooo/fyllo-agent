@@ -2,7 +2,7 @@
 
 A tool is a function a worker can call: read an issue, query metrics, open a pull request. Fyllo runs every tool **host-side**, in the framework's own process, not in the model's sandbox. A tool that needs a token reads it on the host and returns only its result, so credentials never reach the model.
 
-> **Status (M3, in progress):** this page covers defining a tool, its input schema, risk levels and the playbook's `actions`, capped results, the tool call ledger, secrets and redaction, workspaces with `@fyllo-agent/workspace-git`, and the GitHub tools (see [Connecting GitHub](connecting-github.md#the-github-tools)). Approvals (`approve` in `actions`) come later.
+> **Status:** this page covers defining a tool, its input schema, risk levels and the playbook's `actions`, capped results, the tool call ledger, secrets and redaction, workspaces with `@fyllo-agent/workspace-git`, and the GitHub tools (see [Connecting GitHub](connecting-github.md#the-github-tools)). Approvals (`approve` in `actions`) come later.
 
 ## A complete example
 

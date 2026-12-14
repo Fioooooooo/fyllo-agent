@@ -462,7 +462,7 @@ export function createFramework(options: FrameworkOptions): Framework {
     },
 
     async router_relay() {
-      // Parked (and reported as health 'error') until the router exists; see design 08.
+      // Parked (and reported as health 'error') until the router exists.
       throw new PermanentError('the router is not available yet');
     },
   };

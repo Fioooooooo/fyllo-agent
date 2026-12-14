@@ -12,7 +12,7 @@ This scenario is where the framework goes beyond DeepSeek's design. It needs cor
 | B. Approved actions | The above + reversible actions after one-click approval | `actions.reversible: 'approve'` |
 | C. Narrow auto | The above + specific safe actions without approval (e.g. restart a stateless service, at most once per hour) | `autoAllow` list, added only after B's approval record shows those actions are always approved |
 
-`irreversible` stays `deny` throughout v1.
+`irreversible` stays `deny` in all three steps.
 
 ## Components
 
@@ -140,7 +140,7 @@ export const incident: Playbook = {
 | Case | Proposed answer |
 |---|---|
 | An alert flaps (fires and resolves every few minutes) | Correlation keeps it on one ticket. The worker treats flapping as a symptom. |
-| Two services alert because of a shared dependency (the database) | Two tickets by default (different keys). The router could merge them later; v1 accepts the duplicate and relies on `ticket_note`. **Open:** correlate by dependency graph? |
+| Two services alert because of a shared dependency (the database) | Two tickets by default (different keys). The router could merge them later; Fyllo accepts the duplicate and relies on `ticket_note`. **Open:** correlate by dependency graph? |
 | An incident needs a person immediately (critical severity) | The ack also pages via the existing paging tool. The framework does not replace paging. |
 | On-call wants to take over | They reply "taking over" → the worker reports `blocked` with its findings so far. Or they press Stop in the panel. |
 | Approval not answered within 15 min | It expires. The worker is told, posts its proposal again once, and then moves to `inconclusive` with its findings. |

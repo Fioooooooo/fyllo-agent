@@ -1,4 +1,4 @@
-// M3's live check (design 08): one run of the example bug-fix playbook against a real model and
+// Live check: one run of the example bug-fix playbook against a real model and
 // a real GitHub repository created for the check. The worker's commands run on this machine; it pushes its
 // branch with the agent's identity and opens a pull request. Skipped unless every variable is
 // set; it writes to the repository, so run it only against one made for it:
@@ -120,7 +120,7 @@ test.skipIf(!configured)(
           }),
         },
       }),
-      // The cap on cost until playbooks get limits (M5): at most 60 model steps per turn.
+      // The cap on cost until playbooks get limits: at most 60 model steps per turn.
       { model: { provider: 'gateway', id: model.id as string }, maxSteps: 60 },
     );
     const store = memoryStore();

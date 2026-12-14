@@ -26,7 +26,7 @@ flowchart TB
 
 - **Core:** pure functions such as `decide(state, command) → transition`. No I/O, no clock (time is passed in), no randomness (ids are passed in). Every domain rule lives here and is unit-tested without mocks.
 - **Shell:** turns the outside world into **commands**, applies transitions in a Store transaction, and runs **effects** after commit.
-- **Decision:** commands are processed **one at a time** in one engine process (a single command queue). Event rates are per minute, not per millisecond, so this is fast enough, and it removes a whole class of races. A Store lease guarantees one active engine. Standby instances wait for the lease.
+- Commands are processed **one at a time** in one engine process (a single command queue). Event rates are per minute, not per millisecond, so this is fast enough, and it removes a whole class of races. A Store lease guarantees one active engine. Standby instances wait for the lease.
 
 DeepSeek's `Engine` follows the same pattern (synchronous core, single writer, effects enqueued inside the transaction). Here it is made explicit as pure functions.
 
@@ -55,10 +55,10 @@ interface Transition {
 }
 ```
 
-- **Decision:** time and ids come in through `env`, not through the command. One command can need several new ids (ticket, assignment, input, message), and the shell can't know how many in advance. `decide` stays deterministic: the same state, command and `env` always give the same transition.
-- **Decision:** `state` is a plain snapshot. For each command kind, the shell's loader reads what `decide` needs: for `Receive`, the trigger id (dedup), the trigger's threads and the tickets that subscribe to them; for worker commands, the ticket. A record missing from the snapshot means it does not exist, so the loader and `decide` are tested together.
-- **Decision:** `changes` are upserts of whole documents, matching the Store's JSON-document layout ([02](02-spi.md#store)).
-- **Decision:** commands that come from a tool call (`report`, later `route`, `ack`, …) get a `reply`, which the shell returns to the agent as the tool result. A refused report is not an error: it is a reply with the reason and the allowed options.
+- Time and ids come in through `env`, not through the command. One command can need several new ids (ticket, assignment, input, message), and the shell can't know how many in advance. `decide` stays deterministic: the same state, command and `env` always give the same transition.
+- `state` is a plain snapshot. For each command kind, the shell's loader reads what `decide` needs: for `Receive`, the trigger id (dedup), the trigger's threads and the tickets that subscribe to them; for worker commands, the ticket. A record missing from the snapshot means it does not exist, so the loader and `decide` are tested together.
+- `changes` are upserts of whole documents, matching the Store's JSON-document layout ([02](02-spi.md#store)).
+- Commands that come from a tool call (`report`, later `route`, `ack`, …) get a `reply`, which the shell returns to the agent as the tool result. A refused report is not an error: it is a reply with the reason and the allowed options.
 
 ### Commands
 
@@ -120,9 +120,9 @@ The router has **no shell, no file access, no source-write tools**. It reads onl
 
 **Batching:** while the router is thinking, new candidates on other threads queue up and are delivered together in the next message. Candidates on the same thread merge into that thread's next batch. Deadline: 120 s from **delivery** (not arrival). After 2 expiries the Decision is `unavailable` and shows as Attention.
 
-**Long life and rotation.** **Decision:** the router session is **rotated**, unlike DeepSeek's single never-rotated session. Rotation happens after N decisions or T tokens (configurable), and at startup when the runtime can't resume. A new router session starts with its normal system prompt plus a **state digest** generated from the Store: open tickets (id, title, playbook, stage, activity) and the last few decisions. All routing state lives in the Store, so rotation is cheap and loses nothing. This replaces relying on compaction.
+**Long life and rotation.** The router session is **rotated**, unlike DeepSeek's single never-rotated session. Rotation happens after N decisions or T tokens (configurable), and at startup when the runtime can't resume. A new router session starts with its normal system prompt plus a **state digest** generated from the Store: open tickets (id, title, playbook, stage, activity) and the last few decisions. All routing state lives in the Store, so rotation is cheap and loses nothing. This replaces relying on compaction.
 
-**Cost note:** most v1 traffic (GitHub labels, alerts) matches deterministically and never reaches the router. The router mainly handles chat requests and handbacks.
+**Cost note:** most traffic (GitHub labels, alerts) matches deterministically and never reaches the router. The router mainly handles chat requests and handbacks.
 
 ## Workers
 
@@ -151,11 +151,11 @@ One session per Ticket (`worker:<ticketId>`), opened on the first launch and reu
 | `follow_thread` / `unfollow_thread` | Subscribe for context (a `context` Subscription) to another thread, or drop an unrelated one (not the primary thread) |
 | `spawn_ticket` | Start a child ticket under an allowed playbook |
 
-**Decision (v0.9): `ack` rules.** A worker may acknowledge the ticket's origin only when the playbook's `communication.ack` is `worker`, and any later Trigger from a person delivered to the ticket, whatever the setting. At most once per Trigger: the ledger entry records `ackOf`, and the ack template sets it too. Only Triggers from people, only on an open ticket. The text goes to the ticket's channels, cut to `maxWords`, under report rule 6 (the same text is not posted twice). `ack` is a command (`WorkerAcked`) with a reply, like `report`.
+**`ack` rules.** A worker may acknowledge the ticket's origin only when the playbook's `communication.ack` is `worker`, and any later Trigger from a person delivered to the ticket, whatever the setting. At most once per Trigger: the ledger entry records `ackOf`, and the ack template sets it too. Only Triggers from people, only on an open ticket. The text goes to the ticket's channels, cut to `maxWords`, under report rule 6 (the same text is not posted twice). `ack` is a command (`WorkerAcked`) with a reply, like `report`.
 
-**Decision (v0.9): `handback` before the router.** The Input is marked handed back and consumed; it no longer counts as a person answering. The Trigger's disposition gets `handedBackBy`. If this ticket owned it, ownership passes to the next open ticket that owns one of its Threads, got it, and hasn't handed it back (subscription order, the same order that picked the first owner). With none left, it goes through Gate → Match → route as if unowned: one `start` creates a ticket, candidates wait in the Thread's batch for the router (parked `router_relay` until the router exists, M4 in [08](08-roadmap.md)), anything else is ignored. A Trigger the ticket never owned is only recorded. The origin can't be handed back; a worker reports `dropped` instead. A ticket started this way also owns the Thread, so a Thread can have several owners; a human Trigger there is delivered to all of them and owned by the first, who can hand it on.
+**`handback` before the router.** The Input is marked handed back and consumed; it no longer counts as a person answering. The Trigger's disposition gets `handedBackBy`. If this ticket owned it, ownership passes to the next open ticket that owns one of its Threads, got it, and hasn't handed it back (subscription order, the same order that picked the first owner). With none left, it goes through Gate → Match → route as if unowned: one `start` creates a ticket, candidates wait in the Thread's batch for the router (parked `router_relay` until the router is built), anything else is ignored. A Trigger the ticket never owned is only recorded. The origin can't be handed back; a worker reports `dropped` instead. A ticket started this way also owns the Thread, so a Thread can have several owners; a human Trigger there is delivered to all of them and owned by the first, who can hand it on.
 
-**Decision (v0.9): what a worker may `read`.** Only its own ticket's world: its ticket (`ticket/<id>`; parent and children once they exist), its evidence (`ticket/<id>/evidence/<name>`), the origin Trigger, Triggers delivered to it and Triggers on its threads (`trigger/<id>`), and the threads it is subscribed to (`thread/<ref>`). Anything else returns `not_found`, the same as a missing item, so a worker can't learn what exists elsewhere. Text pages by characters (default 8,000, at most 20,000), threads by Trigger (default 20, at most 50; without `offset`, the latest page). **(v0.25)** Through a Source: `source/<sourceId>/<ref>` for refs that belong to one of those threads, by the Source's `threadOf` ([02](02-spi.md#source)); a Source that fails makes the answer `unavailable`. `read` is a query: it runs in the shell and changes nothing.
+**What a worker may `read`.** Only its own ticket's world: its ticket (`ticket/<id>`; parent and children once they exist), its evidence (`ticket/<id>/evidence/<name>`), the origin Trigger, Triggers delivered to it and Triggers on its threads (`trigger/<id>`), and the threads it is subscribed to (`thread/<ref>`). Anything else returns `not_found`, the same as a missing item, so a worker can't learn what exists elsewhere. Text pages by characters (default 8,000, at most 20,000), threads by Trigger (default 20, at most 50; without `offset`, the latest page). Through a Source: `source/<sourceId>/<ref>` for refs that belong to one of those threads, by the Source's `threadOf` ([02](02-spi.md#source)); a Source that fails makes the answer `unavailable`. `read` is a query: it runs in the shell and changes nothing.
 
 **Turn end without a report:** recorded as activity `idle`, with the last assistant text stored as an informal summary. An idle Ticket wakes on the next Input.
 
@@ -177,7 +177,7 @@ System prompt sections, in this order. Stable sections come first so prompt cach
 
 Runtimes that support mid-conversation system messages may deliver 6–7 as such instead of rewriting the system prompt, which preserves the cache.
 
-**Decision (v0.9):** `SessionSpec.system` carries the stable sections 1–5 as `PromptSection[]`. The volatile sections 6–7 come from `SessionSpec.context()`, which renders them from the current ticket. A runtime calls it before every model request; one that can't hook each request calls it at least at the start of every turn. A report can change the stage in the middle of a turn, so the next request already sees the new stage, its allowed transitions and the evidence still missing. Section 2 is one Markdown text from the application (`createFramework({ prompt: { team } })`). Section 7 holds the mandate until limits exist.
+`SessionSpec.system` carries the stable sections 1–5 as `PromptSection[]`. The volatile sections 6–7 come from `SessionSpec.context()`, which renders them from the current ticket. A runtime calls it before every model request; one that can't hook each request calls it at least at the start of every turn. A report can change the stage in the middle of a turn, so the next request already sees the new stage, its allowed transitions and the evidence still missing. Section 2 is one Markdown text from the application (`createFramework({ prompt: { team } })`). Section 7 holds the mandate until limits exist.
 
 **Cards and Inputs preview, `read` fetches.** Text over 2,000 characters is cut in the assignment card and in Inputs, with a `read` pointer to the whole: `trigger/<id>`. The card always carries pointers for the ticket (`ticket/<id>`), its threads (`thread/<ref>`) and each piece of evidence (`ticket/<id>/evidence/<name>`, with a 200-character preview).
 
@@ -213,8 +213,8 @@ Dispatcher rules (from DeepSeek's `effects.ts`):
 - Enqueue is an UPSERT: re-enqueueing the same `(kind, key)` coalesces and bumps `generation`.
 - On success, the row is deleted only if `generation` is unchanged, so a newer enqueue is never lost.
 - `Later` reschedules after its `retryAfterMs` (default 30 s) without counting a failure. `TransientError`, and any error that isn't one of the three classes, backs off with `min(5 min, 1 s·2^attempts)` and retries without a limit. `PermanentError` parks the row (`due_at` null) with its error.
-- **Decision:** a parked row **releases its `order_key`**: later effects with the same key still run. One undeliverable message must not silence a ticket on its channel; the failure itself is visible as Attention (below).
-- **Decision:** when an effect that belongs to a ticket is parked, or fails 3 times in a row, the dispatcher submits `EffectFailed`. The ticket records the failure and shows `needs_person/blocked` until the effect succeeds (`EffectRecovered`), a person's Input arrives, or the ticket ends. Each such failure also emits a `health` event (`degraded` after 3 transient failures, `error` when parked; `ok` on recovery).
+- A parked row **releases its `order_key`**: later effects with the same key still run. One undeliverable message must not silence a ticket on its channel; the failure itself is visible as Attention (below).
+- When an effect that belongs to a ticket is parked, or fails 3 times in a row, the dispatcher submits `EffectFailed`. The ticket records the failure and shows `needs_person/blocked` until the effect succeeds (`EffectRecovered`), a person's Input arrives, or the ticket ends. Each such failure also emits a `health` event (`degraded` after 3 transient failures, `error` when parked; `ok` on recovery).
 - Per-kind concurrency limits. `order_key` makes effects run head-of-line: messages to one channel for one ticket (`<ticket>:<source>:<target>`), router relays, and a worker session's effects (`<ticket>:session`: `prepare_workspace`, `launch`, `deliver_input`, `close_session` and `release_workspace` share it, so the workspace is ready before the worker starts and an Input never reaches a worker before its assignment card).
 - The dispatcher wakes itself at the earliest `due_at` in the table, and whenever a commit enqueues effects.
 - An effect may carry `notBefore` (e.g. a relaunch after backoff); it is stored as its `due_at`.
@@ -223,17 +223,17 @@ Dispatcher rules (from DeepSeek's `effects.ts`):
 
 `send_message` effects are the outbox. Each message has a framework-generated id that stays the same across retries, and Sources are idempotent on it ([02](02-spi.md#source)). The dispatcher can still call `send` twice for one message, after a crash between `send` returning and the row being deleted; the Source's idempotency makes that harmless.
 
-- **Decision:** every message a ticket queues is recorded in the ticket's **message ledger** (id, channel, text, status `queued`). When `send` succeeds, the dispatcher submits `MessageSent` and the entry becomes `sent`; a parked message becomes `failed`. The ledger feeds the recovery note, the panel and the attention metrics ([08](08-roadmap.md#measuring-what-the-design-claims)).
-- **Decision (v0.20):** the dispatcher redacts secrets from a message right before `Source.send` ([05](05-safety.md#credentials)); the ledger keeps the text as queued.
-- **Decision:** a report's message identical to a `queued` or `sent` ledger entry for the same channel is not posted again ([03](03-playbooks.md#stages-evidence-and-reports), rule 6).
+- Every message a ticket queues is recorded in the ticket's **message ledger** (id, channel, text, status `queued`). When `send` succeeds, the dispatcher submits `MessageSent` and the entry becomes `sent`; a parked message becomes `failed`. The ledger feeds the recovery note, the panel and the attention metrics ([Observability](#observability)).
+- The dispatcher redacts secrets from a message right before `Source.send` ([05](05-safety.md#credentials)); the ledger keeps the text as queued.
+- A report's message identical to a `queued` or `sent` ledger entry for the same channel is not posted again ([03](03-playbooks.md#stages-evidence-and-reports), rule 6).
 
 ## Recovery
 
 On start, after taking the lease ([02](02-spi.md#store)):
 
 1. Effects resume from the table.
-2. Assignments that were `running` end with `host_restart`. A new Assignment gets a **recovery note** (an Input of kind `recovery`): "The host restarted during your turn. Check your workspace, git state and the external systems before repeating any outside action." Workers are told about their last report and the messages already sent to people (from the ledger); Inputs the old session never consumed are delivered again, after the note. `pending` Assignments keep their queued `launch` effect. **Decision (v0.19):** tool calls still `running` in the ledger become `interrupted`, and the note names them: they may or may not have taken effect, so the worker checks before calling them again.
-   - **Decision:** only a worker that was **mid-turn** is relaunched at once. A worker that was **idle** (between turns, e.g. waiting for a review) gets a new Assignment that **waits for its next Input** (`waitsForInput`) and launches then, with the note first. Relaunching every idle ticket on each restart would cost a model turn per ticket and could post messages nobody asked for. The ticket's activity stays `idle`.
+2. Assignments that were `running` end with `host_restart`. A new Assignment gets a **recovery note** (an Input of kind `recovery`): "The host restarted during your turn. Check your workspace, git state and the external systems before repeating any outside action." Workers are told about their last report and the messages already sent to people (from the ledger); Inputs the old session never consumed are delivered again, after the note. `pending` Assignments keep their queued `launch` effect. Tool calls still `running` in the ledger become `interrupted`, and the note names them: they may or may not have taken effect, so the worker checks before calling them again.
+   - Only a worker that was **mid-turn** is relaunched at once. A worker that was **idle** (between turns, e.g. waiting for a review) gets a new Assignment that **waits for its next Input** (`waitsForInput`) and launches then, with the note first. Relaunching every idle ticket on each restart would cost a model turn per ticket and could post messages nobody asked for. The ticket's activity stays `idle`.
 3. Approved-but-not-executed actions are executed only if the tool has an `idempotencyKey`. Otherwise they become Attention ("approved action may or may not have run; confirm").
 4. Evaluations in progress requeue.
 5. Sources restart from their stored cursors. Reconcile polls catch missed webhooks.
@@ -248,7 +248,7 @@ DeepSeek's "Inline & Spill", made a framework rule:
 - **Redacted:** everything handed to a session (prompt sections, cards, Inputs, tool results) passes the secret redaction of [05](05-safety.md#credentials); text is redacted before the caps above cut it, so no part of a secret shows at a cut.
 - **Router stays small:** it sees summaries, never transcripts unless it explicitly reads `ticket/<id>/transcript`, and it is told not to.
 
-## Health and the watchdog (v1: deterministic)
+## Health and the watchdog
 
 | Check | Attention raised when |
 |---|---|
@@ -273,10 +273,16 @@ Attention items go to the panel and, optionally, an ops channel.
 ## Observability
 
 - **Disposition log:** for every Trigger, what happened to it (filtered, admitted, matched, routed, fanned out to tickets X, ignored because Y). This answers "why didn't the agent react?" It is stored per Trigger in the same transaction as the decision, and read with `fyllo.disposition(triggerId)`.
-- **Per-ticket ledger:** stage changes, reports, approvals, tool calls with risk, usage and cost. **Decision (v0.17):** every host tool call is recorded with its number on the ticket, tool, risk, raw arguments, the guard's answer, the validation issues or the full result, and its duration. The model gets the capped result; the full one is readable as `ticket/<id>/tool/<n>`.
-  - **Decision (v0.19): where it is kept.** The Ticket holds a short entry per call, `{ n, tool, risk?, outcome, at, durationMs?, chars? }`, numbered from 1 per ticket; it stays small, and the watchdog and a panel read it. The full record `{ id: '<ticketId>/<n>', ticket, n, tool, args, issues?, text?, data? }` is a document in the Store's `toolCalls`, so a ticket's document doesn't grow with tool output. The entry's `outcome` is authoritative.
+- **Per-ticket ledger:** stage changes, reports, approvals, tool calls with risk, usage and cost. Every host tool call is recorded with its number on the ticket, tool, risk, raw arguments, the guard's answer, the validation issues or the full result, and its duration. The model gets the capped result; the full one is readable as `ticket/<id>/tool/<n>`.
+  - **Where it is kept.** The Ticket holds a short entry per call, `{ n, tool, risk?, outcome, at, durationMs?, chars? }`, numbered from 1 per ticket; it stays small, and the watchdog and a panel read it. The full record `{ id: '<ticketId>/<n>', ticket, n, tool, args, issues?, text?, data? }` is a document in the Store's `toolCalls`, so a ticket's document doesn't grow with tool output. The entry's `outcome` is authoritative.
   - **Through the core.** A host tool call is two commands: `ToolCallStarted` (assigns `n`, writes the raw arguments and the risk, outcome `running`), sent after validation and the action policy, right before the tool runs, so an interrupted call shows its risk; and `ToolCallEnded` (the outcome and the full record). A call that never runs (invalid, denied, refused by the guard, or whose validation threw) is started and ended at once. If the start can't be recorded, the tool doesn't run.
   - **Outcomes:** `ok`; `error` (the result had `isError`); `failed` (the tool or its validation threw); `invalid` (validation issues); `denied` (the action policy); `unavailable` (the guard: the tool isn't offered); `interrupted` (still `running` when the host restarted); `running` while it runs.
   - **Limits.** A result over 4,000 characters reaches the model as its first 4,000 and a line `… (N chars) The whole result: read ticket/<id>/tool/<n>`. The stored text is cut at 1,000,000 characters (`chars` keeps the full length), so one tool can't fill the database. `data` is kept only when it is a document (JSON values and Dates); anything else is left out and logged.
   - **Observers** get a `tool.called` event per ended call: ticket, `n`, tool, risk, outcome, duration.
 - **Observers** export the same events to logs, metrics or OpenTelemetry.
+- **Attention metrics.** Fyllo is meant to save people's attention, so the ticket ledger and the Observers carry what an application needs to measure it:
+  - Messages sent to people per ticket, and per ticket outcome
+  - Questions asked per ticket; time until a person answers
+  - Human interventions (stop, retry, takeover) per ticket
+  - Cost per completed ticket, by playbook
+  - Time from Trigger to the first useful result

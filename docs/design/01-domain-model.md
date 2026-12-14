@@ -60,11 +60,11 @@ The concepts come in two levels. An application builds the first: each is an SPI
 | **Attention** | Anything waiting on a person: a question, an approval, a review, a blocked or failed ticket, an effect of the ticket that failed | What the panel and notifications show first. |
 | **Effect** | A durable side effect queued in the same transaction as the decision that caused it | Retried with backoff. Idempotent by `(kind, key)`. A failure that won't go away is recorded on its Ticket as Attention. See [04](04-engine.md#durability-the-effect-queue). |
 
-## The nine questions and v1's answers
+## The nine questions and Fyllo's answers
 
 Almost every detail of the design answers one of these questions for some case. When a new case comes up, find the question it belongs to first.
 
-| # | Question | v1 answer |
+| # | Question | Fyllo's answer |
 |---|---|---|
 | 1 | **Identity:** what is one event; what if it arrives twice? | The Source gives a stable Trigger id. A duplicate id is ignored. |
 | 2 | **Grouping:** which events belong together? | The Source assigns Threads. A playbook may also **correlate** Triggers across Threads into one Ticket within a time window (alert storms). |
@@ -108,7 +108,7 @@ Derived `activity`. The first matching row wins:
 
 ### Assignment
 
-`pending → running → ended(reason)`. A `pending` Assignment launches at once, or, after a host restart while the worker was idle, when the next Input arrives. Reasons: `ticket_ended`, `retry`, `host_restart`, `limit_exceeded`, `stopped`. Only the engine ends an Assignment. A runtime error ends the turn. **Decision:** a transient error ends the Assignment with `retry` and starts a new one in a fresh session, with a recovery note naming the error, after 10 s, and 20 s for a second retry in a row. A third transient error in a row, or a permanent one, ends the Ticket as `failed` and posts a short failure message to its channels (the error itself is recorded on the Assignment, not shown to people).
+`pending → running → ended(reason)`. A `pending` Assignment launches at once, or, after a host restart while the worker was idle, when the next Input arrives. Reasons: `ticket_ended`, `retry`, `host_restart`, `limit_exceeded`, `stopped`. Only the engine ends an Assignment. A runtime error ends the turn. A transient error ends the Assignment with `retry` and starts a new one in a fresh session, with a recovery note naming the error, after 10 s, and 20 s for a second retry in a row. A third transient error in a row, or a permanent one, ends the Ticket as `failed` and posts a short failure message to its channels (the error itself is recorded on the Assignment, not shown to people).
 
 ### Approval
 
@@ -121,7 +121,7 @@ Derived `activity`. The first matching row wins:
 | Source instance | app-chosen | `github-main`, `alerts-prod` |
 | Trigger | `<source>:<source-local id>` | `github-main:issue-comment/1876543` |
 | Thread | `<source>:<local thread id>` | `github-main:org/repo#123`, `alerts-prod:fp/3f9a…` |
-| Ticket | ULID | `01JEX…`; short name `bugfix-null-pointer-on-login-7k2qpx` for directories, branches and project names (**Decision (v0.21):** `<playbook>-<up to 4 title words, 24 chars>-<last 6 chars of the id>`, lowercase ASCII, at most 48 chars, `^[a-z0-9][a-z0-9-]*$`; set when the Ticket is created, on `TicketInfo.shortName`). Its title is the origin Trigger's `title`, or the first line of its text (**Decision (v0.28)**, [02](02-spi.md#source)) |
+| Ticket | ULID | `01JEX…`; short name `bugfix-null-pointer-on-login-7k2qpx` for directories, branches and project names. The short name is `<playbook>-<up to 4 title words, 24 chars>-<last 6 chars of the id>`: lowercase ASCII, at most 48 chars, `^[a-z0-9][a-z0-9-]*$`. It is set when the Ticket is created, on `TicketInfo.shortName`. Its title is the origin Trigger's `title`, or the first line of its text ([02](02-spi.md#source)) |
 | Effect | `(kind, key)` | `(send_message, <message id>)` |
 
 ## Deferred or rejected
@@ -130,8 +130,8 @@ Derived `activity`. The first matching row wins:
 |---|---|---|
 | Cross-source identity mapping | Rejected | Prompt or skill text, as in DeepSeek |
 | Waiting conditions in the engine ("if no response in 2 h…") | Rejected | A timer Source produces a Trigger; the engine never waits |
-| LLM-judged follow-up ownership rules beyond handback | Deferred | v1: deliver to the subscribed worker; it may hand back |
-| Per-cell admission tables (DeepSeek) | Deferred | v1 Gate: allowlists + actor kind |
-| Worker-to-worker messaging | Deferred | v1: through Subscriptions, router notes, and parent/child Tickets |
-| Long-term memory store | Deferred | Tickets, Threads and Evidence are the memory in v1 |
+| LLM-judged follow-up ownership rules beyond handback | Deferred | For now: deliver to the subscribed worker; it may hand back |
+| Per-cell admission tables (DeepSeek) | Deferred | For now, the Gate uses allowlists + actor kind |
+| Worker-to-worker messaging | Deferred | For now: through Subscriptions, router notes, and parent/child Tickets |
+| Long-term memory store | Deferred | Tickets, Threads and Evidence are the memory for now |
 | Speculative execution | Deferred | `observe` mode covers the safe half |

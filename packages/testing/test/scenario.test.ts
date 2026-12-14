@@ -1,4 +1,4 @@
-// M0 acceptance: scripted scenarios run end to end (CLI Source → engine → fake runtime → CLI)
+// Scripted scenarios run end to end (CLI Source → engine → fake runtime → CLI)
 // with no tokens.
 import { PassThrough } from 'node:stream';
 import { activityOf, allowlistGate, createFramework, type Ticket } from '@fyllo-agent/core';
@@ -22,7 +22,7 @@ const ticketOn = (harness: Harness, thread: string) =>
     .snapshot()
     .tickets.find((t) => t.threads.some((s) => s.thread === thread)) as Ticket;
 
-describe('M0 walking skeleton', () => {
+describe('walking skeleton', () => {
   test('!echo → worker reports → reply on the CLI → follow-up → done', async () => {
     const h = await start({ playbooks: [echoPlaybook], scripts: [echoWorker] });
 

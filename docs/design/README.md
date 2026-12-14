@@ -1,8 +1,8 @@
 # Fyllo: technical design
 
-Fyllo is a runtime-agnostic Node.js framework for building "super-agent" systems. A thin **router** and many isolated **workers** act on events from any system that implements the framework's interfaces. The design takes the ideas in DeepSeek's Super-agent research (the report `deepseek-superagent-report.md`, kept outside this repo in `~/work/superagent-research/`) and generalizes them into a library. Applications are built on top of it.
+Fyllo is a runtime-agnostic Node.js framework for building "super-agent" systems. A thin **router** and many isolated **workers** act on events from any system that implements the framework's interfaces. The design takes the ideas in DeepSeek's Super-agent research ([the original article](https://mp.weixin.qq.com/s/zoS7GlReWPhfCjENGxXCdg), in Chinese) and generalizes them into a library. Applications are built on top of it.
 
-**Status:** the design for v0.1.0 (2026-12-12): the core models of draft v0.3, and nothing more. The version number is no longer bumped; git history records changes. Each **Decision** in these docs is a proposal; **Open** marks a question that is still unresolved.
+**Status:** the design of Fyllo's core models, and nothing more. Git history records changes. **Open** marks a question that is still unresolved.
 
 ## Read in order
 
@@ -10,7 +10,7 @@ Each document uses only concepts from the ones before it.
 
 | # | Document | Contents |
 |---|---|---|
-| 00 | [Overview](00-overview.md) | Goals, non-goals, principles, v1 scope, architecture at a glance |
+| 00 | [Overview](00-overview.md) | Goals, principles, example scenarios, architecture at a glance |
 | 01 | [Domain model](01-domain-model.md) | Concepts, the rules each one keeps, state machines |
 | 02 | [SPI](02-spi.md) | The interfaces applications implement, and package layout |
 | 03 | [Playbooks](03-playbooks.md) | How applications define work: matching, stages, evidence, approvals, hooks |
@@ -18,8 +18,8 @@ Each document uses only concepts from the ones before it.
 | 05 | [Safety](05-safety.md) | Authority, action risk levels, approvals, credentials, isolation, budgets |
 | 06 | [Scenario: bug fix](06-scenario-bugfix.md) | GitHub issue → reproduce → fix → PR |
 | 07 | [Scenario: incident](07-scenario-incident.md) | Monitoring alert → investigate → remediate → incident log |
-| 08 | [Roadmap](08-roadmap.md) | Milestones, testing strategy, open questions, mapping to DeepSeek's code |
+| 08 | [Testing](08-testing.md) | How Fyllo itself is tested: test levels, fakes, live checks |
 
 ## Naming
 
-The framework is called **Fyllo**. Packages are published under the `@fyllo-agent/*` scope (`@fyllo-agent/core`, `@fyllo-agent/testing`, adapters as `@fyllo-agent/<kind>-<name>`); see [02](02-spi.md#packages). The name is invented and has no meaning of its own. How to pronounce it is not decided yet.
+The framework is called **Fyllo**. Packages are published under the `@fyllo-agent/*` scope (`@fyllo-agent/core`, `@fyllo-agent/testing`, adapters as `@fyllo-agent/<kind>-<name>`); see [02](02-spi.md#packages). The name is invented and has no meaning of its own.

@@ -2,7 +2,7 @@
 
 Fyllo is a Node.js / TypeScript framework for building "super-agent" systems: a thin router and many isolated workers that act on events from GitHub, monitoring, chat and any other system that implements a `Source`. Applications provide Sources, Tools, Workspaces, Playbooks and a runtime adapter; Fyllo owns intake, routing, ticket lifecycle, approvals, durability and recovery.
 
-**Status:** working toward v0.1.0: the core models of the design, and nothing more. See [docs/design/08-roadmap.md](docs/design/08-roadmap.md).
+Fyllo is pronounced FEE-loh (/ˈfiːloʊ/).
 
 ## Using Fyllo
 

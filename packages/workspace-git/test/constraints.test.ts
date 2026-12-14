@@ -1,4 +1,4 @@
-// Constraint (design 05, "Credentials"; 08, M3): a workspace holds no secrets. The repository's
+// Constraint (design 05, "Credentials"): a workspace holds no secrets. The repository's
 // credentials and the application's secrets are used host-side only: not in the environment of
 // the worker's commands, not in the checkout's git config, not in any file under the workspace
 // root, also after a push. A leak would show in the tool results as [REDACTED] (the framework

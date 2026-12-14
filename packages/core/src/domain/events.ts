@@ -32,7 +32,7 @@ export interface DispositionRecord extends Disposition {
   at: Date;
 }
 
-/** Emitted after commit and given to Observers. M0 subset of the design's events. */
+/** Emitted after commit and given to Observers. A subset of the design's events. */
 export type DomainEvent =
   | { type: 'trigger.disposed'; trigger: TriggerId; disposition: Disposition }
   | { type: 'ticket.created' | 'ticket.ended'; ticket: TicketInfo }

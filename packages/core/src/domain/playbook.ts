@@ -37,7 +37,7 @@ export interface CommunicationPolicy {
 
 /**
  * An application-defined kind of work. A subset of the design: correlation,
- * `endOn`, limits, hooks, spawning and approvals come in later milestones.
+ * `endOn`, limits, hooks, spawning and approvals are not built yet.
  */
 export interface Playbook {
   id: string;
