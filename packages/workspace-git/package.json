@@ -3,6 +3,11 @@
   "version": "0.0.1-beta",
   "description": "Fyllo WorkspaceProvider: a git checkout per ticket, cloned from a host-side mirror, with file and command tools.",
   "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Fioooooooo/fyllo-agent.git",
+    "directory": "packages/workspace-git"
+  },
   "type": "module",
   "sideEffects": false,
   "exports": {
