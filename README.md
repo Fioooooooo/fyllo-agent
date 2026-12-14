@@ -39,6 +39,7 @@ pnpm check        # typecheck + lint + tests
 pnpm test         # tests only (Vitest); no build needed
 pnpm build        # emit packages/*/dist with TypeScript project references
 pnpm format       # apply Biome formatting and safe lint fixes
+pnpm set-version 0.0.2   # set one version in every package
 ```
 
 Tests import workspace packages from source (`vitest.config.ts` aliases `@fyllo-agent/*` to `packages/*/src`), so they run without a build.

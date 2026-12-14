@@ -1,6 +1,6 @@
 {
   "name": "@fyllo-agent/core",
-  "version": "0.0.0",
+  "version": "0.0.1-beta",
   "description": "Fyllo engine, domain model and SPI. No runtime dependencies.",
   "license": "UNLICENSED",
   "type": "module",

@@ -14,7 +14,8 @@
     "test:watch": "vitest",
     "lint": "biome check .",
     "format": "biome check --write .",
-    "check": "pnpm typecheck && pnpm lint && pnpm test"
+    "check": "pnpm typecheck && pnpm lint && pnpm test",
+    "set-version": "node scripts/set-version.mjs"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.6.9",

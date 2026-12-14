@@ -1,6 +1,6 @@
 {
   "name": "@fyllo-agent/source-github",
-  "version": "0.0.0",
+  "version": "0.0.1-beta",
   "description": "Fyllo Source for GitHub issues: reconcile polling, webhook nudges, comments. No SDK.",
   "license": "UNLICENSED",
   "type": "module",

@@ -1,6 +1,6 @@
 {
   "name": "@fyllo-agent/store-sqlite",
-  "version": "0.0.0",
+  "version": "0.0.1-beta",
   "description": "Fyllo Store on node:sqlite, for one machine.",
   "license": "UNLICENSED",
   "type": "module",

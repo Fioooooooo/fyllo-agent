@@ -1,6 +1,6 @@
 {
   "name": "@fyllo-agent/testing",
-  "version": "0.0.0",
+  "version": "0.0.1-beta",
   "description": "In-memory store, fake runtime, scripted sources and scenario harness for Fyllo.",
   "license": "UNLICENSED",
   "type": "module",
