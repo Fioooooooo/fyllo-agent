@@ -428,17 +428,49 @@ export function gitWorkspace(options: GitWorkspaceOptions): GitWorkspace {
     return statuses;
   }
 
+  // Probe the whole batch before recording any loss. A failed probe proves nothing.
+  async function reconcile(ticket: Ticket, record: TicketRecord, names: string[], ctx: Context) {
+    const statuses = await inspect(record, names, ctx);
+    const missing: LossRecord['repositories'] = [];
+    let changed = false;
+    for (const [name, status] of statuses) {
+      const entry = record.checkouts[name];
+      if (!Object.hasOwn(record.checkouts, name) || !entry) continue;
+      if (status === 'present' && entry.state !== 'ready') {
+        if (entry.state === 'acquiring') entry.acquiredAt = new Date().toISOString();
+        entry.state = 'ready';
+        changed = true;
+      } else if (status === 'missing' && entry.state === 'ready') {
+        const tip = await commitOf(mirrorPath(entry.url), `refs/heads/${record.branch}`);
+        missing.push({ name, lastKnownCommit: tip ?? entry.startCommit });
+        entry.state = 'lost';
+        changed = true;
+      }
+    }
+    if (missing.length) record.losses.push({ at: new Date().toISOString(), repositories: missing });
+    if (changed) await save(ticket, record);
+    return statuses;
+  }
+
   const allowed = Object.entries(repositories).map(
     ([name, repo]) => `- ${name}: ${repo.about ?? repo.url}`,
   );
   function report(record: TicketRecord, statuses: Map<string, Status>) {
-    const lines: string[] = [];
+    const lines = record.losses.flatMap((loss) =>
+      loss.repositories.map(
+        ({ name, lastKnownCommit }) =>
+          `\`${name}/\` was not found at ${loss.at}. Last known commit: \`${lastKnownCommit.slice(0, 7)}\`. If you moved the directory, check the new location for unpushed changes.`,
+      ),
+    );
+
     for (const [name, status] of statuses) {
       const entry = record.checkouts[name];
       if (entry)
         lines.push(
           `${name}/: ${status}, state: ${entry.state}, branch: ${record.branch}, start: ${entry.startCommit}`,
         );
+      if (status === 'present' && entry?.state === 'ready')
+        lines.push(`\`${name}/\` is ready. This checkout started at \`${entry.startCommit}\`.`);
       if (status === 'foreign')
         lines.push(
           `\`${name}/\` exists but is not this Ticket's checkout (its ownership marker is missing or different). Nothing in it was changed. Pushing from it is refused. Move it aside and call workspace_acquire to check the repository out again, or ask a person to inspect it.`,
@@ -489,7 +521,7 @@ export function gitWorkspace(options: GitWorkspaceOptions): GitWorkspace {
     return lock(`ticket:${ticket.shortName}`, async () => {
       const name = repositoryName(requested);
       const record = await load(ticket);
-      const statuses = await inspect(record, [name], ctx);
+      const statuses = await reconcile(ticket, record, [name], ctx);
       const status = statuses.get(name);
       const result = status === 'missing' ? await acquire(ticket, record, name, ctx) : status;
       if (result === 'foreign')
@@ -529,9 +561,13 @@ export function gitWorkspace(options: GitWorkspaceOptions): GitWorkspace {
     prepare(ticket, ctx) {
       return lock(`ticket:${ticket.shortName}`, async () => {
         const record = await load(ticket);
-        const statuses = await inspect(record, Object.keys(record.checkouts), ctx);
+        const statuses = await reconcile(ticket, record, Object.keys(record.checkouts), ctx);
+        for (const [name, status] of statuses) {
+          if (status === 'missing') statuses.set(name, await acquire(ticket, record, name, ctx));
+        }
         for (const name of eager) {
-          const status = statuses.get(name) ?? (await verify(name, undefined, ctx));
+          if (statuses.has(name)) continue;
+          const status = await verify(name, undefined, ctx);
           statuses.set(
             name,
             status === 'missing' ? await acquire(ticket, record, name, ctx) : status,
@@ -548,7 +584,7 @@ export function gitWorkspace(options: GitWorkspaceOptions): GitWorkspace {
     push(ticket, { repository, sandbox, signal }) {
       return lock(`ticket:${ticket.shortName}`, async () => {
         const record = await load(ticket);
-        const statuses = await inspect(record, [repository], { sandbox, signal });
+        const statuses = await reconcile(ticket, record, [repository], { sandbox, signal });
         const made = info(record, repository);
         if (made?.state !== 'ready' || statuses.get(repository) !== 'present') {
           throw new GitPushError(

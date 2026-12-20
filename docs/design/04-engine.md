@@ -286,3 +286,7 @@ Attention items go to the panel and, optionally, an ops channel.
   - Human interventions (stop, retry, takeover) per ticket
   - Cost per completed ticket, by playbook
   - Time from Trigger to the first useful result
+
+### Preparing a Workspace again
+
+Acceptance prepares the Workspace and each Assignment launch prepares it again. After a host restart, a mid-turn Worker relaunches immediately, an idle one on its next Input. A transient runtime failure relaunches after a delay. A reply delivered to an existing blocked Assignment does not relaunch it or run prepare.

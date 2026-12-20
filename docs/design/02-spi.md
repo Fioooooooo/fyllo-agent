@@ -643,3 +643,11 @@ function withSandbox(backend, workspace, { kind }): WorkspaceProvider {
 - **No state of its own.** `withSandbox` keeps nothing between calls.
 - **Concurrency:** the engine runs `prepare` and `release` effects for one Ticket on the same order key, one at a time. Backends and Workspaces must still be idempotent.
 
+
+## Checkout recovery
+
+Each prepare verifies every recorded checkout. Acquire and push verify the named checkout. A matching acquisition marker identifies the checkout; a missing marker triggers a filesystem probe. Errors propagate without recording a loss. An existing directory with a missing, malformed or different marker is left alone. Move it aside before calling `workspace_acquire`. A push from it is refused.
+
+A verified absence changes `ready` to `lost`. The host saves one loss entry per batch before any fetch, with the last pushed commit or the checkout's starting commit. Prepare and acquire rebuild missing checkouts from the pushed branch or original base, using a new acquisition ID. An original directory returned before a new intent is saved is reused, edits intact. An interrupted `acquiring` operation reuses its intent; if the marker is already in place the checkout becomes ready without another move.
+
+The prompt and `workspace_repositories` show historical losses separately from current availability. A loss means the directory was absent, not that edits were destroyed or a rebuild succeeded. Unpushed work cannot be reconstructed from the mirror.
