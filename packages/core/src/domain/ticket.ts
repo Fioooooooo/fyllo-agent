@@ -1,4 +1,5 @@
 import type { Actor, ChannelAddress, SourceId, ThreadRef, TicketId, TriggerId } from './common.js';
+import type { EndOutcome } from './playbook.js';
 import type { ToolCallEntry } from './tool-call.js';
 import type { Subscription } from './trigger.js';
 
@@ -16,7 +17,7 @@ export interface Mandate {
 
 export type TicketStatus = 'open' | 'ended';
 
-export type TicketOutcome = 'done' | 'dropped' | 'stopped' | 'failed' | 'closed';
+export type TicketOutcome = EndOutcome | 'stopped' | 'failed';
 
 export type AssignmentStatus = 'pending' | 'running' | 'ended';
 
@@ -42,6 +43,8 @@ export interface Assignment {
   waitsForInput?: true;
   /** Initialization context sent in the assignment card after a restart or retry. */
   recovery?: string;
+  /** The first Input of a resumed Ticket, included in this Assignment's card. */
+  resumeInput?: string;
   endReason?: AssignmentEndReason;
   /** Which Worker limit stopped the session. */
   limit?: 'maxTurns' | 'stallMs';

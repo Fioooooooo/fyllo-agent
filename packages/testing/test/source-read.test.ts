@@ -103,3 +103,45 @@ describe('reading through a Source', () => {
     expect(reads).toEqual([{ ref: 'main', page: { limit: 16 } }]);
   });
 });
+
+test('following grants Source reads only until unfollow, even within one turn', async () => {
+  const reads: { ref: string; page: PageRequest }[] = [];
+  const read = { name: 'read', args: { resource: 'source/cli/main' } };
+  const args = { thread: 'cli:main' };
+  const { model } = await runLoop(
+    [
+      {
+        toolCalls: [
+          read,
+          { name: 'follow_thread', args },
+          read,
+          { name: 'unfollow_thread', args },
+          read,
+        ],
+      },
+      { text: 'Finished.' },
+    ],
+    {
+      playbook: triage,
+      say: '#issue !triage this',
+      source: (cli) => ({
+        ...readable(reads)(cli),
+        start: (ctx) =>
+          cli.start({
+            ...ctx,
+            receive: (t) => ctx.receive({ ...t, links: ['cli:main'] }),
+          }),
+      }),
+    },
+  );
+  expect(
+    toolResults(model.requests[1]?.messages)
+      .filter((r) => r.tool === 'read')
+      .map((r) => JSON.parse(r.text)),
+  ).toMatchObject([
+    { error: 'not_found' },
+    { text: expect.stringContaining('conversation now') },
+    { error: 'not_found' },
+  ]);
+  expect(reads.map((r) => r.ref)).toEqual(['main']);
+});

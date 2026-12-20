@@ -51,6 +51,8 @@ export function chatSource(
 }
 ```
 
+Use `threads` for conversations the event belongs to, and `links` for related conversations. For example, `threads: ['chat:issue']` and `links: ['chat:review']` deliver this event only on the issue. A Worker can call [`follow_thread`](reference/core/worker.md#protocol-tools) with `{ thread: 'chat:review' }` to receive future review events. This does not start a new poller: your Source must emit those events through `ctx.receive`. Only link Threads of this Source that the Worker may read, including their history and Source resources. Do not turn arbitrary references in untrusted message text into links.
+
 The subscription should acknowledge delivery only after the handler resolves. Both `accepted` and `duplicate` mean the Source can acknowledge the event. Neither says a Ticket started. For polling, save the next cursor with `ctx.state.set` only after all events up to it have been received. Restore it with `ctx.state.get` on restart.
 
 ## Wire it into the engine

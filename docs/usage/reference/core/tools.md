@@ -2,7 +2,7 @@
 
 [Core reference](../core.md) · `@fyllo-agent/core`
 
-For built-in `report`, `ack`, `handback` and `read`, see [Worker protocol](worker.md).
+For built-in `report`, `ack`, `handback`, `read`, `follow_thread` and `unfollow_thread`, see [Worker protocol](worker.md).
 
 ## Host tools
 

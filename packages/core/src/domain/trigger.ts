@@ -8,6 +8,8 @@ export interface TriggerInput {
   kind: string;
   /** The Threads this Trigger belongs to. The first one is primary. */
   threads: ThreadRef[];
+  /** Other Threads this event references for context, not delivery. */
+  links?: ThreadRef[];
   actor: Actor;
   /** Did the event address the agent? */
   addressed: 'mention' | 'direct' | null;

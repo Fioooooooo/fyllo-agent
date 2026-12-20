@@ -295,6 +295,13 @@ describe('read through a Source', () => {
     expect(reads).toEqual([]);
   });
 
+  test('a Source cannot borrow a subscription to another Source', async () => {
+    const { source, reads } = readableSource(() => textPage('x'));
+    const scope = sourceScope({ ...source, threadOf: () => 'mail:general' }, ['mail:general']);
+    expect(await readSource(scope, 'source/chat/general')).toMatchObject({ error: 'not_found' });
+    expect(reads).toEqual([]);
+  });
+
   test('null from the Source is not found; a malformed resource is invalid', async () => {
     const { source } = readableSource(() => null);
     const scope = sourceScope(source);

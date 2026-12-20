@@ -248,7 +248,7 @@ Notes:
 - Start on the label event, not on `issue.opened`. GitHub records an `issue.labeled` event also for labels chosen when the issue is created (from the web form and from the API), so `issue.labeled` alone covers new and relabelled issues, each exactly once. Matching `issue.opened` with `data.labels` as well would count every new labelled issue twice.
 - A labelled issue is `start`: with `mode: 'observe'` and a listed human who didn't address the agent (`inferred`), it becomes a `would_accept` decision. An explicit admission bypasses `observe` only when there is a single `start`.
 - A comment that mentions the agent is a `candidate`: the router decides. Its disposition shows `routing` until the decision arrives.
-- `pr_open → done` is reported by the worker for now. A later version ends the ticket when the pull request is merged (`endOn`).
+- `pr_open → done` is reported by the worker for now. The GitHub Source does not emit PR merge Triggers, so [`endOn`](writing-a-playbook.md#ending-and-resuming-a-ticket) cannot detect a merge here.
 - `workspace: 'git'` and the two [GitHub tools](#the-github-tools) let the worker change the code and open the pull request. The playbook needs the wrapped Git provider in `workspaces` and `github.tools({ workspace })` in `tools`, as in step 2.
 
 ## Testing without GitHub

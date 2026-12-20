@@ -1,6 +1,6 @@
 import { parseReportInput, reportInputSchema } from '../core/report-input.js';
 import type { Reply } from '../core/state.js';
-import type { TriggerId } from '../domain/common.js';
+import type { ThreadRef, TriggerId } from '../domain/common.js';
 import type { ReportInput } from '../domain/ticket.js';
 import type { ToolBinding } from '../spi/runtime.js';
 
@@ -11,7 +11,7 @@ export function reportTool(
   return {
     name: 'report',
     description:
-      'Report state, request a stage transition, attach evidence, post a message for people or ask one question. The only way to change your ticket.',
+      'Report state, request a stage transition, attach evidence, post a message for people or ask one question.',
     inputSchema: reportInputSchema,
     async invoke(args) {
       const parsed = parseReportInput(args);
@@ -112,4 +112,40 @@ function triggerArgs(
   const value = a[key];
   if (typeof triggerId !== 'string' || typeof value !== 'string') return undefined;
   return { triggerId: triggerId as TriggerId, value };
+}
+
+export function subscriptionTool(
+  name: 'follow_thread' | 'unfollow_thread',
+  submit: (thread: ThreadRef) => Promise<Reply | undefined>,
+): ToolBinding {
+  return {
+    name,
+    description:
+      name === 'follow_thread'
+        ? 'Follow a linked Thread for context only, without taking ownership.'
+        : 'Stop following a context Thread. Owner Threads cannot be removed.',
+    inputSchema: {
+      type: 'object',
+      properties: { thread: { type: 'string', description: 'Full Thread ref: <source>:<key>.' } },
+      required: ['thread'],
+      additionalProperties: false,
+    },
+    async invoke(args) {
+      if (
+        !args ||
+        typeof args !== 'object' ||
+        !('thread' in args) ||
+        typeof args.thread !== 'string' ||
+        !/^[^:]+:.+$/s.test(args.thread)
+      ) {
+        return { text: `${name} refused: expected { thread: "<source>:<key>" }.` };
+      }
+      const reply = await submit(args.thread as ThreadRef);
+      if (reply?.type !== 'subscription') return { text: `${name} refused: no reply` };
+      return {
+        text: reply.ok ? `${name} accepted.` : `${name} refused: ${reply.reason}.`,
+        data: reply,
+      };
+    },
+  };
 }

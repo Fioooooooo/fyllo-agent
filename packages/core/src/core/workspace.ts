@@ -45,6 +45,7 @@ export function queueRelease(b: TransitionBuilder, ticket: Ticket, outcome: Tick
 export function workspacePrepared(b: TransitionBuilder, cmd: CommandOf<'WorkspacePrepared'>): void {
   const workspace = workspaceOf(b, cmd.ticket);
   if (!workspace) return;
+  delete workspace.released;
   workspace.id = cmd.id;
   if (cmd.cwd !== undefined) workspace.cwd = cmd.cwd;
   else delete workspace.cwd;

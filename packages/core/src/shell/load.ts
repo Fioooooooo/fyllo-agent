@@ -1,5 +1,6 @@
 import type { Command } from '../core/commands.js';
 import type { CoreConfig, State } from '../core/state.js';
+import { subscriptionTriggers } from '../core/subscription.js';
 import type { ThreadRef, TicketId, TriggerId } from '../domain/common.js';
 import type { DispositionRecord } from '../domain/events.js';
 import type { Ticket } from '../domain/ticket.js';
@@ -34,6 +35,13 @@ export async function loadState(tx: Tx, config: CoreConfig, command: Command): P
       triggers.set(existing.id, existing);
     } else {
       await addThreads(command.trigger.threads);
+      if (command.trigger.actor.kind === 'human') {
+        for (const ticket of tickets.values()) {
+          if (ticket.status !== 'ended') continue;
+          const origin = await tx.triggers.get(ticket.origin);
+          if (origin) triggers.set(origin.id, origin);
+        }
+      }
     }
   } else if (
     command.type === 'HandedBack' ||
@@ -56,6 +64,19 @@ export async function loadState(tx: Tx, config: CoreConfig, command: Command): P
     }
   } else {
     await addTicket(command.ticket);
+    if (command.type === 'ThreadFollowed' || command.type === 'ThreadUnfollowed') {
+      const thread = await tx.threads.get(command.thread);
+      if (thread) threads.set(thread.id, thread);
+      const ticket = tickets.get(command.ticket);
+      if (ticket && command.type === 'ThreadFollowed') {
+        for (const id of subscriptionTriggers(ticket)) {
+          const trigger = await tx.triggers.get(id);
+          if (trigger) triggers.set(id, trigger);
+          if (trigger?.source === ticket.mandate.source && trigger.links?.includes(command.thread))
+            break;
+        }
+      }
+    }
   }
   return { config, triggers, threads, tickets, dispositions };
 }

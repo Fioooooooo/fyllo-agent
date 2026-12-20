@@ -8,6 +8,7 @@ import { receive, routerCommand } from './receive.js';
 import { recover } from './recover.js';
 import { runtimeError } from './runtime-error.js';
 import type { Env, State, Transition } from './state.js';
+import { changeSubscription } from './subscription.js';
 import { toolCallEnded, toolCallStarted } from './tool-calls.js';
 import {
   assignmentStarted,
@@ -55,6 +56,10 @@ export function decide(state: State, command: Command, env: Env): Transition {
       break;
     case 'HandedBack':
       handedBack(b, command);
+      break;
+    case 'ThreadFollowed':
+    case 'ThreadUnfollowed':
+      changeSubscription(b, command);
       break;
     case 'WorkerAcked':
       workerAcked(b, command);

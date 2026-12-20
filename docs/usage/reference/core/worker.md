@@ -21,6 +21,8 @@ Write `prompt.team` as Markdown that starts with its own heading, for example `#
 
 The assignment card includes `note` when the Router supplied one. After a restart or retry, the first assignment card includes `recovery` (a preview of `Assignment.recovery`, capped at 2,000 characters). The note is not a separate Input.
 
+On [resume](../../writing-a-playbook.md#ending-and-resuming-a-ticket), the card still identifies the original Trigger. The new request is in `resume.input`, not a second turn. Look for related Thread refs in `trigger.links` on the card and `input.links` on subsequent Inputs.
+
 Cards and Inputs cut Trigger text longer than 2,000 characters and add a `read` pointer to the whole text (`trigger/<id>`). The card always has pointers for the ticket (`ticket/<id>`), each thread (`thread/<ref>`) and each piece of evidence (`ticket/<id>/evidence/<name>`, previewed in 200 characters). A thread whose Source implements `read` also gets a `source` pointer (`source/<sourceId>/<key>`, where `<key>` is the thread ref without `<sourceId>:`): the thread's object as the Source holds it now.
 
 ## Protocol tools
@@ -32,7 +34,13 @@ Every worker session has these tools, built into the framework. You don't regist
 | `report` | `{ state, stage?, evidence?, summary, message?, question? }` | Changes the ticket: state, stage transition, evidence, a message or question for people. See [Writing a playbook](../../writing-a-playbook.md). |
 | `ack` | `{ triggerId, text }` | Posts a short acknowledgement of a person's request on the ticket's channels, cut to `maxWords`. See below. |
 | `handback` | `{ triggerId, reason }` | Gives back an Input that isn't this ticket's work. See below. |
+| `follow_thread` | `{ thread: 'cli:review' }` | Adds a `context` Subscription to a linked Thread. Future Triggers reach this Ticket without changing its Mandate or reply channels. |
+| `unfollow_thread` | `{ thread: 'cli:review' }` | Removes a `context` Subscription, never the Ticket's `owner` Subscription. |
 | `read` | `{ resource, offset?, limit? }` | Returns what cards and Inputs only preview, as JSON. See below. |
+
+A Worker may follow only a Thread of the same Source explicitly listed in `links` on the origin Trigger or a Trigger delivered to this Ticket. A guessed ref, a cross-Source link or a link found only by reading history does not qualify. Both tools require an open Ticket. Repeating a context follow or unfollow is a no-op.
+
+Following makes the Thread history and its Source resources available to `read`. Unfollowing removes that access; Triggers already delivered to the Ticket are still readable by id. A person writing on a context Thread doesn't give this Ticket ownership: absent another owner, Gate and matching still run.
 
 `ack` rules. The worker may acknowledge:
 

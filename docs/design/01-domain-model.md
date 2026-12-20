@@ -72,7 +72,7 @@ Almost every detail of the design answers one of these questions for some case. 
 | 2 | **Grouping:** which events belong together? | The Source assigns Threads. A playbook may also **correlate** Triggers across Threads into one Ticket within a time window (alert storms). |
 | 3 | **Ownership:** new work, or part of existing work? | Subscribed Thread → delivered to that Ticket; a human Trigger on an `owner` Thread belongs to it. A worker can hand a message back. Unowned → Gate → Match → Router. |
 | 4 | **Authority:** who may start work, and how much? | Gate (allowlists per Source; system sources such as monitoring are `inferred`) + playbook mode (`off`/`observe`/`auto`) + action risk levels and approvals ([05](05-safety.md)). |
-| 5 | **Lifecycle:** when is work done; what can wake it? | Terminal stage, a playbook end rule (e.g. PR merged), `dropped`, or a stop. An ended Ticket resumes on a human message on its Threads if its Mandate still holds. Bots and systems never resume it. |
+| 5 | **Lifecycle:** when is work done; what can wake it? | Terminal stage, a playbook end rule (e.g. PR merged), `dropped`, or a stop. An ended Ticket can resume on a human message on an `owner` Thread if its Mandate still holds. Bots and systems never resume it. |
 | 6 | **Durability:** crash between deciding and doing? | Decision and effects commit in one transaction. Effects run after commit and retry. Recovery notes on restart. |
 | 7 | **Concurrency:** what runs in parallel, what in order? | One routing decision per Thread at a time. Worker slots with priority lanes. Per-Ticket-per-Channel message order. |
 | 8 | **Communication:** when do we talk to people, and where? | Acknowledgement (if the playbook wants one), result, question, approval request, failure. Always in the originating conversation. Length limits enforced in code. |
@@ -88,7 +88,7 @@ Almost every detail of the design answers one of these questions for some case. 
 stateDiagram-v2
   [*] --> open: accept
   open --> ended: terminal stage / end rule / dropped / stopped / failed (give up)
-  ended --> open: human message on its thread (Mandate revalidated, not stopped)
+  ended --> open: human message on owner Thread (Mandate revalidated, not stopped)
   ended --> [*]
 ```
 

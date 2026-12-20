@@ -57,6 +57,8 @@ describe('a ticket with a workspace', () => {
       'ack',
       'handback',
       'read',
+      'follow_thread',
+      'unfollow_thread',
       'workspace_read_file',
       'workspace_write_file',
     ]);
@@ -206,6 +208,8 @@ test('a Worker sees only its Playbook, kit and Workspace tools, in order', async
     'ack',
     'handback',
     'read',
+    'follow_thread',
+    'unfollow_thread',
     'direct',
     'kit',
     'workspace_read_file',

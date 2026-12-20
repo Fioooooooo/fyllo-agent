@@ -10,6 +10,8 @@ export type Match = 'start' | 'candidate' | 'no';
 /** How inferred starts are handled. An explicit start bypasses this mode. */
 export type PlaybookMode = 'off' | 'observe' | 'auto';
 
+export type EndOutcome = 'done' | 'dropped' | 'closed';
+
 export type Priority = 'urgent' | 'normal' | 'low';
 
 export interface StageSpec {
@@ -51,7 +53,7 @@ export interface WorkerKit {
 
 /**
  * An application-defined kind of work. A subset of the design: correlation,
- * `endOn`, cost limits, hooks, spawning and approvals are not built yet.
+ * cost limits, hooks, spawning and approvals are not built yet.
  */
 export interface Playbook {
   id: string;
@@ -62,6 +64,8 @@ export interface Playbook {
 
   /** Pure and fast: inspect `trigger.kind`, `trigger.data` and the admission. */
   match(trigger: Trigger, admission: Admission): Match;
+  /** End a subscribed Ticket instead of waking it. A matching event never resumes it. */
+  endOn?(trigger: Trigger, ticket: TicketInfo): EndOutcome | null;
   mode: PlaybookMode;
   priority: Priority;
   /** Per Ticket: worker turns across Assignments; silence during one turn. */
@@ -71,7 +75,7 @@ export interface Playbook {
   instructions: string;
   /**
    * Host tools by definition or by name in `createFramework({ tools })`. The
-   * protocol tools (`report`, `ack`, `handback`, `read`) are always there; don't list them.
+   * protocol tools (`report`, `ack`, `handback`, `read`, `follow_thread`, `unfollow_thread`) are always there; don't list them.
    */
   tools?: (string | ToolDefinition)[];
   /** Text and tools composed into this Playbook's Workers, in order. */

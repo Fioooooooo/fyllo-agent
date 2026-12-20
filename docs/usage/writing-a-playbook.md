@@ -2,7 +2,7 @@
 
 A playbook defines one kind of work: what starts it, what the worker is told, and the milestones (stages) the work must pass. The engine checks stage transitions, evidence names and tool permissions in code. Use `instructions` to explain how the Worker should do the work.
 
-> **Status:** this page covers the fields available today. Correlation, `endOn`, approvals, spending budgets, hooks and child tickets are not built yet.
+> **Status:** this page covers the fields available today. Correlation, approvals, spending budgets, hooks and child tickets are not built yet.
 
 ## A complete example
 
@@ -74,6 +74,30 @@ The framework combines the results of all playbooks:
 A message from a person on a thread that an open ticket owns (the thread the ticket started on) belongs to that ticket and skips matching. If it is really a new request, the worker hands it back with `handback`, and then it goes through matching like any other message.
 
 Routing uses the configured runtime automatically. The Router can `ignore` or `accept` with a Playbook from the candidate list. It sees your `description`, not your Worker instructions: describe when the Playbook applies. Its choice goes through the same `mode` check as a deterministic `start`. See [routing and timeouts](reference/core/engine.md#routing).
+
+## Ending and resuming a Ticket
+
+Use `endOn` when a Source event settles the work without another Worker turn. The rule runs once per subscribed open Ticket on each new Trigger, including context Threads, before the Gate decides whether to start **new** work. Check structured facts supplied by the Source, not the words of a comment. For example, if your Source records a review id on the opening Trigger and on each review event:
+
+```ts
+import type { Playbook } from '@fyllo-agent/core';
+
+const endOn: Playbook['endOn'] = (trigger, ticket) => {
+  const review = ticket.data.reviewId;
+  if (typeof review !== 'string' || trigger.data?.reviewId !== review) return null;
+  if (trigger.kind === 'review.approved') return 'done';
+  if (trigger.kind === 'review.closed') return 'closed';
+  return null;
+};
+```
+
+Add `endOn` to the Playbook object. Return `null` to deliver normally, or `'done'`, `'closed'` or `'dropped'` to record the Input and end the Ticket without asking the Worker for a report. The session closes and the Workspace is destroyed after the current turn, immediately if idle.
+
+A human Trigger on an `owner` Thread can resume a Ticket less than 14 days after it ended, unless it was `stopped`. Bots, systems and context Subscriptions cannot resume it. The engine also checks `endOn` on the ended Ticket: a follow-up that would itself end the work does not revive it. An open owner takes precedence. If no owner claims the Trigger, normal routing applies.
+
+The person following up must pass the current Gate (`explicit` or `inferred`). They need not be the original requester. Fyllo then checks the **original Trigger** against the current Gate. An explicit grant cannot be downgraded, and an inferred grant requires `mode: 'auto'`. Fyllo looks up the original Playbook by id and replays matching at the original strength. A direct start must still be the sole `start`; a Router choice can also qualify by remaining on the candidate list.
+
+Resume keeps the Ticket id, Mandate, Subscriptions, evidence and turn count. It keeps the stage unless terminal or missing, in which case it uses `initialStage`. The engine emits `ticket.resumed` and creates a new Assignment without repeating the acceptance acknowledgement. Unless `maxTurns` is exhausted, it prepares the Workspace and launches a fresh session with the follow-up in the [assignment card](reference/core/worker.md#prompt-assembly).
 
 ## Mode
 

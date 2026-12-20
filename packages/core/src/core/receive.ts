@@ -8,7 +8,15 @@ import type { Trigger } from '../domain/trigger.js';
 import type { TransitionBuilder } from './builder.js';
 import type { CommandOf } from './commands.js';
 import { titleFrom, truncateWords } from './text.js';
-import { addAssignment, deliverInput, queueLaunch, wakeIfWaiting } from './worker.js';
+import {
+  addAssignment,
+  closeSession,
+  deliverInput,
+  endAssignment,
+  endTicket,
+  queueLaunch,
+  wakeIfWaiting,
+} from './worker.js';
 import { queuePrepare } from './workspace.js';
 
 /**
@@ -32,24 +40,24 @@ export function receive(
 
   // 2. Fan-out to live subscribers. A human Trigger on an owner Thread belongs to that Ticket.
   const disposition: Disposition = { deliveredTo: [] };
-  const owners = new Set<TicketId>();
+  const ended = new Set<Ticket>();
   for (const ref of trigger.threads) {
     for (const sub of b.thread(ref).subscriptions) {
-      const ticket = b.peekTicket(sub.ticket);
-      if (ticket?.status !== 'open') continue;
+      const ticket = b.state.tickets.get(sub.ticket);
+      if (!ticket) continue;
+      const owner = sub.kind === 'owner' && trigger.actor.kind === 'human';
+      if (ticket.status === 'ended') {
+        if (owner) ended.add(ticket);
+        continue;
+      }
+      if (owner) disposition.ownedBy ??= ticket.id;
       if (!disposition.deliveredTo.includes(ticket.id)) {
         deliverTrigger(b, ticket.id, trigger);
         disposition.deliveredTo.push(ticket.id);
       }
-      if (sub.kind === 'owner') owners.add(ticket.id);
     }
   }
-  const owner = trigger.actor.kind === 'human' ? [...owners][0] : undefined;
-  if (owner) {
-    disposition.ownedBy = owner;
-  } else {
-    admitAndRoute(b, trigger, disposition);
-  }
+  if (!disposition.ownedBy) admitAndRoute(b, trigger, disposition, ended);
   dispose(b, trigger, disposition);
 }
 
@@ -61,6 +69,7 @@ export function admitAndRoute(
   b: TransitionBuilder,
   trigger: Trigger,
   disposition: Disposition,
+  ended?: ReadonlySet<Ticket>,
 ): void {
   // 3. Gate.
   const admission = b.state.config.gate.admit(trigger, {
@@ -72,7 +81,22 @@ export function admitAndRoute(
     return;
   }
 
-  // 4. Match.
+  // A follow-up needs its own admission before we recheck the original grant.
+  for (const ticket of ended ?? []) {
+    if (!resume(b, ticket, trigger)) continue;
+    disposition.ownedBy = ticket.id;
+    disposition.deliveredTo.push(ticket.id);
+    return;
+  }
+
+  const { start, candidates } = matchPlaybooks(b, trigger, admission);
+  if (start) startTicket(b, trigger, admission, start, disposition);
+  else if (candidates) queueForRouter(b, trigger, candidates, disposition);
+  else decideIgnore(b, trigger, disposition, 'no playbook matched');
+}
+
+/** The same selection rules apply on entry and when rechecking a Mandate. */
+function matchPlaybooks(b: TransitionBuilder, trigger: Trigger, admission: Admission) {
   const playbooks = [...b.state.config.playbooks.values()];
   const starts: Playbook[] = [];
   const candidates: Playbook[] = [];
@@ -81,21 +105,67 @@ export function admitAndRoute(
     if (match === 'start') starts.push(playbook);
     else if (match === 'candidate') candidates.push(playbook);
   }
-
-  // 5. Route.
-  if (starts.length === 1) {
-    startTicket(b, trigger, admission, starts[0] as Playbook, disposition);
-  } else if (starts.length > 1 || candidates.length > 0) {
-    queueForRouter(b, trigger, [...starts, ...candidates], disposition);
-  } else if (admission.strength === 'explicit' && trigger.addressed) {
-    queueForRouter(b, trigger, playbooks, disposition);
-  } else {
-    decideIgnore(b, trigger, disposition, 'no playbook matched');
-  }
+  if (starts.length === 1) return { start: starts[0] };
+  if (starts.length || candidates.length) return { candidates: [...starts, ...candidates] };
+  if (admission.strength === 'explicit' && trigger.addressed) return { candidates: playbooks };
+  return {};
 }
 
-function deliverTrigger(b: TransitionBuilder, ticketId: TicketId, trigger: Trigger): void {
-  const ticket = b.ticket(ticketId) as Ticket;
+const RESUME_WINDOW_MS = 14 * 24 * 60 * 60 * 1000;
+
+/** The follow-up may wake work but never changes the original grant. */
+function resume(b: TransitionBuilder, ended: Ticket, trigger: Trigger): boolean {
+  if (
+    !ended.endedAt ||
+    ended.outcome === 'stopped' ||
+    b.env.now.getTime() - ended.endedAt.getTime() >= RESUME_WINDOW_MS
+  )
+    return false;
+  const { mandate } = ended;
+  const playbook = b.state.config.playbooks.get(mandate.playbook);
+  const origin = b.state.triggers.get(ended.origin);
+  if (!playbook || !origin || playbook.endOn?.(trigger, ticketInfo(ended))) return false;
+  const admission = b.state.config.gate.admit(origin, { threadHasLiveTicket: false });
+  if (
+    admission.strength === 'none' ||
+    (mandate.strength === 'explicit' && admission.strength !== 'explicit') ||
+    (mandate.strength === 'inferred' && playbook.mode !== 'auto')
+  )
+    return false;
+  const { start, candidates } = matchPlaybooks(b, origin, {
+    ...admission,
+    strength: mandate.strength,
+  });
+  if (start !== playbook && !(mandate.matchedBy === 'router' && candidates?.includes(playbook)))
+    return false;
+
+  const ticket = b.ticket(ended.id) as Ticket;
+  const old = ticket.assignments.at(-1);
+  // The previous turn may still be finishing. Its close precedes any new session effects.
+  if (old?.inTurn) closeSession(b, ticket, old);
+  ticket.status = 'open';
+  delete ticket.outcome;
+  delete ticket.endedAt;
+  const stage = playbook.stages[ticket.stage];
+  if (!stage || stage.terminal) ticket.stage = playbook.initialStage;
+  const input = appendInput(b, ticket, trigger);
+  const assignment = addAssignment(b, ticket);
+  assignment.resumeInput = input.id;
+  const max = playbook.limits?.maxTurns;
+  if (max !== undefined && (ticket.turns ?? 0) >= max) {
+    assignment.limit = 'maxTurns';
+    endAssignment(assignment, 'limit_exceeded', b.env.now);
+  } else {
+    if (playbook.workspace) ticket.workspace = { kind: playbook.workspace };
+    else delete ticket.workspace;
+    queuePrepare(b, ticket);
+    queueLaunch(b, ticket, assignment);
+  }
+  b.event({ type: 'ticket.resumed', ticket: ticketInfo(ticket) });
+  return true;
+}
+
+function appendInput(b: TransitionBuilder, ticket: Ticket, trigger: Trigger): Input {
   const input: Input = {
     id: b.env.newId(),
     kind: 'trigger',
@@ -106,6 +176,18 @@ function deliverTrigger(b: TransitionBuilder, ticketId: TicketId, trigger: Trigg
     consumed: false,
   };
   ticket.inputs.push(input);
+  return input;
+}
+
+function deliverTrigger(b: TransitionBuilder, ticketId: TicketId, trigger: Trigger): void {
+  const ticket = b.ticket(ticketId) as Ticket;
+  const input = appendInput(b, ticket, trigger);
+  const playbook = b.state.config.playbooks.get(ticket.mandate.playbook);
+  const outcome = playbook?.endOn?.(trigger, ticketInfo(ticket));
+  if (outcome) {
+    endTicket(b, ticket, outcome);
+    return;
+  }
   wakeIfWaiting(b, ticket);
   const running = ticket.assignments.find((a) => a.status === 'running');
   // Inputs for a pending Assignment are delivered when it starts.

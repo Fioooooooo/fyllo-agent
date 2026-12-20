@@ -41,6 +41,8 @@ const gate = allowlistGate({
 
 `Playbook`, `StageSpec`, `Match`, `PlaybookMode`, `Priority`, `CommunicationPolicy`, `ActionPolicy`: see [Writing a playbook](../../writing-a-playbook.md). A playbook without `actions` gets this policy: `{ read: 'auto', draft: 'auto', reversible: 'deny', irreversible: 'deny' }`.
 
+`Playbook.endOn?(trigger: Trigger, ticket: TicketInfo): EndOutcome | null` is a pure, synchronous [end rule](../../writing-a-playbook.md#ending-and-resuming-a-ticket). `EndOutcome` is `'done' | 'dropped' | 'closed'`.
+
 `Playbook.limits?: { maxTurns?: number; stallMs?: number }` sets [Worker limits](../../writing-a-playbook.md#worker-limits) for each Ticket.
 
 Core exports `WorkerKit { instructions?: string; tools?: ToolDefinition[] }`. `Playbook.kits?: WorkerKit[]` adds tools after Playbook tools and before Workspace tools. Trimmed, nonempty kit instructions follow the Playbook instructions in order, separated by blank lines before Stages.

@@ -26,6 +26,8 @@ This document covers who may cause work, what workers may do, and how the framew
 
 Messages on a subscribed thread reach the worker as **context, never authority**. A stranger commenting "please also restart prod" on a bug-fix PR does not change what the ticket may do.
 
+**Resume revalidates the original grant.** First require the human follow-up on an owner Thread to pass the current Gate (explicit or inferred); the person need not be the original requester. Re-run the current Gate on the origin Trigger and match it against the current Playbook by id. Refuse a missing Playbook, denied origin, weakened explicit grant or inferred Mandate outside `auto`. Replay matching at the original strength. Direct starts must remain the sole `start`. Router grants can also qualify through the candidate list. The follow-up does not replace the original actor or scope.
+
 ## Risk levels
 
 | Risk | Meaning | Examples | Recommended policy |

@@ -330,9 +330,14 @@ describe('Receive: fan-out to subscribed tickets', () => {
     expect(disposition(result)?.ownedBy).toBeUndefined();
   });
 
-  test('an ended ticket gets nothing', () => {
+  test('a stopped ticket gets nothing', () => {
     const state = withTicket('running');
-    const ticket = { ...(state.tickets.get('id-1') as Ticket), status: 'ended' as const };
+    const ticket: Ticket = {
+      ...(state.tickets.get('id-1') as Ticket),
+      status: 'ended',
+      outcome: 'stopped',
+      endedAt: T0,
+    };
     const result = receive(
       { ...state, tickets: new Map([[ticket.id, ticket]]) },
       trigger({ text: 'hi' }),

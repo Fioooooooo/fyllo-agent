@@ -167,7 +167,8 @@ export async function resolveSourceRead(
   const source = scope.sources.get(id);
   if (!source?.read || !source.threadOf) return notFoundPage(resource);
   const thread = source.threadOf(ref);
-  if (!thread || !(await scope.threads()).includes(thread)) return notFoundPage(resource);
+  if (!thread?.startsWith(`${id}:`) || !(await scope.threads()).includes(thread))
+    return notFoundPage(resource);
 
   const page: PageRequest = {};
   if (request.offset !== undefined) page.offset = request.offset;

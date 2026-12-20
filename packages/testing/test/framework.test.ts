@@ -26,7 +26,14 @@ describe('createFramework', () => {
     expect(spec.system[1]?.text).toContain('Echo the text.');
     expect((await spec.context()).map((s) => s.name)).toEqual(['stage', 'policy']);
     expect((await spec.context())[0]?.text).toContain('# Current stage: received');
-    expect(spec.tools.map((t) => t.name)).toEqual(['report', 'ack', 'handback', 'read']);
+    expect(spec.tools.map((t) => t.name)).toEqual([
+      'report',
+      'ack',
+      'handback',
+      'read',
+      'follow_thread',
+      'unfollow_thread',
+    ]);
     expect(await spec.guard({ session: spec.key, tool: 'report', args: {} })).toEqual({
       allow: true,
     });

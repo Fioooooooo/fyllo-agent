@@ -137,6 +137,10 @@ Start every proactive playbook in `observe`. Switch to `auto` after reviewing th
 
 If `correlate` is set and an open ticket of the same playbook has the same key and was started within `windowMs`, a new matching Trigger is **attached** to that ticket, which subscribes to the Trigger's thread, instead of starting a new one. This handles alert storms: 30 alerts for one service become one incident.
 
+## End rules
+
+`endOn(trigger, ticket)` is pure and synchronous. Evaluate it on a new Input from any subscribed Thread, including `context`, not the Trigger that created the Ticket. Return `null` for normal delivery or an `EndOutcome` (`done`, `dropped`, `closed`) to end the Ticket without a Worker turn or stage transition. Also evaluate the rule on a proposed resume: a matching end event cannot reopen the Ticket. Check Source-defined facts that tie the event to this Ticket: one Thread may have several subscribers, and the Gate for new work does not filter Inputs.
+
 ## Stages, evidence and reports
 
 Workers change stage only through the `report` protocol tool:

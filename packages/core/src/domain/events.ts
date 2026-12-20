@@ -35,7 +35,7 @@ export interface DispositionRecord extends Disposition {
 /** Emitted after commit and given to Observers. A subset of the design's events. */
 export type DomainEvent =
   | { type: 'trigger.disposed'; trigger: TriggerId; disposition: Disposition }
-  | { type: 'ticket.created' | 'ticket.ended'; ticket: TicketInfo }
+  | { type: 'ticket.created' | 'ticket.ended' | 'ticket.resumed'; ticket: TicketInfo }
   | { type: 'ticket.stage'; ticket: TicketInfo; from: string; to: string }
   /** A host tool call ended, or was found `interrupted` on recovery. Read it as `ticket/<id>/tool/<n>`. */
   | ({ type: 'tool.called'; ticket: TicketId } & Pick<

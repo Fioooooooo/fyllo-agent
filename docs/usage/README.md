@@ -10,9 +10,9 @@ These pages ship in `@fyllo-agent/core`. Tell a coding agent: “Read `node_modu
 
 | Area | Available now | Not available yet |
 |---|---|---|
-| Intake | Deduplication, Thread subscriptions, Gate, Playbook matching and Router `accept` / `ignore` | Cross-Thread correlation, Router `attach` / `stop` |
+| Intake | Deduplication, `owner` and `context` subscriptions, Gate, Playbook matching and Router `accept` / `ignore` | Cross-Thread correlation, Router `attach` / `stop` |
 | Work | Stages, evidence, Reports, tool policies, kits, per-Ticket Workspaces and [Worker limits](writing-a-playbook.md#worker-limits) | Approvals, hooks, child Tickets and spending budgets |
-| Lifecycle | Worker slots, terminal stages, effect retries, lease and recovery of open Tickets | `endOn`, resuming ended Tickets, pause and the panel |
+| Lifecycle | Worker slots, terminal stages, [`endOn` and human resume](writing-a-playbook.md#ending-and-resuming-a-ticket), effect retries, lease and recovery of open Tickets | Pause and the panel |
 | GitHub | Issue events, replies, pushing a branch and opening a PR | PR, review and CI Triggers |
 
 **Approvals:** a tool call requiring `approve` is denied; no approval request is sent.

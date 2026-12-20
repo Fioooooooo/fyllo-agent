@@ -73,6 +73,8 @@ export type Reply =
   /** `result`: where the Trigger went, in words for the worker. */
   | { type: 'handback'; ok: true; result: string }
   | { type: 'handback'; ok: false; reason: string }
+  | { type: 'subscription'; ok: true }
+  | { type: 'subscription'; ok: false; reason: string }
   /** A host tool call was recorded as number `n` in the ticket's ledger. */
   | { type: 'tool_call'; n: number }
   | { type: 'ignored'; reason: string };

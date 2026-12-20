@@ -20,7 +20,14 @@ interface PreparedTool {
   inputSchema: JsonSchema;
 }
 
-export const PROTOCOL_TOOL_NAMES: readonly string[] = ['report', 'ack', 'handback', 'read'];
+export const PROTOCOL_TOOL_NAMES: readonly string[] = [
+  'report',
+  'ack',
+  'handback',
+  'read',
+  'follow_thread',
+  'unfollow_thread',
+];
 
 export interface ResolvedTools {
   playbookTools: Map<string, { tools: PreparedTool[]; workspaceKind?: string }>;

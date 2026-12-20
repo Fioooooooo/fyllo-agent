@@ -6,6 +6,7 @@ import { interruptToolCalls } from './tool-calls.js';
 import {
   addAssignment,
   checkTurns,
+  currentInputs,
   endAssignment,
   queueLaunch,
   runningAssignment,
@@ -28,7 +29,7 @@ export function recover(b: TransitionBuilder, cmd: CommandOf<'Recover'>): void {
   old.inTurn = false;
   const interrupted = interruptToolCalls(b, ticket);
   const note = recoveryNote(ticket, wasInTurn ? 'turn' : 'idle', interrupted, b.scan);
-  const unread = ticket.inputs.some((i) => !i.consumed);
+  const unread = currentInputs(ticket).some((i) => !i.consumed);
   restart(b, ticket, old, note, wasInTurn || unread);
 }
 
@@ -110,7 +111,7 @@ export function recoveryNote(
     }
   }
 
-  const unread = ticket.inputs.filter((i) => !i.consumed).length;
+  const unread = currentInputs(ticket).filter((i) => !i.consumed).length;
   if (unread > 0) {
     lines.push('', `${unread} message(s) you had not read yet follow this note.`);
   }

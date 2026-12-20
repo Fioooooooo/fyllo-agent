@@ -382,7 +382,7 @@ Be honest with the levels: `draft` is only right when a person reviews the resul
 
 ## Names
 
-A tool name matches `^[a-zA-Z0-9_-]{1,64}$` (enforced by model APIs). Keep names unique within the registry, each Workspace provider and each Worker, including `report`, `ack`, `handback` and `read`. Repeating the same object keeps its first position.
+A tool name matches `^[a-zA-Z0-9_-]{1,64}$` (enforced by model APIs). Keep names unique within the registry, each Workspace provider and each Worker, including `report`, `ack`, `handback`, `read`, `follow_thread` and `unfollow_thread`. Repeating the same object keeps its first position.
 
 Prefix a tool with its system and put the object before the verb: `tracker_issue_read`, `metrics_query`, `github_open_pr`. The model sees tools from several systems at once, and the prefix keeps them apart.
 

@@ -57,7 +57,7 @@ describe('worker system sections', () => {
   });
 
   test('the base section names every protocol tool', () => {
-    for (const tool of ['report', 'ack', 'read', 'handback'])
+    for (const tool of ['report', 'ack', 'handback', 'read', 'follow_thread', 'unfollow_thread'])
       expect(WORKER_BASE).toContain(`\`${tool}\``);
   });
 });
@@ -111,7 +111,9 @@ describe('cards and Inputs', () => {
       ...ticketAfter(),
       evidence: [{ name: 'log', kind: 'log' as const, value: 'y'.repeat(500), at: new Date() }],
     };
-    const card = JSON.parse(assignmentCard(ticket, trigger({ id: 'chat:long', text: long })));
+    const linked = trigger({ id: 'chat:long', text: long, links: ['chat:context'] });
+    const card = JSON.parse(assignmentCard(ticket, linked));
+    expect(card.trigger.links).toEqual(linked.links);
     expect(card.ticket.read).toBe('ticket/id-1');
     expect(card.trigger.read).toBe('trigger/chat:long');
     expect(card.trigger.text).toMatch(/… \(2006 chars\)$/);
@@ -130,6 +132,7 @@ describe('cards and Inputs', () => {
       consumed: false,
     };
     expect(JSON.parse(inputMessage(input, undefined)).input.read).toBe('trigger/chat:long');
+    expect(JSON.parse(inputMessage(input, linked)).input.links).toEqual(linked.links);
   });
 
   test('renderSections joins sections with blank lines', () => {

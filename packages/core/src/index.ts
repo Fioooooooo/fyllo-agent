@@ -23,6 +23,7 @@ export type { Disposition, DispositionRecord, DomainEvent } from './domain/event
 export type { Admission, Gate, GateContext, Strength } from './domain/gate.js';
 export type {
   CommunicationPolicy,
+  EndOutcome,
   Match,
   Playbook,
   PlaybookMode,

@@ -52,9 +52,9 @@ In the order an event meets them.
 | **Stage** | The playbook milestone the Ticket is in. It changes only through a Report that the playbook allows. |
 | **Assignment** | One worker session on a Ticket. A Ticket can have several over time. After a retry or restart the new Assignment includes a recovery note in its first card. |
 | **Input** | Something delivered to the worker: for example, a new message on the Thread. An unconsumed Input can be delivered again to a new Assignment after recovery. |
-| **Report** | The worker's statement through the `report` tool: `progress`, `ready`, `blocked`, `failed` or `dropped`, with the stage and evidence. The only way a worker changes its Ticket. |
+| **Report** | The worker's statement through the `report` tool: `progress`, `ready`, `blocked`, `failed` or `dropped`, with the stage and evidence. The only way a worker changes the stage. |
 | **Evidence** | A named result the playbook requires for a stage, such as a test log. Stored on the Ticket. |
-| **Subscription** | A link between a Ticket and a Thread. A new Trigger on a subscribed Thread goes to the Ticket as an Input. |
+| **Subscription** | A link between a Ticket and a Thread. An `owner` can claim human messages and [resume](writing-a-playbook.md#ending-and-resuming-a-ticket). A Worker can [follow](reference/core/worker.md#protocol-tools) another Thread for `context` without claiming messages or gaining authority. |
 
 **People and durability**
 

@@ -83,15 +83,17 @@ interface Transition {
 ## End-to-end flow
 
 1. **Receive.** Deduplicate by trigger id. Store the Trigger, append it to its Threads, record correlation links.
-2. **Fan-out.** For each live Ticket subscribed to one of the Trigger's Threads, add an Input. A human Trigger on a Thread the Ticket **owns** (an `owner` Subscription, see [01](01-domain-model.md#concepts)) is **owned** by that Ticket: it goes no further, and if the Ticket ended (not stopped) and its Mandate revalidates, the Ticket resumes. Bot and system Triggers are delivered as context only. They never resume an ended Ticket and are not owned, so they continue to step 3.
-3. **Gate.** Unowned Triggers get an Admission. `none` → Decision `ignore`.
+2. **Fan-out.** Add one Input per subscribed open Ticket, regardless of the number of matching Threads. Run the Playbook's [end rule](03-playbooks.md#end-rules) before waking the Worker. A human Trigger belongs to the first open `owner`. A claimed Trigger goes no further. Bot and system Triggers are delivered as context only. They never resume an ended Ticket and are not owned, so they continue to step 3.
+3. **Gate.** Unowned Triggers get an Admission. `none` → Decision `ignore`. For an admitted human Trigger, try ended owners in subscription order. Resume only the first eligible Ticket and skip matching for new work if it claims the Trigger.
 4. **Match.** Run playbooks ([03](03-playbooks.md#matching)). Correlation is checked first: a matching open ticket with the same key absorbs the Trigger.
 5. **Route.** A single `start` creates the ticket (respecting mode). A `candidate` joins the Thread's pending batch. When no routing decision is running on that Thread, the engine queues a `router_relay` effect with a **candidate card**.
 6. **Accept.** Creating a ticket happens in one transaction: Ticket + Mandate + Subscriptions (primary thread + correlated threads), an `ack` (if the playbook's `ack` is `template`), `prepare_workspace` and `launch` effects, and the `onAccept` hook.
 7. **Launch.** When a slot is free ([Scheduling](#scheduling)): prepare the workspace (again; it is idempotent, [02](02-spi.md#workspace)), open the worker session, send the **assignment card** as the first message.
 8. **Work.** Inputs are delivered as they arrive (`steer` if supported). Tool calls go through the guard. Reports update stage, evidence and attention.
 9. **Talk.** Messages go through the outbox to the Ticket's channels, in order.
-10. **End.** A terminal stage, `endOn`, `dropped`, a stop, or giving up after failure ends the Ticket: `onEnd` hook, release the workspace (destroy for `done`, `dropped`, `closed`; keep for `failed`, `stopped`; never under a running turn, [02](02-spi.md#workspace)), close the session when the current turn ends (immediately if no turn is running; there is no grace period). Subscriptions are kept for resume, and expire after a configurable window (default 14 days).
+10. **End.** A terminal stage, `endOn`, `dropped`, a stop, or giving up after failure ends the Ticket: `onEnd` hook, release the workspace (destroy for `done`, `dropped`, `closed`; keep for `failed`, `stopped`; never under a running turn, [02](02-spi.md#workspace)), close the session when the current turn ends (immediately if no turn is running; there is no grace period). Subscriptions are retained. Resume eligibility expires 14 days after the Ticket ends.
+
+**Resume.** Check the [Mandate](05-safety.md#authority-layers). Keep the original Ticket, its history, Subscriptions and turn count. Keep a current non-terminal stage; otherwise use the current Playbook's initial stage. Emit `ticket.resumed`, create another Assignment and include the waking Input in its card, not a second turn. Prepare the Workspace and launch a fresh session unless the Ticket has exhausted its turn budget. Do not repeat the acceptance acknowledgement.
 
 ## The router
 
@@ -159,7 +161,7 @@ One session per Ticket (`worker:<ticketId>`), opened on the first launch and reu
 | `ack` | `{ triggerId, text }`: confirm a request once, naming the object and expected result |
 | `read` | `{ resource, offset?, limit? }`: paged resources: triggers, threads, evidence, related tickets, Source `read` |
 | `handback` | `{ triggerId, reason }`: a message on my thread that isn't my work → back to Gate/Match/Router |
-| `follow_thread` / `unfollow_thread` | Subscribe for context (a `context` Subscription) to another thread, or drop an unrelated one (not the primary thread) |
+| `follow_thread` / `unfollow_thread` | `{ thread }`: add or remove a `context` Subscription on a linked Thread. Never change an `owner` Subscription |
 | `spawn_ticket` | Start a child ticket under an allowed playbook |
 
 **`ack` rules.** A worker may acknowledge the ticket's origin only when the playbook's `communication.ack` is `worker`, and any later Trigger from a person delivered to the ticket, whatever the setting. At most once per Trigger: the ledger entry records `ackOf`, and the ack template sets it too. Only Triggers from people, only on an open ticket. The text goes to the ticket's channels, cut to `maxWords`, under report rule 6 (the same text is not posted twice). `ack` is a command (`WorkerAcked`) with a reply, like `report`.

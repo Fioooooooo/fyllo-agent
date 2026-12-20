@@ -23,12 +23,12 @@
 | `EffectFailure` | `{ kind, key, error, permanent, at, resolvedAt? }`: an effect of the ticket that was parked (`permanent`) or failed 3 times in a row |
 | `TicketInfo` | Read-only view for your code: `{ id, title, shortName, playbook, playbookVersion, stage, status, outcome?, data }`. `ticketInfo(ticket)` builds one. `shortName` is `<playbook>-<up to 4 title words>-<last 6 chars of the id>`, lowercase ASCII, at most 48 characters, safe for branches and directories; `shortNameFor(playbook, title, id)` computes it. |
 | `Mandate` | What an accept granted: playbook and version, strength, actor, source, `matchedBy`, scope |
-| `Assignment` | Binding of a ticket to a worker session: `status` (`pending → running → ended`), `inTurn`, `endReason`, `limit?` (`maxTurns` or `stallMs`), `error` (the runtime error that ended it), `recovery?: string` (the note in the assignment card after restart or retry), and `waitsForInput` (pending, launches when the next Input arrives) |
+| `Assignment` | Binding of a ticket to a worker session: `status` (`pending → running → ended`), `inTurn`, `endReason`, `limit?` (`maxTurns` or `stallMs`), `error` (the runtime error that ended it), `resumeInput?: string` (id of the Input in a resumed Ticket's assignment card), `recovery?: string` (the note in the assignment card after restart or retry), and `waitsForInput` (pending, launches when the next Input arrives) |
 | `Input` | Something delivered to a worker: `kind` is `trigger` (a Trigger on its thread); approval results and notes come later. `handedBack?: { reason, at }` when the worker handed it back |
 | `ReportInput` | Arguments of the `report` tool: `{ state, stage?, evidence?, summary, message?, question? }` |
 | `Report`, `Evidence`, `EvidenceInput` | Accepted reports and attached evidence |
 | `Decision` | The current engine records `accept`, `ignore`, `would_accept` or `unavailable`. `DecisionKind` also reserves `attach` and `stop`. A Trigger awaiting routing has no Decision |
-| `DomainEvent` | Events given to observers: `trigger.disposed`, `ticket.created`, `ticket.stage`, `ticket.ended`, `tool.called` (`{ ticket, n, tool, risk?, outcome, durationMs? }`, for every ended or interrupted host tool call), and `health` (`{ component, status: 'ok' \| 'degraded' \| 'error', detail? }`, e.g. component `effect:send_message`) |
+| `DomainEvent` | Events given to observers: `trigger.disposed`, `ticket.created`, `ticket.stage`, `ticket.ended`, `ticket.resumed`, `tool.called` (`{ ticket, n, tool, risk?, outcome, durationMs? }`, for every ended or interrupted host tool call), and `health` (`{ component, status: 'ok' \| 'degraded' \| 'error', detail? }`, e.g. component `effect:send_message`) |
 | `ToolCallEntry`, `ToolCall`, `ToolCallOutcome` | The tool call ledger: an entry per call on the ticket, `{ n, tool, risk?, outcome, at, durationMs?, chars? }`; the full record in `Tx.toolCalls`, `{ id: '<ticketId>/<n>', ticket, n, tool, args, issues?, text?, data? }`; outcomes `running`, `ok`, `error`, `failed`, `invalid`, `denied`, `unavailable`, `interrupted`. Results over 4,000 characters are cut for the model; the record keeps up to 1,000,000. |
 | `Disposition` | What happened to a Trigger: `deliveredTo`, `ownedBy`, `handedBackBy`, `admission`, `decision`, `routing` |
 | `DispositionRecord` | A stored `Disposition` plus `id` (the Trigger id) and `at` (when it was received) |
@@ -40,6 +40,7 @@ interface TriggerInput {
   id: TriggerId;                 // stable across redelivery; must start with '<source id>:'
   kind: string;                  // 'message', 'issue.opened', 'alert.firing', …
   threads: ThreadRef[];          // first one is primary
+  links?: ThreadRef[];         // related Threads, not delivery targets
   actor: Actor;
   addressed: 'mention' | 'direct' | null;
   title?: string;                // one line: what it is about, e.g. the issue's title

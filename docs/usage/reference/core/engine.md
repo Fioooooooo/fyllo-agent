@@ -19,7 +19,7 @@ const transition = decide(state, command, env);
 - `decide` is pure: no I/O, and the same `state`, `command` and `env` always give the same transition. It never mutates `state`.
 - `State` is `{ config: { gate, playbooks }, triggers, threads, tickets, dispositions }`, a snapshot holding what the command needs. A record missing from a map is treated as not existing.
 - `Env` is `{ now: Date; newId(): string }`.
-- `Command`: `Receive`, `RouterDelivered`, `RouterDecided`, `RouterFinished`, `AssignmentStarted`, `TurnStarted`, `TurnEnded`, `TurnStalled`, `InputConsumed`, `WorkerReported`, `HandedBack`, `WorkerAcked`, `RuntimeError`, `Recover`, `MessageSent`, `EffectFailed`, `EffectRecovered`, `ToolCallStarted`, `ToolCallEnded`, `WorkspacePrepared`, `WorkspaceReleased`.
+- `Command`: `Receive`, `RouterDelivered`, `RouterDecided`, `RouterFinished`, `AssignmentStarted`, `TurnStarted`, `TurnEnded`, `TurnStalled`, `InputConsumed`, `WorkerReported`, `HandedBack`, `ThreadFollowed`, `ThreadUnfollowed`, `WorkerAcked`, `RuntimeError`, `Recover`, `MessageSent`, `EffectFailed`, `EffectRecovered`, `ToolCallStarted`, `ToolCallEnded`, `WorkspacePrepared`, `WorkspaceReleased`.
 - `parseReportInput(args)` checks untrusted `report` arguments; `reportInputSchema` is their JSON Schema.
 - `Effect` kinds: `prepare_workspace`, `launch`, `deliver_input`, `send_message`, `close_session`, `release_workspace`, `router_relay`. Each has a `key` (idempotency, unique per kind) and an optional `orderKey` (effects with the same `orderKey` run in order). `prepare_workspace`, `launch`, `deliver_input`, `close_session` and `release_workspace` of one ticket share the `orderKey` `<ticket>:session`. A stalled turn after a terminal report is interrupted without waiting behind its own Workspace release. An optional `notBefore` delays an effect; stores save it as `dueAt`.
 
@@ -27,8 +27,8 @@ const transition = decide(state, command, env);
 
 1. Ignores a duplicate id. A Trigger's id and threads must start with `<source>:`; nothing checks it.
 2. Stores the Trigger and appends it to its Threads.
-3. Delivers it as an Input to every open Ticket subscribed to one of its Threads. A **human** Trigger on a Thread the Ticket owns belongs to that Ticket and stops here.
-4. Runs the Gate. `none` → Decision `ignore`.
+3. Records one Input per subscribed open Ticket, even if several Threads match. Runs [`endOn`](../../writing-a-playbook.md#ending-and-resuming-a-ticket) before notifying each Worker. A human Trigger belongs to the first open owner. An owned Trigger stops here.
+4. Runs the Gate. `none` → Decision `ignore`. For an admitted human follow-up, try ended owners in subscription order. The first to pass the [resume checks](../../writing-a-playbook.md#ending-and-resuming-a-ticket) claims the Trigger; the disposition records both `admission` and `ownedBy`, without a new Decision.
 5. Runs every Playbook's `match`. A single `start` wins even with other candidates. An ambiguous match queues `router_relay` and sets `disposition.routing`. For inferred starts the engine applies `mode` (see [Writing a playbook](../../writing-a-playbook.md#matching)).
 6. On accept: creates the Ticket (stage = `initialStage`, its `shortName`, an `owner` Subscription on the primary Thread, a pending Assignment, and `workspace: { kind }` when the playbook has one), posts the template acknowledgement if configured, and queues `prepare_workspace` (with a workspace) and `launch`.
 
@@ -57,6 +57,7 @@ One Router session handles one Trigger per turn. Its system prompt contains the 
 | `InputConsumed` | Marks one Input consumed (`TurnEnded` with `consumeDelivered: true` marks all delivered ones, for runtimes that can't report it) |
 | `MessageSent` | Marks a ledger entry `sent`, with the Source's message id. The dispatcher submits it after `Source.send` succeeds |
 | `EffectFailed` / `EffectRecovered` | Record a failed effect in `effectFailures` (a newer failure of the same effect replaces the older one), or mark it resolved |
+| `ThreadFollowed` / `ThreadUnfollowed` | `{ ticket, thread }`: update the [context Subscription](worker.md#protocol-tools) on both the Thread and Ticket. Reply: `{ type: 'subscription', ok: true }` or `{ type: 'subscription', ok: false, reason }` |
 | `HandedBack` | `{ ticket, trigger, reason }`: applies the [handback rules](worker.md#protocol-tools), updating the Trigger's disposition record. The reply is `{ type: 'handback', ok: true, result }` (where it went, in words) or `{ type: 'handback', ok: false, reason }` |
 | `WorkerAcked` | `{ ticket, trigger, text }`: checks the [ack rules](worker.md#protocol-tools), then queues the acknowledgement with `ackOf: trigger`. The reply is `{ type: 'ack', ok: true, alreadySent? }` or `{ type: 'ack', ok: false, reason }` |
 | `WorkerReported` | Validates the transition and evidence; on success stores the Report and evidence, changes the stage, posts the message per the communication policy (skipping channels that already got the same text), and ends the Ticket on a terminal stage or a `dropped` report. The reply is `{ ok: true, stage, status, alreadySent? }` or `{ ok: false, reason, allowedStages?, missingEvidence? }` |

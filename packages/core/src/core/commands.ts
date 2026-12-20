@@ -1,5 +1,5 @@
 import type { Risk } from '../domain/actions.js';
-import type { SourceId, TicketId, TriggerId } from '../domain/common.js';
+import type { SourceId, ThreadRef, TicketId, TriggerId } from '../domain/common.js';
 import type { ReportInput } from '../domain/ticket.js';
 import type { ToolCall, ToolCallOutcome } from '../domain/tool-call.js';
 import type { TriggerInput } from '../domain/trigger.js';
@@ -31,6 +31,8 @@ export type Command =
   | { type: 'WorkerReported'; ticket: TicketId; report: ReportInput }
   /** The worker called the `handback` protocol tool: the Trigger is not this ticket's work. */
   | { type: 'HandedBack'; ticket: TicketId; trigger: TriggerId; reason: string }
+  | { type: 'ThreadFollowed'; ticket: TicketId; thread: ThreadRef }
+  | { type: 'ThreadUnfollowed'; ticket: TicketId; thread: ThreadRef }
   /** The worker called the `ack` protocol tool. */
   | { type: 'WorkerAcked'; ticket: TicketId; trigger: TriggerId; text: string }
   /** An effect of the ticket was parked (`permanent`) or failed 3 times in a row. */

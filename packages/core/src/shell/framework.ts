@@ -32,7 +32,7 @@ import { createDispatcher, type Dispatcher, type EffectOutcome } from './dispatc
 import { ulid } from './ids.js';
 import { loadState } from './load.js';
 import { assignmentCard, inputMessage, workerContext, workerSystem } from './prompt.js';
-import { ackTool, handbackTool, reportTool } from './protocol.js';
+import { ackTool, handbackTool, reportTool, subscriptionTool } from './protocol.js';
 import { type ReadRequest, readTool, resolveSourceRead, type SourceReadScope } from './read.js';
 import { createRedactor, type Redactor, secretsFor } from './redact.js';
 import { candidateCard, routerSystem, routeTool } from './router.js';
@@ -306,6 +306,9 @@ export function createFramework(options: FrameworkOptions): Framework {
     mode: 'steer' | 'queue',
   ) {
     // A synchronous turn.ended may release this slot before send resolves.
+    const track = !runtime.capabilities.inputConsumed && !message.id.startsWith('card:');
+    const turn = deliveries.get(session.key) ?? { ids: [], ended: false };
+    if (track) deliveries.set(session.key, turn);
     const acquired = dispatcher?.hold(ticket);
     try {
       await runtime.send(session, message, mode);
@@ -314,22 +317,35 @@ export function createFramework(options: FrameworkOptions): Framework {
       if (acquired) dispatcher?.release(ticket);
       throw error;
     }
+    if (track) {
+      // A synchronous turn.ended can precede send resolving.
+      if (turn.ended) await submit({ type: 'InputConsumed', ticket, input: message.id });
+      else turn.ids.push(message.id);
+    }
   }
 
   type Handler<K extends EffectKind> = (e: Extract<StoredEffect, { kind: K }>) => Promise<void>;
   const effectHandlers: { [K in EffectKind]: Handler<K> } = {
     async launch({ payload }) {
-      const { ticket, origin } = await store.transaction(async (tx) => {
+      const { ticket, origin, followUp } = await store.transaction(async (tx) => {
         const ticket = await tx.tickets.get(payload.ticket);
         const origin = ticket && (await tx.triggers.get(ticket.origin));
-        return { ticket, origin };
+        const resume = ticket?.assignments.at(-1)?.resumeInput;
+        const trigger = resume && ticket?.inputs.find((i) => i.id === resume)?.trigger;
+        const followUp = trigger ? await tx.triggers.get(trigger) : undefined;
+        return { ticket, origin, followUp };
       });
       const assignment = ticket?.assignments.find((a) => a.id === payload.assignment);
       if (ticket?.status !== 'open' || !assignment || assignment.status === 'ended') return;
       const card = {
-        id: `card:${assignment.id}`,
+        id: assignment.resumeInput ?? `card:${assignment.id}`,
         text: redactor.text(
-          assignmentCard(redactor.deep(ticket), redactor.deep(origin), sourcePointer),
+          assignmentCard(
+            redactor.deep(ticket),
+            redactor.deep(origin),
+            sourcePointer,
+            redactor.deep(followUp),
+          ),
         ),
       };
       // A failed card send leaves the session open and the Assignment running.
@@ -383,6 +399,14 @@ export function createFramework(options: FrameworkOptions): Framework {
             }),
           (request, signal) => readSource(ticket.id, request, signal),
         ),
+        subscriptionTool('follow_thread', async (thread) => {
+          const t = await submit({ type: 'ThreadFollowed', ticket: ticket.id, thread });
+          return t.reply;
+        }),
+        subscriptionTool('unfollow_thread', async (thread) => {
+          const t = await submit({ type: 'ThreadUnfollowed', ticket: ticket.id, thread });
+          return t.reply;
+        }),
         ...launchTools(hostTools, playbook, ticket.workspace?.kind).map((tool) =>
           bindTool(tool, {
             ticketId: ticket.id,
@@ -470,8 +494,6 @@ export function createFramework(options: FrameworkOptions): Framework {
       const assignment = ticket?.assignments.find((a) => a.id === payload.assignment);
       // Stale: the ticket ended or the assignment changed since the effect was queued.
       if (ticket?.status !== 'open' || !input || assignment?.status !== 'running') return;
-      const turn = deliveries.get(assignment.session) ?? { ids: [], ended: false };
-      if (!runtime.capabilities.inputConsumed) deliveries.set(assignment.session, turn);
       await sendWorker(
         ticket.id,
         { key: assignment.session },
@@ -481,11 +503,6 @@ export function createFramework(options: FrameworkOptions): Framework {
         },
         payload.mode,
       );
-      if (!runtime.capabilities.inputConsumed) {
-        // A synchronous turn.ended can precede send resolving (or rejecting).
-        if (turn.ended) await submit({ type: 'InputConsumed', ticket: ticket.id, input: input.id });
-        else turn.ids.push(input.id);
-      }
     },
 
     async send_message({ payload: { message, redactions = 0 } }) {
@@ -516,6 +533,9 @@ export function createFramework(options: FrameworkOptions): Framework {
     },
 
     async close_session({ payload }) {
+      if (!payload.interrupt && inTurn.has(payload.session)) {
+        throw new Later("the worker's last turn still runs", { retryAfterMs: 1000 });
+      }
       clearTimeout(stalls.get(payload.session)?.timer);
       stalls.delete(payload.session);
       if (payload.interrupt) await runtime.interrupt({ key: payload.session });
@@ -602,7 +622,12 @@ export function createFramework(options: FrameworkOptions): Framework {
     const provider = workspaceProvider(ticket.workspace?.kind as string);
     const handle = await provider.prepare(ticketInfo(ticket), stopping.signal);
     const recorded = ticket.workspace;
-    if (!recorded?.preparedAt || recorded.id !== handle.id || recorded.cwd !== handle.cwd) {
+    if (
+      recorded?.released ||
+      !recorded?.preparedAt ||
+      recorded.id !== handle.id ||
+      recorded.cwd !== handle.cwd
+    ) {
       const prepared: Command = { type: 'WorkspacePrepared', ticket: ticket.id, id: handle.id };
       if (handle.cwd !== undefined) prepared.cwd = handle.cwd;
       await submit(prepared);

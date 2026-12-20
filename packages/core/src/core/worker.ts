@@ -58,6 +58,14 @@ export function wakeIfWaiting(b: TransitionBuilder, ticket: Ticket): void {
   queueLaunch(b, ticket, live);
 }
 
+// Earlier lifetimes remain readable history, not pending work.
+export function currentInputs(ticket: Ticket): Input[] {
+  const first = ticket.assignments.findLast((a) => a.resumeInput)?.resumeInput;
+  return first
+    ? ticket.inputs.slice(ticket.inputs.findIndex((i) => i.id === first))
+    : ticket.inputs;
+}
+
 /** The launch effect opened the session and sent the assignment card: deliver queued Inputs. */
 export function assignmentStarted(b: TransitionBuilder, cmd: CommandOf<'AssignmentStarted'>): void {
   const ticket = openTicket(b, cmd.ticket);
@@ -69,8 +77,10 @@ export function assignmentStarted(b: TransitionBuilder, cmd: CommandOf<'Assignme
   assignment.status = 'running';
   assignment.startedAt = b.env.now;
   assignment.inTurn = true; // the assignment card starts the first turn
-  for (const input of ticket.inputs) {
-    if (!input.assignment && !input.consumed) deliverInput(b, ticket, assignment, input, 'steer');
+  for (const input of currentInputs(ticket)) {
+    if (input.id === assignment.resumeInput) input.assignment = assignment.id;
+    else if (!input.assignment && !input.consumed)
+      deliverInput(b, ticket, assignment, input, 'steer');
   }
 }
 
@@ -107,8 +117,8 @@ export function turnStarted(b: TransitionBuilder, cmd: CommandOf<'TurnStarted'>)
  */
 export function turnEnded(b: TransitionBuilder, cmd: CommandOf<'TurnEnded'>): void {
   const ticket = b.ticket(cmd.ticket);
-  const assignment = ticket?.assignments.at(-1);
-  if (!ticket || !assignment?.inTurn) {
+  const assignment = ticket?.assignments.findLast((a) => a.inTurn);
+  if (!ticket || !assignment) {
     b.reply = { type: 'ignored', reason: 'no turn in progress' };
     return;
   }
@@ -119,6 +129,8 @@ export function turnEnded(b: TransitionBuilder, cmd: CommandOf<'TurnEnded'>): vo
     }
   }
   if (assignment.status === 'ended') {
+    // Resume already queued the close before the next launch.
+    if (assignment !== ticket.assignments.at(-1)) return;
     closeSession(b, ticket, assignment);
     // The release queued at the end waited for this turn; queued again, it is due now.
     if (ticket.status === 'ended' && ticket.outcome) queueRelease(b, ticket, ticket.outcome);
@@ -137,8 +149,8 @@ export function checkTurns(b: TransitionBuilder, ticket: Ticket, assignment: Ass
 
 export function turnStalled(b: TransitionBuilder, cmd: CommandOf<'TurnStalled'>): void {
   const ticket = b.ticket(cmd.ticket);
-  const assignment = ticket?.assignments.at(-1);
-  if (ticket && assignment?.inTurn) block(b, ticket, assignment, 'stallMs');
+  const assignment = ticket?.assignments.findLast((a) => a.inTurn);
+  if (ticket && assignment) block(b, ticket, assignment, 'stallMs');
 }
 
 function block(
@@ -168,7 +180,7 @@ export function inputConsumed(b: TransitionBuilder, cmd: CommandOf<'InputConsume
 export function workerReported(b: TransitionBuilder, cmd: CommandOf<'WorkerReported'>): void {
   const ticket = openTicket(b, cmd.ticket);
   const assignment = ticket && liveAssignment(ticket);
-  if (!ticket || !assignment) {
+  if (!ticket || !assignment || (assignment.status === 'pending' && assignment.resumeInput)) {
     b.reply = { type: 'report', ok: false, reason: 'this ticket has ended; nothing to report on' };
     return;
   }
@@ -291,7 +303,7 @@ export function endAssignment(
 
 export function closeSession(b: TransitionBuilder, ticket: Ticket, assignment: Assignment): void {
   // A stalled turn must be interrupted before a queued workspace release can proceed.
-  const unblocksRelease = assignment.limit === 'stallMs' && ticket.status === 'ended';
+  const unblocksRelease = assignment.limit === 'stallMs' && assignment.endReason === 'ticket_ended';
   b.effect({
     kind: 'close_session',
     key: assignment.session,

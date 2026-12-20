@@ -96,10 +96,14 @@ describe('host tools in a worker session', () => {
       'ack',
       'handback',
       'read',
+      'follow_thread',
+      'unfollow_thread',
       'issue_lookup',
       'issue_close',
     ]);
-    expect(model.requests[0]?.tools[4]?.inputSchema).toMatchObject({ required: ['issue'] });
+    expect(
+      model.requests[0]?.tools.find((tool) => tool.name === 'issue_lookup')?.inputSchema,
+    ).toMatchObject({ required: ['issue'] });
 
     expect(toolResults(model.requests[1]?.messages ?? [])).toMatchObject([
       { tool: 'issue_lookup', isError: true },

@@ -29,7 +29,7 @@ interface WorkspaceHandle {
 }
 ```
 
-`prepare` runs as the effect `prepare_workspace` when a ticket is accepted, and again in every `launch`. `release` runs as `release_workspace` when the ticket ends, after its last turn: `destroy` for `done`, `dropped` and `closed`, `keep` for `failed` and `stopped`. Use one provider per kind. `createFramework` does not validate kinds: the last provider for a repeated kind wins. A missing provider causes a `PermanentError` when the engine tries to prepare the Workspace. Tool name conflicts are [checked separately](playbooks.md). `SessionSpec.workspace` carries the handle to the runtime.
+`prepare` runs as the effect `prepare_workspace` when a ticket is accepted or resumed, and again in every `launch`. `release` runs as `release_workspace` when the ticket ends, after its last turn: `destroy` for `done`, `dropped` and `closed`, `keep` for `failed` and `stopped`. Use one provider per kind. `createFramework` does not validate kinds: the last provider for a repeated kind wins. A missing provider causes a `PermanentError` when the engine tries to prepare the Workspace. Tool name conflicts are [checked separately](playbooks.md). `SessionSpec.workspace` carries the handle to the runtime.
 
 ## Sandbox
 
