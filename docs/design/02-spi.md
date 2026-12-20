@@ -408,6 +408,12 @@ The host records acquisition intent before transferring a full Git bundle. The W
 
 `push(ticket, { repository, sandbox, signal })` verifies ownership and sends a full branch bundle to the host. The mirror fetches it into `refs/fyllo/push/<shortName>` and pushes only the Ticket branch, fast-forward only. Full bundles cost memory proportional to repository history. Credentials come from `credentials(url)` for each fetch and push through host-side `GIT_ASKPASS`, never the checkout. Destroy removes the record, temporary files and private push refs, leaving mirrors in place. The backend owns the Sandbox contents.
 
+Use exactly one of `repository` and a nonempty `repositories` allowlist. Names match `^[a-z0-9][a-z0-9._-]{0,63}$`. The shorthand derives its name from the URL's last component without `.git`, lowercases, replaces unsupported characters with hyphens and strips leading non-alphanumerics (empty becomes `repo`). It checks out that repository at prepare. With `repositories` only names in `checkout` are eager (default none).
+
+The working directory is the checkout only for one allowed, eager repository. Otherwise paths stay relative to the Sandbox root, even after acquisition. Tool calls may omit `repository` only for a single allowed repository, regardless of how many are checked out.
+
+`workspace_acquire` and `workspace_repositories` are read tools. The former acquires or reuses a checkout, the latter verifies and reports the recorded checkouts without changing them. Paths for file tools, search directories and `workspace_exec.cwd` follow the handle.
+
 ## Tools
 
 Tools run **host-side** in the framework process, not in the model's sandbox. Credentials therefore stay out of the model's context.

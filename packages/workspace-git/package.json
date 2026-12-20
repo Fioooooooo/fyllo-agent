@@ -1,7 +1,7 @@
 {
   "name": "@fyllo-agent/workspace-git",
   "version": "0.0.1-beta",
-  "description": "Fyllo WorkspaceProvider: a git checkout per ticket, cloned from a host-side mirror, with file and command tools.",
+  "description": "Git checkouts on demand in a Fyllo Sandbox, with host-side mirrors and push.",
   "license": "Apache-2.0",
   "repository": {
     "type": "git",

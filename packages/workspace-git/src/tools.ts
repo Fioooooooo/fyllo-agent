@@ -14,12 +14,22 @@ export const EXEC_TAIL_CHARS = 3000;
 /** The `path` field of the file tools. */
 const PATH_FIELD = {
   type: 'string',
-  description: 'Relative to the checkout, e.g. src/app.ts.',
+  description: 'Relative to the Workspace working directory, e.g. src/app.ts.',
   required: true,
 } as const;
 
 /** The tools `gitWorkspace` brings; each acts on the calling ticket's checkout. */
-export function workspaceTools(): ToolDefinition[] {
+export function workspaceTools(git: {
+  acquire(
+    ticket: ToolContext['ticket'],
+    ctx: { sandbox: Sandbox; signal: AbortSignal },
+    repository?: string,
+  ): Promise<string>;
+  list(
+    ticket: ToolContext['ticket'],
+    ctx: { sandbox: Sandbox; signal: AbortSignal },
+  ): Promise<string>;
+}): ToolDefinition[] {
   const fileIn = (ctx: ToolContext, path: string) => posix.join(handle(ctx).cwd ?? '.', path);
   const read = async (ctx: ToolContext, path: string) =>
     Buffer.from(
@@ -29,7 +39,7 @@ export function workspaceTools(): ToolDefinition[] {
     handle(ctx).sandbox.writeFile(fileIn(ctx, path), Buffer.from(text), { signal: ctx.signal });
   const readFileTool: ToolDefinition<{ path: string }> = {
     name: 'workspace_read_file',
-    description: 'Read a text file of the checkout.',
+    description: 'Read a text file of the Workspace.',
     input: objectInput({
       path: PATH_FIELD,
     }),
@@ -48,7 +58,7 @@ export function workspaceTools(): ToolDefinition[] {
   }> = {
     name: 'workspace_search',
     description:
-      "Search the checkout's text files for a pattern (an extended regular expression, as grep -E takes it). Returns path:line:text. Skips .git and node_modules.",
+      "Search the Workspace's text files for a pattern (an extended regular expression, as grep -E takes it). Returns path:line:text. Skips .git and node_modules.",
     input: objectInput({
       pattern: {
         type: 'string',
@@ -57,7 +67,8 @@ export function workspaceTools(): ToolDefinition[] {
       },
       dir: {
         type: 'string',
-        description: 'Search only under this directory, relative to the checkout.',
+        description:
+          'Search only under this directory, relative to the Workspace working directory.',
       },
       glob: { type: 'string', description: 'Search only files whose name matches, e.g. *.ts.' },
       ignoreCase: { type: 'boolean', description: 'Match regardless of case.' },
@@ -90,7 +101,7 @@ export function workspaceTools(): ToolDefinition[] {
   const writeFileTool: ToolDefinition<{ path: string; content: string }> = {
     name: 'workspace_write_file',
     description:
-      'Create a file of the checkout, or replace all of it. Creates missing directories. To change part of a file, use workspace_edit_file.',
+      'Create a file of the Workspace, or replace all of it. Creates missing directories. To change part of a file, use workspace_edit_file.',
     input: objectInput({
       path: PATH_FIELD,
       content: { type: 'string', description: 'The whole new content.', required: true },
@@ -110,7 +121,7 @@ export function workspaceTools(): ToolDefinition[] {
   }> = {
     name: 'workspace_edit_file',
     description:
-      'Replace a text in a file of the checkout. oldText must occur exactly once (include enough surrounding lines to make it unique), or set all to replace every occurrence. Copy oldText exactly from the file, with its whitespace.',
+      'Replace a text in a file of the Workspace. oldText must occur exactly once (include enough surrounding lines to make it unique), or set all to replace every occurrence. Copy oldText exactly from the file, with its whitespace.',
     input: objectInput({
       path: PATH_FIELD,
       oldText: { type: 'string', description: 'The exact text to replace.', required: true },
@@ -143,7 +154,7 @@ export function workspaceTools(): ToolDefinition[] {
   const exec: ToolDefinition<{ command: string; cwd?: string; timeoutSeconds?: number }> = {
     name: 'workspace_exec',
     description:
-      `Run a shell command (sh -c) in the checkout: build, test, run scripts, git (commit, diff, log). ` +
+      `Run a shell command (sh -c) in the Workspace: build, test, run scripts, git (commit, diff, log). ` +
       `Time limit ${EXEC_DEFAULT_TIMEOUT_S} s unless you set timeoutSeconds (at most ${EXEC_MAX_TIMEOUT_S}). ` +
       `The result starts with the exit code and the end of the output. The workspace has no credentials: a host tool pushes the branch.`,
     input: objectInput({
@@ -196,13 +207,51 @@ export function workspaceTools(): ToolDefinition[] {
     },
   };
 
-  return [readFileTool, search, writeFileTool, editFile, exec].map((tool: ToolDefinition) => ({
-    ...tool,
-    async invoke(args, ctx) {
-      if (!ctx.workspace?.sandbox) return fail('no git workspace is prepared for this ticket');
-      return tool.invoke(args, ctx);
+  const acquire: ToolDefinition<{ repository?: string }> = {
+    name: 'workspace_acquire',
+    risk: 'read',
+    description: 'Check out an allowed repository on the Ticket branch.',
+    input: objectInput({
+      repository: {
+        type: 'string',
+        description:
+          'Repository name from workspace_repositories. Required when more than one is allowed.',
+      },
+    }),
+    async invoke({ repository }, ctx) {
+      return {
+        text: await git.acquire(
+          ctx.ticket,
+          { sandbox: handle(ctx).sandbox, signal: ctx.signal },
+          repository,
+        ),
+      };
     },
-  }));
+  };
+  const list: ToolDefinition = {
+    name: 'workspace_repositories',
+    risk: 'read',
+    description: 'List allowed repositories, current checkouts and recorded losses.',
+    input: objectInput({}),
+    async invoke(_, ctx) {
+      return {
+        text: await git.list(ctx.ticket, { sandbox: handle(ctx).sandbox, signal: ctx.signal }),
+      };
+    },
+  };
+  return [readFileTool, search, writeFileTool, editFile, exec, acquire, list].map(
+    (tool: ToolDefinition) => ({
+      ...tool,
+      async invoke(args, ctx) {
+        if (!ctx.workspace?.sandbox) return fail('no git workspace is prepared for this ticket');
+        try {
+          return await tool.invoke(args, ctx);
+        } catch (error) {
+          return fail((error as Error).message);
+        }
+      },
+    }),
+  );
 }
 
 function fail(text: string): ToolResult {

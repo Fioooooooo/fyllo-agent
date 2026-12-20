@@ -11,11 +11,12 @@ import {
 } from '@fyllo-agent/core';
 import type { Sandbox } from '@fyllo-agent/core/spi';
 import { type GitHubClient, GitHubError, WEB_URL } from './client.js';
+import { watchedRepo } from './resources.js';
 import type { GhPull } from './types.js';
 
 /**
  * What the tools need from the ticket's git workspace; `gitWorkspace` from
- * `@fyllo-agent/workspace-git` has both.
+ * `@fyllo-agent/workspace-git` satisfies this interface.
  */
 export interface GitHubToolsWorkspace {
   repositoryName(name: string | undefined): string; // throws an error named 'GitRepositoryError'
@@ -40,7 +41,9 @@ export interface GitHubToolsOptions {
 }
 
 /** What the tools get from the Source. */
+
 interface GitHubToolsEnv {
+  repos: readonly string[];
   client: GitHubClient;
   repoOf(url: string): string | undefined;
 }
@@ -51,18 +54,26 @@ const error = (text: string): ToolResult => ({ text, isError: true });
 export function githubTools(env: GitHubToolsEnv, options: GitHubToolsOptions): ToolDefinition[] {
   const { client } = env;
   const { workspace } = options;
-  const repoOf = options.repoOf ?? env.repoOf;
+  const repoOf = options.repoOf;
 
   /** The ticket's repository and branch, or why there are none. */
   async function target(
     ticket: TicketInfo,
+    name?: string,
   ): Promise<
     { repo: string; branch: string; base: string; repository: string } | { problem: string }
   > {
-    const repository = workspace.repositoryName(undefined);
+    let repository: string;
+    try {
+      repository = workspace.repositoryName(name);
+    } catch (e) {
+      if (e instanceof Error && e.name === 'GitRepositoryError') return { problem: e.message };
+      throw e;
+    }
     const made = await workspace.checkout(ticket, repository);
     if (made?.state !== 'ready') return { problem: 'This ticket has no git workspace checkout.' };
-    const repo = repoOf(made.url);
+    const mapped = repoOf?.(made.url);
+    const repo = repoOf ? mapped && watchedRepo(env.repos, mapped) : env.repoOf(made.url);
     if (!repo) {
       return {
         problem: `The workspace's repository (${made.url}) is not one this GitHub Source watches.`,
@@ -71,14 +82,20 @@ export function githubTools(env: GitHubToolsEnv, options: GitHubToolsOptions): T
     return { repository, repo, branch: made.branch, base: made.base };
   }
 
-  const pushBranch: ToolDefinition<Record<string, never>> = {
+  const repository: Field = {
+    type: 'string',
+    optional: true,
+    description:
+      "The checkout's name, as in workspace_repositories. Required when the Workspace allows more than one repository.",
+  };
+  const pushBranch: ToolDefinition<{ repository?: string }> = {
     name: 'github_push_branch',
     description:
       "Push this ticket's branch to GitHub (fast-forward only). Commit your changes in the workspace first. Returns the commit and a link to compare it with the base.",
-    input: objectInput({}),
+    input: objectInput({ repository }),
     risk: 'draft',
-    async invoke(_args, ctx) {
-      const t = await target(ctx.ticket);
+    async invoke(args, ctx) {
+      const t = await target(ctx.ticket, args.repository);
       if ('problem' in t) return error(`Not pushed. ${t.problem}`);
       const sandbox = ctx.workspace?.sandbox;
       if (!sandbox) return error('This ticket has no git workspace checkout.');
@@ -105,11 +122,18 @@ export function githubTools(env: GitHubToolsEnv, options: GitHubToolsOptions): T
     },
   };
 
-  const openPr: ToolDefinition<{ title: string; body: string; base?: string; draft?: boolean }> = {
+  const openPr: ToolDefinition<{
+    repository?: string;
+    title: string;
+    body: string;
+    base?: string;
+    draft?: boolean;
+  }> = {
     name: 'github_open_pr',
     description:
       'Open a pull request from this ticket\'s branch (push it first with github_push_branch). The body should state the cause, the fix and the evidence, and reference the issue ("Fixes #123"). If a pull request from the branch is already open, returns it instead. `base` defaults to the branch the work started from.',
     input: objectInput({
+      repository,
       title: { type: 'string', min: 1, max: 256, description: 'The title.' },
       body: { type: 'string', max: 60_000, description: 'The description, Markdown.' },
       base: { type: 'string', min: 1, optional: true, description: 'The branch to merge into.' },
@@ -117,7 +141,7 @@ export function githubTools(env: GitHubToolsEnv, options: GitHubToolsOptions): T
     }),
     risk: 'draft',
     async invoke(args, ctx) {
-      const t = await target(ctx.ticket);
+      const t = await target(ctx.ticket, args.repository);
       if ('problem' in t) return error(`No pull request opened. ${t.problem}`);
       const owner = t.repo.split('/')[0];
       // A call repeated after a crash (or by the worker) returns the open one.

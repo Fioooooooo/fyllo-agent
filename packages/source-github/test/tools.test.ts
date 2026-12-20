@@ -46,7 +46,7 @@ function setup(
     ...options.workspace,
   };
   const tools = new Map(source.tools({ workspace }).map((t) => [t.name, t]));
-  return { gh, tools, pushes };
+  return { gh, tools, pushes, source, workspace };
 }
 
 /** Validates the arguments like the framework, then invokes the tool. */
@@ -196,4 +196,50 @@ describe('github_open_pr', () => {
       'expected true or false',
     ]);
   });
+});
+
+test('GitHub as a code host: scoped names, no polling, identity lookup or implicit Sandbox', async () => {
+  const { source, tools, gh, workspace } = setup({
+    workspace: {
+      repositoryName(name) {
+        if (!name)
+          throw Object.assign(new Error('choose app or lib'), { name: 'GitRepositoryError' });
+        return name;
+      },
+      async checkout(_, name) {
+        return {
+          state: 'ready',
+          url: `https://github.com/acme/${name}.git`,
+          branch: BRANCH,
+          base: 'main',
+        };
+      },
+    },
+  });
+  const push = tools.get('github_push_branch');
+  const open = tools.get('github_open_pr');
+  for (const [tool, args] of [
+    [push, {}],
+    [open, { title: 'fix', body: '' }],
+  ] as const) {
+    expect((await call(tool, args)).text).toContain('choose app or lib');
+  }
+  expect(await call(push, { repository: 'lib' }, toolContext())).toEqual({
+    isError: true,
+    text: 'This ticket has no git workspace checkout.',
+  });
+  const [other] = source.tools({ workspace, repoOf: () => 'unwatched/repo' });
+  expect((await call(other, { repository: 'lib' })).text).toContain(
+    'not one this GitHub Source watches',
+  );
+  expect((await call(push, { repository: 'lib' })).text).toContain('acme/lib');
+  expect((await call(open, { repository: 'lib', title: 'fix', body: '' })).isError).toBeUndefined();
+  expect(gh.pull('acme/lib', 1)?.title).toBe('fix');
+  expect(await source.gitCredentials('https://github.com/acme/lib.git')).toMatchObject({
+    password: 'test-token',
+  });
+  expect(gh.requests.map((r) => r.path)).toEqual([
+    '/repos/acme/lib/pulls',
+    '/repos/acme/lib/pulls',
+  ]);
 });

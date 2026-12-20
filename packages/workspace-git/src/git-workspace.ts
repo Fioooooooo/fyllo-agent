@@ -13,27 +13,38 @@ import type { SandboxedWorkspace } from '@fyllo-agent/sandbox';
 import { type GitCredentials, GitError, git, writeAskpass } from './git.js';
 import { GitPushError, type GitPushResult, porcelainOutcome } from './push.js';
 import { workspaceTools } from './tools.js';
-/** The repository a ticket works on. */
 export interface GitRepository {
-  /** Clone URL, without credentials: `https://github.com/acme/shop.git`, or a local path. */
+  /** Clone URL, without credentials: `https://github.com/acme/shop.git`, or a local path (tests). */
   url: string;
-  /** The branch (or tag, or commit) the work starts from. Default: the repository's default branch. */
+  /** The branch, tag or commit work starts from. Default: the repository's default branch. */
   base?: string;
+  /** One line for the Worker: what this repository is. Shown in `describe`. */
+  about?: string;
 }
 
 export interface GitWorkspaceOptions {
-  /** A directory on the host for the mirrors, records and temporary bundles. Created when missing. */
+  /** A directory on the host for the mirrors, the Tickets' records and temporary files. */
   root: string;
-  /** The repository every ticket works on. */
-  repository: string | GitRepository;
-  /**
-   * Credentials for fetching and pushing `url`, on the host; `undefined` for none. Called for
-   * every fetch and push, so a short-lived token is fresh. They never reach a workspace.
-   */
+  /** Shorthand: one repository, checked out at `prepare`. Exactly one of `repository` and `repositories`. */
+  repository?: string | GitRepository;
+  /** The allowlist, by name. Names match `^[a-z0-9][a-z0-9._-]{0,63}$`. */
+  repositories?: Record<string, GitRepository>;
+  /** Allowlist names to check out at `prepare`. Default: none (with `repository`: that one). */
+  checkout?: string[];
+  /** Unchanged: host-side credentials per URL, called for every fetch and push. */
   credentials?(url: string): GitCredentials | undefined | Promise<GitCredentials | undefined>;
   log?: Logger;
 }
 
+export type GitRepositoryErrorCode = 'unknown_repository' | 'repository_required';
+export class GitRepositoryError extends Error {
+  override readonly name = 'GitRepositoryError';
+  readonly code: GitRepositoryErrorCode;
+  constructor(code: GitRepositoryErrorCode, message: string) {
+    super(message);
+    this.code = code;
+  }
+}
 export interface GitWorkspace extends SandboxedWorkspace {
   readonly tools: ToolDefinition[];
   /** The normalized allowlist. */
@@ -160,16 +171,48 @@ function info(record: TicketRecord, repository: string): GitCheckoutInfo | undef
 }
 
 export function gitWorkspace(options: GitWorkspaceOptions): GitWorkspace {
-  const repo =
-    typeof options.repository === 'string' ? { url: options.repository } : options.repository;
-  const only =
-    basename(repo.url, '.git')
-      .toLowerCase()
-      .replace(/[^a-z0-9._-]/g, '-')
-      .replace(/^[^a-z0-9]+/, '') || 'repo';
-  const repositories: Record<string, GitRepository> = { [only]: repo };
-  const eager = [only];
-  const repositoryName = (name?: string) => name ?? only;
+  if ((options.repository === undefined) === (options.repositories === undefined))
+    throw new Error('gitWorkspace: set exactly one of repository and repositories');
+  let repositories: Record<string, GitRepository>;
+  let eager: string[];
+  if (options.repository !== undefined) {
+    const repo =
+      typeof options.repository === 'string' ? { url: options.repository } : options.repository;
+    const name =
+      basename(repo.url, '.git')
+        .toLowerCase()
+        .replace(/[^a-z0-9._-]/g, '-')
+        .replace(/^[^a-z0-9]+/, '') || 'repo';
+    repositories = { [name]: repo };
+    eager = [name];
+  } else {
+    repositories = options.repositories as Record<string, GitRepository>;
+    eager = options.checkout ?? [];
+  }
+  const names = Object.keys(repositories);
+  if (!names.length) throw new Error('gitWorkspace: repositories must not be empty');
+  for (const name of names)
+    if (!/^[a-z0-9][a-z0-9._-]{0,63}$/.test(name))
+      throw new Error(`gitWorkspace: invalid repository name '${name}'`);
+  for (const name of eager)
+    if (!names.includes(name)) throw new Error(`gitWorkspace: unknown checkout '${name}'`);
+  const only = names.length === 1 ? names[0] : undefined;
+  const cwd = only && eager.includes(only) ? only : undefined;
+  function repositoryName(name: string | undefined) {
+    if (name === undefined) {
+      if (only) return only;
+      throw new GitRepositoryError(
+        'repository_required',
+        `Specify a repository: ${names.join(', ')}`,
+      );
+    }
+    if (!names.includes(name))
+      throw new GitRepositoryError(
+        'unknown_repository',
+        `Unknown repository '${name}'. Choose from: ${names.join(', ')}`,
+      );
+    return name;
+  }
   const log = options.log ?? silentLogger;
   const root = resolve(options.root);
   const mirrors = join(root, 'mirrors');
@@ -385,21 +428,87 @@ export function gitWorkspace(options: GitWorkspaceOptions): GitWorkspace {
     return statuses;
   }
 
+  const allowed = Object.entries(repositories).map(
+    ([name, repo]) => `- ${name}: ${repo.about ?? repo.url}`,
+  );
+  function report(record: TicketRecord, statuses: Map<string, Status>) {
+    const lines: string[] = [];
+    for (const [name, status] of statuses) {
+      const entry = record.checkouts[name];
+      if (entry)
+        lines.push(
+          `${name}/: ${status}, state: ${entry.state}, branch: ${record.branch}, start: ${entry.startCommit}`,
+        );
+      if (status === 'foreign')
+        lines.push(
+          `\`${name}/\` exists but is not this Ticket's checkout (its ownership marker is missing or different). Nothing in it was changed. Pushing from it is refused. Move it aside and call workspace_acquire to check the repository out again, or ask a person to inspect it.`,
+        );
+    }
+    return lines;
+  }
+
   function describe(record: TicketRecord, statuses: Map<string, Status>) {
-    const made = info(record, only);
-    if (!made || statuses.get(only) === 'foreign')
-      return `${only}/ exists but is not this Ticket's checkout. Nothing in it was changed. Pushing from it is refused.`;
-    const start =
-      made.startedFrom === 'branch'
-        ? `It continues the branch as the repository had it (the work started from \`${made.base}\`).`
-        : `It started from \`${made.base}\` at ${made.baseCommit.slice(0, 7)}.`;
+    const ready = [...statuses]
+      .filter(([name, status]) => status === 'present' && record.checkouts[name]?.state === 'ready')
+      .map(([name]) => name);
+    const made = cwd && ready.includes(cwd) ? info(record, cwd) : undefined;
+    const intro: string[] = [];
+    if (made) {
+      const start =
+        made.startedFrom === 'branch'
+          ? `It continues the branch as the repository had it (the work started from \`${made.base}\`).`
+          : `It started from \`${made.base}\` at ${made.baseCommit.slice(0, 7)}.`;
+      intro.push(
+        `A git checkout of ${made.url} on the branch \`${made.branch}\`. ${start} Paths in the workspace tools are relative to the checkout.`,
+      );
+    } else {
+      intro.push(
+        `Git repositories you may check out with workspace_acquire({ repository }). Each checkout is in \`<name>/\` on the branch \`${record.branch}\`. Paths in the workspace tools are relative to the ${cwd ? 'checkout' : 'workspace root'}.`,
+        '',
+        ...allowed,
+        '',
+        `Checked out now: ${ready.join(', ') || 'none'}. workspace_repositories shows the current state.`,
+      );
+    }
+    const base = made
+      ? record.checkouts[made.repository]?.baseKind === 'branch'
+        ? `\`origin/${made.base}\` is the base branch. `
+        : ''
+      : '`origin/<base>` is each checkout’s base branch. ';
     return [
-      `A git checkout of ${made.url} on the branch \`${made.branch}\`. ${start} Paths in the workspace tools are relative to the checkout.`,
+      ...intro,
       '',
       '- Read with workspace_read_file and workspace_search; change files with workspace_write_file and workspace_edit_file.',
-      '- workspace_exec runs a shell command, with a time limit, in the checkout. Anything it starts in the background stops when the command ends, so start a server and use it in the same command.',
-      `- Commit with git as usual. ${record.checkouts[only]?.baseKind === 'branch' ? `\`origin/${made.base}\` is the base branch. ` : ''}The workspace has no credentials: a host tool pushes the branch.`,
+      `- workspace_exec runs a command, with a time limit${cwd ? ', in the checkout' : '; set cwd to a checkout'}. Anything it starts in the background stops when the command ends, so start a server and use it in the same command.`,
+      `- Commit with git as usual. ${base}The workspace has no credentials: a host tool pushes a branch; ${only ? 'you may omit its name' : 'name the repository'}.`,
+      ...report(record, statuses),
     ].join('\n');
+  }
+
+  function acquireTool(ticket: Ticket, ctx: Context, requested?: string) {
+    return lock(`ticket:${ticket.shortName}`, async () => {
+      const name = repositoryName(requested);
+      const record = await load(ticket);
+      const statuses = await inspect(record, [name], ctx);
+      const status = statuses.get(name);
+      const result = status === 'missing' ? await acquire(ticket, record, name, ctx) : status;
+      if (result === 'foreign')
+        throw new Error(
+          `\`${name}/\` already exists and is not this Ticket's checkout. Move or remove it, then call workspace_acquire again.`,
+        );
+      const made = record.checkouts[name] as CheckoutRecord;
+      const from =
+        made.startedFrom === 'base'
+          ? `from \`${made.base}\` at \`${made.baseCommit.slice(0, 7)}\``
+          : 'continuing the branch';
+      return `Checked out \`${name}\` in \`${name}/\` on branch \`${record.branch}\`, ${from}${status === 'present' ? ' (already checked out)' : ''}`;
+    });
+  }
+
+  async function listTool(ticket: Ticket, ctx: Context) {
+    const record = await load(ticket);
+    const statuses = await inspect(record, Object.keys(record.checkouts), ctx);
+    return [...allowed, ...report(record, statuses)].join('\n');
   }
   async function checkout(ticket: Ticket, name: string) {
     return info(await load(ticket), name);
@@ -411,7 +520,7 @@ export function gitWorkspace(options: GitWorkspaceOptions): GitWorkspace {
     );
   }
   return {
-    tools: workspaceTools(),
+    tools: workspaceTools({ acquire: acquireTool, list: listTool }),
     repositories,
     repositoryName,
     branchName,
@@ -430,7 +539,7 @@ export function gitWorkspace(options: GitWorkspaceOptions): GitWorkspace {
         }
         return {
           id: `git-${ticket.shortName}`,
-          cwd: only,
+          ...(cwd ? { cwd } : {}),
           env,
           describe: describe(record, statuses),
         };

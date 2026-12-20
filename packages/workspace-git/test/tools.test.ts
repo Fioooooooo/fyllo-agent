@@ -79,6 +79,8 @@ test('the tools, their names and risk levels', () => {
     ['workspace_write_file', 'draft'],
     ['workspace_edit_file', 'draft'],
     ['workspace_exec', 'draft'],
+    ['workspace_acquire', 'read'],
+    ['workspace_repositories', 'read'],
   ]);
 });
 

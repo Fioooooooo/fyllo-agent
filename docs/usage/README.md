@@ -48,5 +48,5 @@ In reading order. Guides without a link are planned.
 | [`@fyllo-agent/source-github`](reference/source-github.md) | `githubSource`: GitHub issues as Triggers, messages as comments, `tools()` for the ticket's branch and pull request; `fakeGitHub` for tests |
 | [`@fyllo-agent/store-sqlite`](reference/store-sqlite.md) | `sqliteStore`: the Store on `node:sqlite` for one machine |
 | [`@fyllo-agent/sandbox`](reference/sandbox.md) | `withSandbox`, `localSandbox` and contracts |
-| [`@fyllo-agent/workspace-git`](reference/workspace-git.md) | `gitWorkspace`: a git checkout per ticket, cloned from a host-side mirror, with file, search and command tools, commands on the host |
+| [`@fyllo-agent/workspace-git`](reference/workspace-git.md) | `gitWorkspace`: on-demand Git checkouts in a Sandbox, file tools, commands and push |
 | [`@fyllo-agent/testing`](reference/testing.md) | `createHarness`, `fakeRuntime`, `scriptedModel`, `cliSource`, `echoPlaybook`, `memoryStore`, the store and model client contract suites |

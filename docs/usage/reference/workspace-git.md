@@ -12,6 +12,27 @@ const provider = withSandbox(localSandbox({ root: './sandboxes' }), git, { kind:
 
 Pass `workspaces: [provider]` to `createFramework`, `workspace: 'git'` to the Playbook and the inner `git` to [GitHub tools](source-github.md). For authenticated access pass `credentials: github.gitCredentials` to `gitWorkspace`. The optional `log` receives push information.
 
+## On-demand checkouts
+
+```ts
+import { gitWorkspace } from '@fyllo-agent/workspace-git';
+
+const git = gitWorkspace({
+  root: './git',
+  repositories: {
+    orders: { url: 'https://github.com/acme/orders.git', about: 'Order state' },
+    payments: { url: 'https://github.com/acme/payments.git', base: 'main' },
+  },
+  checkout: ['orders'],
+});
+```
+
+Use exactly one of `repository` and a nonempty `repositories` allowlist. Names match `^[a-z0-9][a-z0-9._-]{0,63}$`. The shorthand derives its name from the URL's last component without `.git`, lowercases, replaces unsupported characters with hyphens and strips leading non-alphanumerics (empty becomes `repo`). It checks out that repository at prepare. With `repositories` only names in `checkout` are eager (default none).
+
+The working directory is the checkout only for one allowed, eager repository. Otherwise paths stay relative to the Sandbox root, even after acquisition. Tool calls may omit `repository` only for a single allowed repository, regardless of how many are checked out.
+
+`git.repositories` is the normalized allowlist. `git.repositoryName(name)` throws `GitRepositoryError` with code `unknown_repository` or `repository_required`. `await git.checkouts(ticket)` returns all host records by name. Each `GitCheckoutInfo` has `repository, path, url, base, baseCommit, branch, startedFrom` and `state` (`acquiring`, `ready` or `lost`).
+
 ## Preparation and release
 
 **`@fyllo-agent/workspace-git`** implements `SandboxedWorkspace`. Use `withSandbox(backend, git, { kind: 'git' })`. The host keeps a bare mirror per URL, temporary bundles and atomic `records/<shortName>.json` files. A checkout lives in `<name>/` in the Sandbox on `fyllo/<shortName>`. Its base defaults to the remote default branch. It continues a pushed Ticket branch if available. Branch bases have `origin/<base>`, tags retain their tag and commits need no extra ref.
@@ -38,10 +59,12 @@ Anything else (network, authentication) throws as it is. The GitHub tools of `@f
 
 ## The tools
 
-Every worker on a playbook with `workspace: 'git'` gets these, next to its playbook's `tools`. They act on the calling ticket's checkout. Paths are relative to it.
+Every worker on a playbook with `workspace: 'git'` gets these, next to its playbook's `tools`. They use the handle's working directory. For example, read `orders/README.md` or run `workspace_exec({ cwd: 'orders', command: 'git status' })`.
 
 | Tool | Risk | Arguments | What it does |
 |---|---|---|---|
+| `workspace_acquire` | `read` | `repository?` | Check out an allowed repository, or reuse its verified checkout. |
+| `workspace_repositories` | `read` | none | List allowed repositories and verify recorded checkouts without changing them. |
 | `workspace_read_file` | `read` | `path` | The file's text. |
 | `workspace_search` | `read` | `pattern`, `dir?`, `glob?`, `ignoreCase?` | `grep -rnIE` (GNU grep): an extended regular expression over the text files, `path:line:text`. Skips `.git`, `.fyllo` and `node_modules`. |
 | `workspace_write_file` | `draft` | `path`, `content` | Creates or replaces a file; creates missing directories. |

@@ -143,8 +143,8 @@ Inside the running application, `fyllo.decisions(query)` and `fyllo.trigger(id)`
 
 | Tool | Risk | Arguments | Does |
 |---|---|---|---|
-| `github_push_branch` | `draft` | none | Pushes the ticket's branch (`fyllo/<shortName>`), fast-forward only. Returns the commit and a compare link. A refused push (nothing committed, the branch changed on GitHub) is a tool error with the reason. |
-| `github_open_pr` | `draft` | `title`, `body`, `base?`, `draft?` | Opens a pull request from the ticket's branch into `base` (default: the branch the checkout started from). If one from that branch is already open, returns it, so a repeated call opens nothing twice. GitHub's validation errors (`No commits between …`) come back as tool errors. |
+| `github_push_branch` | `draft` | `repository?` | Pushes the ticket's branch (`fyllo/<shortName>`), fast-forward only. Returns the commit and a compare link. A refused push (nothing committed, the branch changed on GitHub) is a tool error with the reason. |
+| `github_open_pr` | `draft` | `repository?`, `title`, `body`, `base?`, `draft?` | Opens a pull request from the ticket's branch into `base` (default: the branch the checkout started from). If one from that branch is already open, returns it, so a repeated call opens nothing twice. GitHub's validation errors (`No commits between …`) come back as tool errors. |
 
 The repository is the one the ticket's checkout was cloned from, and it must be one the Source watches: an HTTPS URL on github.com, such as `https://github.com/acme/shop.git`. For any other checkout the tools refuse. Titles and bodies pass through the framework's redaction before they reach GitHub.
 
@@ -276,7 +276,7 @@ Notes:
 - A labelled issue is `start`: with `mode: 'observe'` and a listed human who didn't address the agent (`inferred`), it becomes a `would_accept` decision. A listed human who mentions the agent is `explicit` and always runs.
 - A comment that mentions the agent is a `candidate`: the router decides. The router isn't available yet, so such comments wait (their disposition shows `routing`).
 - `pr_open → done` is reported by the worker for now. A later version ends the ticket when the pull request is merged (`endOn`).
-- `workspace: 'git'` and the two [GitHub tools](#the-github-tools) let the worker change the code and open the pull request. The playbook needs a `gitWorkspace` in `workspaces` and `github.tools({ workspace })` in `tools`, as in step 2.
+- `workspace: 'git'` and the two [GitHub tools](#the-github-tools) let the worker change the code and open the pull request. The playbook needs the wrapped Git provider in `workspaces` and `github.tools({ workspace })` in `tools`, as in step 2.
 
 ## Testing without GitHub
 
@@ -302,3 +302,27 @@ expect((await fyllo.decisions()).filter((d) => d.kind === 'would_accept')).toHav
 ```
 
 The fake also serves pull requests for the tools: `gh.pull(repo, number)` shows one, `gh.openPull(…)` opens one as a person, and `fakeGitHub({ checkPull })` refuses a new pull request with GitHub's message (for example after checking a local repository for the branch). See the [reference](reference/source-github.md) for the fake's full API.
+
+Both tools resolve `repository` against the Git allowlist. Omit it only for one allowed repository. The checkout must be ready and mapped to a watched GitHub repository. Push also requires the Sandbox on the handle.
+
+## GitHub as a code host only
+
+If another Source supplies the issues, leave GitHub out of `createFramework({ sources })`. Without `start()` there is no polling or identity request. Keep `repos` for credentials and tool targets:
+
+```ts
+import { githubSource } from '@fyllo-agent/source-github';
+import { gitWorkspace } from '@fyllo-agent/workspace-git';
+
+const github = githubSource({ repos: ['acme/orders', 'acme/payments'], token: process.env.GITHUB_TOKEN! });
+const git = gitWorkspace({
+  root: './git',
+  repositories: {
+    orders: { url: 'https://github.com/acme/orders.git' },
+    payments: { url: 'https://github.com/acme/payments.git' },
+  },
+  credentials: github.gitCredentials,
+});
+const githubKit = { tools: github.tools({ workspace: git }) };
+```
+
+Put `githubKit` in the Playbook's `kits` and wrap `git` as above. After `workspace_acquire({ repository: 'payments' })` and a commit, use `github_push_branch({ repository: 'payments' })` and `github_open_pr({ repository: 'payments', title, body })`.
