@@ -87,10 +87,10 @@ interface ActionPolicy {
 }
 
 interface Limits {
-  maxTurns?: number;
+  maxTurns?: number;                   // Worker turns started across all Assignments of the Ticket
   maxCostUsd?: number;
   maxDurationMs?: number;              // wall clock from accept to end
-  stallMs?: number;                    // no runtime event while working → Attention
+  stallMs?: number;                    // no runtime event during a turn → interrupt the Worker
   maxApprovalsPending?: number;
 }
 

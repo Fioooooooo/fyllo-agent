@@ -51,7 +51,7 @@ export interface WorkerKit {
 
 /**
  * An application-defined kind of work. A subset of the design: correlation,
- * `endOn`, limits, hooks, spawning and approvals are not built yet.
+ * `endOn`, cost limits, hooks, spawning and approvals are not built yet.
  */
 export interface Playbook {
   id: string;
@@ -64,6 +64,8 @@ export interface Playbook {
   match(trigger: Trigger, admission: Admission): Match;
   mode: PlaybookMode;
   priority: Priority;
+  /** Per Ticket: worker turns across Assignments; silence during one turn. */
+  limits?: { maxTurns?: number; stallMs?: number };
 
   /** Natural language. Becomes part of the worker's system prompt. */
   instructions: string;

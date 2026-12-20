@@ -14,7 +14,7 @@ export type Effect =
       { ticket: TicketId; assignment: string; input: string; mode: 'steer' | 'queue' }
     >
   | EffectOf<'send_message', { message: OutboundMessage; redactions?: number }>
-  | EffectOf<'close_session', { ticket: TicketId; session: string }>
+  | EffectOf<'close_session', { ticket: TicketId; session: string; interrupt?: true }>
   | EffectOf<'release_workspace', { ticket: TicketId; kind: string; mode: WorkspaceReleaseMode }>
   | EffectOf<
       'router_relay',
@@ -36,6 +36,7 @@ interface EffectOf<K extends string, P> {
  * The `orderKey` of a worker session's effects (`prepare_workspace`, `launch`, `deliver_input`,
  * `close_session`, `release_workspace`): they run strictly in order, so the workspace is ready
  * before the worker starts and an Input never reaches a worker before its assignment card.
+ * An interrupt that unblocks a stalled turn's workspace release bypasses that queue.
  */
 export function sessionOrderKey(ticket: TicketId): string {
   return `${ticket}:session`;

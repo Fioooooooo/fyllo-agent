@@ -54,8 +54,8 @@ export function toolCallEnded(b: TransitionBuilder, cmd: CommandOf<'ToolCallEnde
 }
 
 /**
- * Marks the ticket's `running` calls `interrupted` (the host stopped during them) and returns
- * them, for the recovery note.
+ * Marks calls still running at host restart or a Worker limit as interrupted.
+ * Recovery includes them in the next assignment card.
  */
 export function interruptToolCalls(b: TransitionBuilder, ticket: Ticket): ToolCallEntry[] {
   const interrupted: ToolCallEntry[] = [];

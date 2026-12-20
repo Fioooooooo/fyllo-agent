@@ -19,9 +19,9 @@ const transition = decide(state, command, env);
 - `decide` is pure: no I/O, and the same `state`, `command` and `env` always give the same transition. It never mutates `state`.
 - `State` is `{ config: { gate, playbooks }, triggers, threads, tickets, dispositions }`, a snapshot holding what the command needs. A record missing from a map is treated as not existing.
 - `Env` is `{ now: Date; newId(): string }`.
-- `Command`: `Receive`, `RouterDelivered`, `RouterDecided`, `RouterFinished`, `AssignmentStarted`, `TurnStarted`, `TurnEnded`, `InputConsumed`, `WorkerReported`, `HandedBack`, `WorkerAcked`, `RuntimeError`, `Recover`, `MessageSent`, `EffectFailed`, `EffectRecovered`, `ToolCallStarted`, `ToolCallEnded`, `WorkspacePrepared`, `WorkspaceReleased`.
+- `Command`: `Receive`, `RouterDelivered`, `RouterDecided`, `RouterFinished`, `AssignmentStarted`, `TurnStarted`, `TurnEnded`, `TurnStalled`, `InputConsumed`, `WorkerReported`, `HandedBack`, `WorkerAcked`, `RuntimeError`, `Recover`, `MessageSent`, `EffectFailed`, `EffectRecovered`, `ToolCallStarted`, `ToolCallEnded`, `WorkspacePrepared`, `WorkspaceReleased`.
 - `parseReportInput(args)` checks untrusted `report` arguments; `reportInputSchema` is their JSON Schema.
-- `Effect` kinds: `prepare_workspace`, `launch`, `deliver_input`, `send_message`, `close_session`, `release_workspace`, `router_relay`. Each has a `key` (idempotency, unique per kind) and an optional `orderKey` (effects with the same `orderKey` run in order). `prepare_workspace`, `launch`, `deliver_input`, `close_session` and `release_workspace` of one ticket share the `orderKey` `<ticket>:session`. An optional `notBefore` delays an effect; stores save it as `dueAt`.
+- `Effect` kinds: `prepare_workspace`, `launch`, `deliver_input`, `send_message`, `close_session`, `release_workspace`, `router_relay`. Each has a `key` (idempotency, unique per kind) and an optional `orderKey` (effects with the same `orderKey` run in order). `prepare_workspace`, `launch`, `deliver_input`, `close_session` and `release_workspace` of one ticket share the `orderKey` `<ticket>:session`. A stalled turn after a terminal report is interrupted without waiting behind its own Workspace release. An optional `notBefore` delays an effect; stores save it as `dueAt`.
 
 ## What `Receive` does
 
@@ -52,7 +52,8 @@ One Router session handles one Trigger per turn. Its system prompt contains the 
 | `RuntimeError` | The turn failed. Transient: the Assignment ends with `retry` (and `error`), the session is closed, and a new Assignment launches in a fresh session after 10 s (20 s for the second retry in a row) with a recovery note. A third transient error in a row, or a permanent one: the Ticket ends `failed` and people get a short failure message |
 | `Recover` | The running Assignment ends with `host_restart`; a new one gets a recovery note and launches now (worker was mid-turn or has unread Inputs) or when the next Input arrives (worker was idle). Tool calls still `running` become `interrupted`, and the note names them |
 | `ToolCallStarted` / `ToolCallEnded` | `{ ticket, tool, args, risk? }` numbers a host tool call in `toolCalls` as `running` and writes its record (reply `{ type: 'tool_call', n }`); `{ ticket, n, outcome, risk?, args, issues?, text?, data? }` sets the outcome, duration and length and writes the full record, the text cut at 1,000,000 characters. Ended tickets record calls too |
-| `TurnStarted` / `TurnEnded` | Track whether a turn is in progress. `TurnEnded` stores the worker's last text, and closes the session if the Ticket ended during the turn |
+| `TurnStalled` | Interrupt a silent turn, close its session and release the slot. A terminal report already accepted keeps its outcome. |
+| `TurnStarted` / `TurnEnded` | Track whether a turn is in progress. Starts increment `Ticket.turns`; [Worker limits](../../writing-a-playbook.md#worker-limits) apply before another turn, retry or recovery. `TurnEnded` stores the worker's last text, and closes the session if the Ticket ended during the turn |
 | `InputConsumed` | Marks one Input consumed (`TurnEnded` with `consumeDelivered: true` marks all delivered ones, for runtimes that can't report it) |
 | `MessageSent` | Marks a ledger entry `sent`, with the Source's message id. The dispatcher submits it after `Source.send` succeeds |
 | `EffectFailed` / `EffectRecovered` | Record a failed effect in `effectFailures` (a newer failure of the same effect replaces the older one), or mark it resolved |
@@ -66,6 +67,7 @@ What an open Ticket is doing (`null` once it has ended). The first matching rule
 
 | Activity | When |
 |---|---|
+| `needs_person/blocked` | The last Assignment ended with `limit_exceeded`, even if another Input arrived |
 | `needs_person/blocked` | An unresolved `effectFailures` entry and no person has written since it failed. This comes first: the person may never have received the question or result |
 | `needs_person/answer` | The latest report has a `question` and no person has written since |
 | `needs_person/review` | The latest report is `ready` and no person has written since (a message the worker handed back doesn't count as writing) |

@@ -75,6 +75,8 @@ interface Transition {
 | `MessageSent(message)`, `EffectFailed(effect, error, permanent)`, `EffectRecovered(effect)` | the effect dispatcher: a message went out; an effect of a ticket failed for good or 3 times in a row; such an effect succeeded after all |
 | `Recover(ticket)` | the shell on start, once per open ticket |
 | `AssignmentStarted`, `InputConsumed`, `TurnEnded`, `RuntimeError`, `UsageReported` | runtime events |
+| `TurnStarted(ticket)` | Worker turn started; counts toward the Ticket's `maxTurns` |
+| `TurnStalled(ticket)` | no runtime event for `stallMs` during a Worker turn |
 | `Tick(now)` | timer: eval deadlines, stall checks, approval expiry, limits |
 | `Stop(ticket, actor)`, `Retry(ticket)`, `Pause()`, `Resume()` | panel / admin API |
 
@@ -168,7 +170,7 @@ One session per Ticket (`worker:<ticketId>`), opened on the first launch and reu
 
 **Turn end without a report:** recorded as activity `idle`, with the last assistant text stored as an informal summary. An idle Ticket wakes on the next Input.
 
-**Background work:** handled by the runtime adapter. The framework only requires that a turn eventually ends, and `stallMs` enforces this.
+**Background work:** handled by the runtime adapter. `stallMs` bounds silence during a turn, not its total duration.
 
 ## Prompt assembly
 
@@ -186,7 +188,7 @@ System prompt sections, in this order. Stable sections come first so prompt cach
 
 Runtimes that support mid-conversation system messages may deliver 6–7 as such instead of rewriting the system prompt, which preserves the cache.
 
-`SessionSpec.system` carries the stable sections 1–5 as `PromptSection[]`. The volatile sections 6–7 come from `SessionSpec.context()`, which renders them from the current ticket. A runtime calls it before every model request; one that can't hook each request calls it at least at the start of every turn. A report can change the stage in the middle of a turn, so the next request already sees the new stage, its allowed transitions and the evidence still missing. Section 2 is one Markdown text from the application (`createFramework({ prompt: { team } })`). Section 7 holds the mandate until limits exist.
+`SessionSpec.system` carries the stable sections 1–5 as `PromptSection[]`. The volatile sections 6–7 come from `SessionSpec.context()`, which renders them from the current ticket. A runtime calls it before every model request; one that can't hook each request calls it at least at the start of every turn. A report can change the stage in the middle of a turn, so the next request already sees the new stage, its allowed transitions and the evidence still missing. Section 2 is one Markdown text from the application (`createFramework({ prompt: { team } })`). The Worker policy section includes the Mandate and, when `maxTurns` is set, the turns remaining after this turn.
 
 **Cards and Inputs preview, `read` fetches.** Text over 2,000 characters is cut in the assignment card and in Inputs, with a `read` pointer to the whole: `trigger/<id>`. The card always carries pointers for the ticket (`ticket/<id>`), its threads (`thread/<ref>`) and each piece of evidence (`ticket/<id>/evidence/<name>`, with a 200-character preview).
 
@@ -261,6 +263,10 @@ DeepSeek's "Inline & Spill", made a framework rule:
 
 ## Health and the watchdog
 
+**Current Worker limits.** `maxTurns` counts `turn.started` events per Ticket, including retries. The last allowed turn may finish the Ticket. If the Ticket is still open when that turn ends, fails or is interrupted by a host restart, it cannot launch again. `stallMs` runs only inside a turn and resets on every runtime event for that session. Either limit ends an active Assignment with `limit_exceeded` and records `Assignment.limit`; the Ticket stays open and blocked. A stall after a terminal report interrupts the remaining turn without changing the outcome. That interrupt bypasses the workspace release waiting for the same turn.
+
+**Target checks:**
+
 | Check | Attention raised when |
 |---|---|
 | Stall | A ticket is `working` with no runtime event for `stallMs` |
@@ -287,7 +293,7 @@ Attention items go to the panel and, optionally, an ops channel.
 - **Per-ticket ledger:** stage changes, reports, approvals, tool calls with risk, usage and cost. Every host tool call is recorded with its number on the ticket, tool, risk, raw arguments, the guard's answer, the validation issues or the full result, and its duration. The model gets the capped result; the full one is readable as `ticket/<id>/tool/<n>`.
   - **Where it is kept.** The Ticket holds a short entry per call, `{ n, tool, risk?, outcome, at, durationMs?, chars? }`, numbered from 1 per ticket; it stays small, and the watchdog and a panel read it. The full record `{ id: '<ticketId>/<n>', ticket, n, tool, args, issues?, text?, data? }` is a document in the Store's `toolCalls`, so a ticket's document doesn't grow with tool output. The entry's `outcome` is authoritative.
   - **Through the core.** A host tool call is two commands: `ToolCallStarted` (assigns `n`, writes the raw arguments and the risk, outcome `running`), sent after validation and the action policy, right before the tool runs, so an interrupted call shows its risk; and `ToolCallEnded` (the outcome and the full record). A call that never runs (invalid, denied, refused by the guard, or whose validation threw) is started and ended at once. If the start can't be recorded, the tool doesn't run.
-  - **Outcomes:** `ok`; `error` (the result had `isError`); `failed` (the tool or its validation threw); `invalid` (validation issues); `denied` (the action policy); `unavailable` (the guard: the tool isn't offered); `interrupted` (still `running` when the host restarted); `running` while it runs.
+  - **Outcomes:** `ok`; `error` (the result had `isError`); `failed` (the tool or its validation threw); `invalid` (validation issues); `denied` (the action policy); `unavailable` (the guard: the tool isn't offered); `interrupted` (still `running` on host restart or when a Worker limit was reached); `running` while it runs.
   - **Limits.** A result over 4,000 characters reaches the model as its first 4,000 and a line `… (N chars) The whole result: read ticket/<id>/tool/<n>`. The stored text is cut at 1,000,000 characters (`chars` keeps the full length), so one tool can't fill the database. `data` is kept only when it is a document (JSON values and Dates); anything else is left out and logged.
   - **Observers** get a `tool.called` event per ended call: ticket, `n`, tool, risk, outcome, duration.
 - **Observers** export the same events to logs, metrics or OpenTelemetry.

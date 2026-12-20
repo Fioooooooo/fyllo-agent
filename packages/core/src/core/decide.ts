@@ -13,6 +13,7 @@ import {
   assignmentStarted,
   inputConsumed,
   turnEnded,
+  turnStalled,
   turnStarted,
   workerReported,
 } from './worker.js';
@@ -26,6 +27,9 @@ import { workspacePrepared, workspaceReleased } from './workspace.js';
 export function decide(state: State, command: Command, env: Env): Transition {
   const b = new TransitionBuilder(state, env);
   switch (command.type) {
+    case 'TurnStalled':
+      turnStalled(b, command);
+      break;
     case 'RouterDecided':
     case 'RouterFinished':
     case 'RouterDelivered':

@@ -18,12 +18,12 @@
 | `Trigger` | A stored `TriggerInput` plus `source` and `receivedAt` |
 | `Thread` | `{ id, triggers, subscriptions, batch }` |
 | `Subscription` | `{ ticket, kind: 'owner' \| 'context' }` |
-| `Ticket` | One unit of work: `shortName`, `mandate`, `routerNote?`, `status` (`'open' \| 'ended'`), `outcome`, `stage`, `threads`, `channels`, `assignments`, `inputs`, `reports`, `evidence`, `messages`, `effectFailures`, `toolCalls` (the tool call ledger), `workspace?` (`TicketWorkspace`: `{ kind, id?, cwd?, preparedAt?, released?: { mode, at } }`) |
+| `Ticket` | One unit of work: `shortName`, `mandate`, `routerNote?`, `turns?` (Worker turns started), `status` (`'open' \| 'ended'`), `outcome`, `stage`, `threads`, `channels`, `assignments`, `inputs`, `reports`, `evidence`, `messages`, `effectFailures`, `toolCalls` (the tool call ledger), `workspace?` (`TicketWorkspace`: `{ kind, id?, cwd?, preparedAt?, released?: { mode, at } }`) |
 | `TicketMessage` | An entry in the ticket's message ledger: `{ id, to, text, status: 'queued' \| 'sent' \| 'failed', queuedAt, sentAt?, sourceMessageId?, ackOf? }`. Every message to people is recorded when it is queued. `ackOf`: the message acknowledges that Trigger |
 | `EffectFailure` | `{ kind, key, error, permanent, at, resolvedAt? }`: an effect of the ticket that was parked (`permanent`) or failed 3 times in a row |
 | `TicketInfo` | Read-only view for your code: `{ id, title, shortName, playbook, playbookVersion, stage, status, outcome?, data }`. `ticketInfo(ticket)` builds one. `shortName` is `<playbook>-<up to 4 title words>-<last 6 chars of the id>`, lowercase ASCII, at most 48 characters, safe for branches and directories; `shortNameFor(playbook, title, id)` computes it. |
 | `Mandate` | What an accept granted: playbook and version, strength, actor, source, `matchedBy`, scope |
-| `Assignment` | Binding of a ticket to a worker session: `status` (`pending → running → ended`), `inTurn`, `endReason`, `error` (the runtime error that ended it), `recovery?: string` (the note in the assignment card after restart or retry), and `waitsForInput` (pending, launches when the next Input arrives) |
+| `Assignment` | Binding of a ticket to a worker session: `status` (`pending → running → ended`), `inTurn`, `endReason`, `limit?` (`maxTurns` or `stallMs`), `error` (the runtime error that ended it), `recovery?: string` (the note in the assignment card after restart or retry), and `waitsForInput` (pending, launches when the next Input arrives) |
 | `Input` | Something delivered to a worker: `kind` is `trigger` (a Trigger on its thread); approval results and notes come later. `handedBack?: { reason, at }` when the worker handed it back |
 | `ReportInput` | Arguments of the `report` tool: `{ state, stage?, evidence?, summary, message?, question? }` |
 | `Report`, `Evidence`, `EvidenceInput` | Accepted reports and attached evidence |

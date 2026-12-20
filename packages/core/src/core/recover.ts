@@ -3,7 +3,13 @@ import type { ToolCallEntry } from '../domain/tool-call.js';
 import type { TransitionBuilder } from './builder.js';
 import type { CommandOf } from './commands.js';
 import { interruptToolCalls } from './tool-calls.js';
-import { addAssignment, endAssignment, queueLaunch, runningAssignment } from './worker.js';
+import {
+  addAssignment,
+  checkTurns,
+  endAssignment,
+  queueLaunch,
+  runningAssignment,
+} from './worker.js';
 
 /**
  * Recovery on start (design 04, "Recovery"): the host stopped while the ticket's Assignment
@@ -16,6 +22,7 @@ export function recover(b: TransitionBuilder, cmd: CommandOf<'Recover'>): void {
   const running = runningAssignment(b, cmd.ticket, 'no running assignment to recover');
   if (!running) return;
   const { ticket, assignment: old } = running;
+  if (checkTurns(b, ticket, old)) return;
   const wasInTurn = old.inTurn;
   endAssignment(old, 'host_restart', b.env.now);
   old.inTurn = false;

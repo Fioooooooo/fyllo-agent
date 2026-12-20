@@ -11,7 +11,7 @@ These pages ship in `@fyllo-agent/core`. Tell a coding agent: “Read `node_modu
 | Area | Available now | Not available yet |
 |---|---|---|
 | Intake | Deduplication, Thread subscriptions, Gate, Playbook matching and Router `accept` / `ignore` | Cross-Thread correlation, Router `attach` / `stop` |
-| Work | Stages, evidence, Reports, tool policies, kits and per-Ticket Workspaces | Approvals, hooks, child Tickets and Playbook budgets |
+| Work | Stages, evidence, Reports, tool policies, kits, per-Ticket Workspaces and [Worker limits](writing-a-playbook.md#worker-limits) | Approvals, hooks, child Tickets and spending budgets |
 | Lifecycle | Worker slots, terminal stages, effect retries, lease and recovery of open Tickets | `endOn`, resuming ended Tickets, pause and the panel |
 | GitHub | Issue events, replies, pushing a branch and opening a PR | PR, review and CI Triggers |
 

@@ -1,6 +1,6 @@
 # 05 Safety
 
-> Target controls, not deployment guarantees. The current engine refuses calls requiring approval. Ticket budgets and approval workflows are not implemented. [Deployment constraints](../usage/production.md) apply even when a Playbook allows only `read` and `draft`.
+> Target controls, not deployment guarantees. The current engine refuses calls requiring approval. The engine enforces Worker slots, turn counts and stalls, but not spending budgets or approval workflows. [Deployment constraints](../usage/production.md) apply even when a Playbook allows only `read` and `draft`.
 
 This document covers who may cause work, what workers may do, and how the framework limits damage when an agent is wrong or manipulated. It builds on [01](01-domain-model.md)–[04](04-engine.md).
 
@@ -74,7 +74,9 @@ The framework process itself holds secrets, and workspace commands run next to i
 
 ## Budgets and limits
 
-Per playbook ([03](03-playbooks.md)): `maxTurns`, `maxCostUsd`, `maxDurationMs`, `stallMs`. Global: `slots`, a per-playbook concurrency cap (`maxOpenTickets`), and a daily spend cap for the deployment. When the daily cap is reached, the framework pauses new launches and raises Attention.
+The current engine enforces optional `Playbook.limits.maxTurns` and `Playbook.limits.stallMs` ([Worker limits](04-engine.md#health-and-the-watchdog)) and global `scheduler.slots`.
+
+The target also includes `maxCostUsd` and `maxDurationMs` per Playbook ([03](03-playbooks.md)), a per-playbook concurrency cap (`maxOpenTickets`), and a daily spend cap for the deployment. When the daily cap is reached, the framework pauses new launches and raises Attention.
 
 ## Communication safety
 

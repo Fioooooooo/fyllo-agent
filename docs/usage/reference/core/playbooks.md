@@ -41,6 +41,8 @@ const gate = allowlistGate({
 
 `Playbook`, `StageSpec`, `Match`, `PlaybookMode`, `Priority`, `CommunicationPolicy`, `ActionPolicy`: see [Writing a playbook](../../writing-a-playbook.md). A playbook without `actions` gets this policy: `{ read: 'auto', draft: 'auto', reversible: 'deny', irreversible: 'deny' }`.
 
+`Playbook.limits?: { maxTurns?: number; stallMs?: number }` sets [Worker limits](../../writing-a-playbook.md#worker-limits) for each Ticket.
+
 Core exports `WorkerKit { instructions?: string; tools?: ToolDefinition[] }`. `Playbook.kits?: WorkerKit[]` adds tools after Playbook tools and before Workspace tools. Trimmed, nonempty kit instructions follow the Playbook instructions in order, separated by blank lines before Stages.
 
 `Playbook.tools?: (string | ToolDefinition)[]` accepts registry names or definitions. `createFramework` now throws for missing names and distinct tools sharing a name in the registry, a Workspace provider or a Worker's list (including protocol names). The same object counts once. Input schema conversion errors also throw (see [Tools](tools.md)).

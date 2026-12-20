@@ -7,6 +7,7 @@ import type { WorkspaceReleaseMode } from '../spi/workspace.js';
 
 /** Everything that can change the engine's state. Processed one at a time. */
 export type Command =
+  | { type: 'TurnStalled'; ticket: TicketId }
   | ({ type: 'RouterDecided'; trigger: TriggerId; reason: string } & (
       | { kind: 'accept'; playbook: string; title?: string; note?: string }
       | { kind: 'ignore' }

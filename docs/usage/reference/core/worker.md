@@ -15,7 +15,7 @@ The engine supplies the prompt and protocol tools. A [runtime](runtime.md) deliv
 | Playbook | `playbook` | The playbook's id, version, description, `instructions`, kit instructions, all stages, the word limit and the ack policy |
 | Workspace | `workspace` | `# Workspace` and the handle's `describe`, when the playbook has a `workspace` |
 
-`SessionSpec.context()` renders the sections that change, from the ticket as it is now: `stage` (the current stage, the allowed next stages with the evidence each one still needs, the evidence attached) and `policy` (who asked for the work, explicit or inferred). A runtime calls it before every model request, so a stage change in the middle of a turn shows on the next request. For an ended ticket it returns one `stage` section saying the ticket is over.
+`SessionSpec.context()` renders the sections that change, from the ticket as it is now: `stage` (the current stage, the allowed next stages with the evidence each one still needs, the evidence attached) and `policy` (who asked for the work, explicit or inferred, and turns remaining after this one if `maxTurns` is set). A runtime calls it before every model request, so a stage change in the middle of a turn shows on the next request. For an ended ticket it returns one `stage` section saying the ticket is over.
 
 Write `prompt.team` as Markdown that starts with its own heading, for example `# Team`. Keep it short and stable: changing it invalidates the prompt cache of every new session.
 

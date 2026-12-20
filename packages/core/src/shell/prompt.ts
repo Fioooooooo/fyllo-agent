@@ -107,7 +107,7 @@ export function workerContext(playbook: Playbook, ticket: Ticket | undefined): P
   }
   return [
     { name: 'stage', text: stageSection(playbook, ticket) },
-    { name: 'policy', text: policySection(ticket) },
+    { name: 'policy', text: policySection(ticket, playbook.limits?.maxTurns) },
   ];
 }
 
@@ -138,14 +138,20 @@ function stageSection(playbook: Playbook, ticket: Ticket): string {
   ].join('\n');
 }
 
-function policySection(ticket: Ticket): string {
+function policySection(ticket: Ticket, maxTurns?: number): string {
   const { mandate } = ticket;
   const who = mandate.actor.name ?? mandate.actor.id;
   const strength =
     mandate.strength === 'explicit'
       ? `${who} asked for this work (explicit).`
       : `Nobody asked for this work directly; it started from an event by ${who} (inferred). Stay within the playbook and ask before anything a person would not expect.`;
-  return ['# Policy', `Mandate: ${strength}`].join('\n');
+  return [
+    '# Policy',
+    `Mandate: ${strength}`,
+    ...(maxTurns === undefined
+      ? []
+      : [`Turns remaining after this turn: ${Math.max(0, maxTurns - (ticket.turns ?? 0))}.`]),
+  ].join('\n');
 }
 
 /** The first message of an Assignment. */

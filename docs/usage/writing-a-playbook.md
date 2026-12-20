@@ -2,7 +2,7 @@
 
 A playbook defines one kind of work: what starts it, what the worker is told, and the milestones (stages) the work must pass. The engine checks stage transitions, evidence names and tool permissions in code. Use `instructions` to explain how the Worker should do the work.
 
-> **Status:** this page covers the fields available today. Correlation, `endOn`, approvals, limits, hooks and child tickets are not built yet.
+> **Status:** this page covers the fields available today. Correlation, `endOn`, approvals, spending budgets, hooks and child tickets are not built yet.
 
 ## A complete example
 
@@ -87,6 +87,19 @@ Routing uses the configured runtime automatically. The Router can `ignore` or `a
 
 Start every proactive playbook in `observe`, review the `would_accept` decisions, then switch to `auto`.
 
+## Worker limits
+
+Set either limit or both on a Playbook. Omitted limits are not enforced.
+
+```ts
+limits: { maxTurns: 8, stallMs: 120_000 },
+```
+
+- `maxTurns` counts Worker turns started across all Assignments of a Ticket, including retries and follow-ups. A turn can make several model requests; [`loopRuntime.maxSteps`](reference/core/runtime.md) limits those separately. The final allowed turn can still complete the Ticket.
+- `stallMs` interrupts a turn after this many milliseconds without a runtime event. Every runtime event for the Worker resets the timer. Waiting for a slot or a person's reply between turns does not count.
+
+If a limit is reached while the Ticket is open, the Assignment ends with `endReason: 'limit_exceeded'` and `limit: 'maxTurns'` or `'stallMs'`. The Ticket stays open with activity `needs_person/blocked`. New Inputs and restarts do not start another turn.
+
 ## Stages and evidence
 
 The worker moves the ticket between stages with the `report` protocol tool. The framework refuses a report when:
@@ -159,7 +172,7 @@ A message is never posted twice: if the same text (after the `maxWords` cut, ign
 
 ## What the worker sees
 
-The worker's system prompt has the framework's base rules, your team section (`createFramework({ prompt: { team } })`), and then the playbook: its `description`, `instructions`, every stage with its next stages and required evidence, the word limit and the ack policy. Before every model request the framework adds the current stage, the stages allowed next with the evidence each still needs, and who asked for the work.
+The worker's system prompt has the framework's base rules, your team section (`createFramework({ prompt: { team } })`), and then the playbook: its `description`, `instructions`, every stage with its next stages and required evidence, the word limit and the ack policy. Before every model request the framework adds the current stage, the stages allowed next with the evidence each still needs, who asked for the work and, when configured, the remaining turns.
 
 Its tools are the protocol tools and the tools in `tools`, each with its name, `description` and input schema. Name the tools in `instructions` where the order of work matters ("read the issue with `tracker_issue_read` first").
 

@@ -172,6 +172,7 @@ export function createFramework(options: FrameworkOptions): Framework {
   };
   /** Worker sessions in a turn in this process, from runtime events. */
   const inTurn = new Set<string>();
+  const stalls = new Map<string, { ms: number; timer?: ReturnType<typeof setTimeout> }>();
   let routerKey = 'router:1';
   let routing: TriggerId | undefined;
   let routerState: 'open' | 'failed' | 'closed' = 'closed';
@@ -185,6 +186,12 @@ export function createFramework(options: FrameworkOptions): Framework {
     if (active) await runtime.interrupt({ key });
     await runtime.close({ key });
   }
+  async function clearSessions() {
+    for (const stall of stalls.values()) clearTimeout(stall.timer);
+    stalls.clear();
+    await closeRouter();
+  }
+
   // Without input.consumed, only successful sends belong to the turn that ends.
   const deliveries = new Map<string, { ids: string[]; ended: boolean }>();
   /** Aborts workspace preparation when the engine stops. */
@@ -408,20 +415,23 @@ export function createFramework(options: FrameworkOptions): Framework {
           }),
           redactor,
         ),
-        context: async () =>
-          redactSections(
-            workerContext(
-              playbook,
-              redactor.deep(await store.transaction((tx) => tx.tickets.get(ticket.id))),
-            ),
-            redactor,
-          ),
+        context: async () => {
+          // A runtime can immediately start a queued turn, before TurnEnded commits or
+          // close_session reaches it. Never issue a request after the Ticket hit its limit.
+          if (playbook.limits) await tail;
+          const current = await store.transaction((tx) => tx.tickets.get(ticket.id));
+          const limit = current?.assignments.at(-1)?.limit;
+          if (limit) throw new PermanentError(`worker reached ${limit}`);
+          return redactSections(workerContext(playbook, redactor.deep(current)), redactor);
+        },
         tools,
         guard: recordRefusals(allowOnly(tools.map((t) => t.name)), ledger, log),
       };
       if (workspace) spec.workspace = workspace;
       if (workerModel) spec.model = workerModel;
       const session = await runtime.openSession(spec);
+      const ms = playbook.limits?.stallMs;
+      if (ms !== undefined) stalls.set(session.key, { ms });
       // Record the start before the card goes out, so the turn's events find a running assignment.
       const { reply } = await submit({
         type: 'AssignmentStarted',
@@ -506,7 +516,14 @@ export function createFramework(options: FrameworkOptions): Framework {
     },
 
     async close_session({ payload }) {
+      clearTimeout(stalls.get(payload.session)?.timer);
+      stalls.delete(payload.session);
+      if (payload.interrupt) await runtime.interrupt({ key: payload.session });
       await runtime.close({ key: payload.session });
+      if (payload.interrupt) {
+        inTurn.delete(payload.session);
+        dispatcher?.release(payload.ticket);
+      }
     },
 
     async router_relay({ payload: { thread, delivery } }) {
@@ -635,7 +652,7 @@ export function createFramework(options: FrameworkOptions): Framework {
     }
     await dispatcher?.stop();
     await runtimeSubscription?.dispose();
-    await closeRouter();
+    await clearSessions();
     resolveLost();
   }
 
@@ -656,6 +673,17 @@ export function createFramework(options: FrameworkOptions): Framework {
         });
       }
       return;
+    }
+    const stall = stalls.get(event.session);
+    if (stall) {
+      clearTimeout(stall.timer);
+      if (
+        event.type === 'turn.started' ||
+        (inTurn.has(event.session) && event.type !== 'turn.ended' && event.type !== 'error')
+      ) {
+        stall.timer = setTimeout(() => submitEvent({ type: 'TurnStalled', ticket }), stall.ms);
+        stall.timer.unref?.();
+      }
     }
     let command: Command | undefined;
     switch (event.type) {
@@ -772,7 +800,7 @@ export function createFramework(options: FrameworkOptions): Framework {
       stopping.abort(new Error('the engine is stopping'));
       await dispatcher?.stop();
       await runtimeSubscription?.dispose();
-      await closeRouter();
+      await clearSessions();
       started = false;
       await lease?.dispose();
       lease = undefined;

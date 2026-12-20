@@ -9,6 +9,7 @@ import type { Activity, Ticket } from '../domain/ticket.js';
  */
 export function activityOf(ticket: Ticket): Activity | null {
   if (ticket.status === 'ended') return null;
+  if (ticket.assignments.at(-1)?.endReason === 'limit_exceeded') return 'needs_person/blocked';
   const humanSince = (at: Date) =>
     ticket.inputs.some((i) => i.fromHuman && !i.handedBack && i.at > at);
   // A failed effect comes before questions and reviews: the person may never have received them.

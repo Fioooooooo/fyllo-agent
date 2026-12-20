@@ -2,7 +2,7 @@ import type { Assignment, Ticket } from '../domain/ticket.js';
 import type { TransitionBuilder } from './builder.js';
 import type { CommandOf } from './commands.js';
 import { recoveryNote, restart } from './recover.js';
-import { closeSession, endAssignment, endTicket, runningAssignment } from './worker.js';
+import { checkTurns, closeSession, endAssignment, endTicket, runningAssignment } from './worker.js';
 
 /** New Assignments after transient runtime errors in a row, before the Ticket fails. */
 const RUNTIME_RETRIES = 2;
@@ -23,6 +23,7 @@ export function runtimeError(b: TransitionBuilder, cmd: CommandOf<'RuntimeError'
   const running = runningAssignment(b, cmd.ticket, 'no running assignment');
   if (!running) return;
   const { ticket, assignment: old } = running;
+  if (checkTurns(b, ticket, old)) return;
   old.inTurn = false;
   old.error = cmd.message;
   const retries = retriesInARow(ticket, old);

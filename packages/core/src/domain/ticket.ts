@@ -43,6 +43,8 @@ export interface Assignment {
   /** Initialization context sent in the assignment card after a restart or retry. */
   recovery?: string;
   endReason?: AssignmentEndReason;
+  /** Which Worker limit stopped the session. */
+  limit?: 'maxTurns' | 'stallMs';
   /** The runtime error that ended it, if one did. */
   error?: string;
   createdAt: Date;
@@ -188,6 +190,8 @@ export interface Ticket {
   /** Where messages to people go. */
   channels: ChannelAddress[];
   assignments: Assignment[];
+  /** Number of worker turns started across all Assignments. */
+  turns?: number;
   /** Short handoff from the Router, included in the assignment card. */
   routerNote?: string;
   inputs: Input[];

@@ -13,6 +13,7 @@ import type { TransitionBuilder } from './builder.js';
 import type { CommandOf } from './commands.js';
 import { sessionOrderKey } from './effects.js';
 import { sendOnce } from './outbox.js';
+import { interruptToolCalls } from './tool-calls.js';
 import { queueRelease } from './workspace.js';
 
 /** The Assignment that is not ended, if any. A Ticket has at most one. */
@@ -92,7 +93,12 @@ export function deliverInput(
 
 export function turnStarted(b: TransitionBuilder, cmd: CommandOf<'TurnStarted'>): void {
   const running = runningAssignment(b, cmd.ticket, 'no running assignment');
-  if (running) running.assignment.inTurn = true;
+  if (!running) return;
+  const { ticket, assignment } = running;
+  assignment.inTurn = true;
+  ticket.turns = (ticket.turns ?? 0) + 1;
+  const max = b.state.config.playbooks.get(ticket.mandate.playbook)?.limits?.maxTurns;
+  if (max !== undefined && ticket.turns > max) block(b, ticket, assignment, 'maxTurns');
 }
 
 /**
@@ -119,6 +125,34 @@ export function turnEnded(b: TransitionBuilder, cmd: CommandOf<'TurnEnded'>): vo
     return;
   }
   if (cmd.lastText !== undefined) ticket.lastTurnText = cmd.lastText;
+  checkTurns(b, ticket, assignment);
+}
+
+export function checkTurns(b: TransitionBuilder, ticket: Ticket, assignment: Assignment): boolean {
+  const max = b.state.config.playbooks.get(ticket.mandate.playbook)?.limits?.maxTurns;
+  if (max === undefined || (ticket.turns ?? 0) < max) return false;
+  block(b, ticket, assignment, 'maxTurns');
+  return true;
+}
+
+export function turnStalled(b: TransitionBuilder, cmd: CommandOf<'TurnStalled'>): void {
+  const ticket = b.ticket(cmd.ticket);
+  const assignment = ticket?.assignments.at(-1);
+  if (ticket && assignment?.inTurn) block(b, ticket, assignment, 'stallMs');
+}
+
+function block(
+  b: TransitionBuilder,
+  ticket: Ticket,
+  assignment: Assignment,
+  limit: NonNullable<Assignment['limit']>,
+) {
+  assignment.limit = limit;
+  assignment.inTurn = false;
+  // A final report may have ended the Ticket while the runtime is still in its turn.
+  if (assignment.status !== 'ended') endAssignment(assignment, 'limit_exceeded', b.env.now);
+  interruptToolCalls(b, ticket);
+  closeSession(b, ticket, assignment);
 }
 
 export function inputConsumed(b: TransitionBuilder, cmd: CommandOf<'InputConsumed'>): void {
@@ -256,11 +290,17 @@ export function endAssignment(
 }
 
 export function closeSession(b: TransitionBuilder, ticket: Ticket, assignment: Assignment): void {
+  // A stalled turn must be interrupted before a queued workspace release can proceed.
+  const unblocksRelease = assignment.limit === 'stallMs' && ticket.status === 'ended';
   b.effect({
     kind: 'close_session',
     key: assignment.session,
-    orderKey: sessionOrderKey(ticket.id),
-    payload: { ticket: ticket.id, session: assignment.session },
+    ...(unblocksRelease ? {} : { orderKey: sessionOrderKey(ticket.id) }),
+    payload: {
+      ticket: ticket.id,
+      session: assignment.session,
+      ...(assignment.limit ? { interrupt: true as const } : {}),
+    },
   });
 }
 
