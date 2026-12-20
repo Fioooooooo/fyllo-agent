@@ -35,8 +35,8 @@ describe('Recover', () => {
       { id: 'id-1', status: 'pending', inTurn: false, session: 'worker:id-1' },
     ]);
     expect(ticket.assignments[1]).not.toHaveProperty('waitsForInput');
-    expect(ticket.inputs).toMatchObject([{ kind: 'recovery', consumed: false }]);
-    expect(ticket.inputs[0]?.text).toContain('The host restarted during your turn.');
+    expect(ticket.inputs).toEqual([]);
+    expect(ticket.assignments[1]?.recovery).toContain('The host restarted during your turn.');
     expect(last.effects).toEqual([
       {
         kind: 'launch',
@@ -64,7 +64,7 @@ describe('Recover', () => {
         ? ticketOf(state).inputs.find((i) => i.id === e.payload.input)?.kind
         : e.kind,
     );
-    expect(kinds).toEqual(['recovery', 'trigger']);
+    expect(kinds).toEqual(['trigger']);
   });
 
   test('idle: the new assignment waits for the next input; the ticket stays idle', () => {
@@ -76,7 +76,9 @@ describe('Recover', () => {
       status: 'pending',
       waitsForInput: true,
     });
-    expect(ticketOf(state).inputs[0]?.text).toContain('The host restarted while you were waiting.');
+    expect(ticketOf(state).assignments[1]?.recovery).toContain(
+      'The host restarted while you were waiting.',
+    );
     expect(activityOf(ticketOf(state))).toBe('idle');
 
     // A person writes: now it launches, and the note comes before the message.

@@ -144,7 +144,9 @@ export const card = (view: TurnView) => JSON.parse(view.messages[0]?.text ?? '{}
 export const inputs = (view: TurnView): { kind: string; text?: string }[] =>
   view.messages.map((m) => {
     const json = JSON.parse(m.text);
-    return json.input ? { kind: json.input.kind, text: json.input.text } : { kind: 'card' };
+    return json.input
+      ? { kind: json.input.kind, text: json.input.text }
+      : { kind: 'card', text: json.recovery };
   });
 
 /** The echo worker's report: post `text` back, then wait for the person. */

@@ -68,13 +68,9 @@ export function assignmentStarted(b: TransitionBuilder, cmd: CommandOf<'Assignme
   assignment.status = 'running';
   assignment.startedAt = b.env.now;
   assignment.inTurn = true; // the assignment card starts the first turn
-  // Recovery notes go first, so the worker reads them before anything that waited.
-  const waiting = ticket.inputs.filter((i) => !i.assignment && !i.consumed);
-  const ordered = [
-    ...waiting.filter((i) => i.kind === 'recovery'),
-    ...waiting.filter((i) => i.kind !== 'recovery'),
-  ];
-  for (const input of ordered) deliverInput(b, ticket, assignment, input, 'steer');
+  for (const input of ticket.inputs) {
+    if (!input.assignment && !input.consumed) deliverInput(b, ticket, assignment, input, 'steer');
+  }
 }
 
 /** Delivers `input` to the running `assignment`'s session. */

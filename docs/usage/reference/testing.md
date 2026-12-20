@@ -62,7 +62,7 @@ test('a crash mid-turn sends nothing twice', async () => {
   let note = '';
   await h.restart({
     scripts: [[(view) => {
-      note = JSON.parse(view.messages[1]?.text ?? '{}').input.text;   // [0] is the card
+      note = JSON.parse(view.messages[0]?.text ?? '{}').recovery;     // in the card
       return [echo, done];                                        // repeats itself, then finishes
     }]],
   });

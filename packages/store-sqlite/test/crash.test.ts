@@ -72,14 +72,11 @@ test('SIGKILL mid-turn: the ticket recovers with a note and each message is sent
     .map((l) => JSON.parse(l));
   expect(sent.map((m) => m.text)).toEqual(['hello']);
 
-  // The recovered turn: the assignment card, then the recovery note.
+  // The recovered turn: one assignment card with the recovery note.
   const inputs = JSON.parse(/^INPUTS (.*)$/m.exec(second.out)?.[1] ?? '[]');
-  expect(inputs.map((m: { input?: { kind: string } }) => m.input?.kind ?? 'card')).toEqual([
-    'card',
-    'recovery',
-  ]);
-  expect(inputs[1].input.text).toContain('The host restarted during your turn.');
-  expect(inputs[1].input.text).toContain('- to cli:main: "hello"');
+  expect(inputs).toMatchObject([{ ticket: expect.anything() }]);
+  expect(inputs[0].recovery).toContain('The host restarted during your turn.');
+  expect(inputs[0].recovery).toContain('- to cli:main: "hello"');
 
   const raw = new DatabaseSync(db);
   const tickets = raw

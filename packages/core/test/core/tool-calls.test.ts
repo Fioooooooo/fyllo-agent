@@ -170,7 +170,7 @@ describe('recovery and the ledger', () => {
       tool: 'github_open_pr',
       outcome: 'interrupted',
     });
-    const note = ticketOf(state).inputs.find((i) => i.kind === 'recovery')?.text ?? '';
+    const note = ticketOf(state).assignments.at(-1)?.recovery ?? '';
     expect(note).toContain(
       'These tool calls were running when the host stopped. They may or may not have taken effect; check before calling them again:\n- #2 github_open_pr (arguments: read ticket/id-1/tool/2)',
     );
@@ -188,7 +188,7 @@ describe('recovery and the ledger', () => {
 
   test('without running calls, the note says nothing about tool calls', () => {
     const { state } = run(running(), [{ type: 'Recover', ticket: TICKET }], testEnv(at(10), 100));
-    const note = ticketOf(state).inputs.find((i) => i.kind === 'recovery')?.text ?? '';
+    const note = ticketOf(state).assignments.at(-1)?.recovery ?? '';
     expect(note).not.toContain('tool calls');
   });
 });

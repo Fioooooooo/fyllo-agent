@@ -19,7 +19,9 @@ The engine supplies the prompt and protocol tools. A [runtime](runtime.md) deliv
 
 Write `prompt.team` as Markdown that starts with its own heading, for example `# Team`. Keep it short and stable: changing it invalidates the prompt cache of every new session.
 
-Cards and Inputs cut text longer than 2,000 characters and add a `read` pointer to the whole text (`trigger/<id>`). The card always has pointers for the ticket (`ticket/<id>`), each thread (`thread/<ref>`) and each piece of evidence (`ticket/<id>/evidence/<name>`, previewed in 200 characters). A thread whose Source implements `read` also gets a `source` pointer (`source/<sourceId>/<key>`, where `<key>` is the thread ref without `<sourceId>:`): the thread's object as the Source holds it now.
+After a restart or retry, the first assignment card includes `recovery` (a preview of `Assignment.recovery`, capped at 2,000 characters). The note is not a separate Input.
+
+Cards and Inputs cut Trigger text longer than 2,000 characters and add a `read` pointer to the whole text (`trigger/<id>`). The card always has pointers for the ticket (`ticket/<id>`), each thread (`thread/<ref>`) and each piece of evidence (`ticket/<id>/evidence/<name>`, previewed in 200 characters). A thread whose Source implements `read` also gets a `source` pointer (`source/<sourceId>/<key>`, where `<key>` is the thread ref without `<sourceId>:`): the thread's object as the Source holds it now.
 
 ## Protocol tools
 

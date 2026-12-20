@@ -168,7 +168,7 @@ describe('createFramework', () => {
   });
 
   test('an idle worker with unread input relaunches without another trigger', async () => {
-    const { framework, src, rt } = setup({ inputConsumed: true });
+    const { framework, src, rt, advance } = setup({ inputConsumed: true });
     await framework.start();
     await src.say('!echo hi');
     await framework.settle();
@@ -176,9 +176,22 @@ describe('createFramework', () => {
     await framework.settle();
     rt.emit({ type: 'turn.ended', session: 'worker:id-1' });
     await framework.stop();
+    const send = rt.runtime.send;
+    let failedCard = '';
+    rt.runtime.send = async (_, msg) => {
+      failedCard = msg.text;
+      throw new Error('offline');
+    };
     await framework.start();
     await framework.settle();
-    expect(rt.sent.slice(2).at(-1)?.text).toContain('unread');
+    expect(JSON.parse(failedCard).recovery).toContain('while you were waiting');
+    rt.runtime.send = send;
+    advance(1000);
+    await framework.settle();
+    expect(rt.sent.slice(2)).toMatchObject([
+      { text: failedCard },
+      { text: expect.stringContaining('unread') },
+    ]);
     await framework.stop();
   });
 

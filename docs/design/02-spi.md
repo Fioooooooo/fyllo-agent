@@ -311,7 +311,7 @@ type ToolGuard = (call: { session: string; tool: string; args: unknown }) =>
 - The guard is **mandatory**. Workers get only host-side tools: a runtime's own built-in tools are not used.
 - `send` must be idempotent: deduplicate by `msg.id` against the session's history.
 - Without `inputConsumed`, the framework treats every Input delivered before `turn.ended` as consumed at turn end.
-- Without `resume`, the framework recreates the session on restart and sends a recovery note built from the stored Ticket ([04](04-engine.md)).
+- Without `resume`, the framework recreates the session on restart and includes a recovery note built from the stored Ticket in the assignment card ([04](04-engine.md)).
 
 The worker's model is resolved in this order: the playbook's `model`, then `roles.worker.model`, then the runtime's default. When none is set, `SessionSpec.model` is omitted. A runtime without a default model refuses `openSession` with `PermanentError`, which parks the `launch` effect and shows on the Ticket as Attention.
 

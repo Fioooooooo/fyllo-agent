@@ -85,10 +85,7 @@ describe('runtime errors', () => {
   test('a transient error: a fresh session after the backoff, with a recovery note', async () => {
     const h = await start({
       playbooks: [echoPlaybook],
-      scripts: [
-        [[{ error: 'rate limited' }]],
-        [(view) => [...echoTurn({ ...view, messages: view.messages.slice(0, 1) })]],
-      ],
+      scripts: [[[{ error: 'rate limited' }]], [echoTurn]],
     });
     await h.say('!echo again');
     expect(h.runtime.sessions).toHaveLength(1);
@@ -100,10 +97,10 @@ describe('runtime errors', () => {
     h.advance(10_000);
     await h.settle();
     const fresh = h.runtime.sessions[1];
-    expect(fresh?.turns[0]?.messages.map((m) => JSON.parse(m.text).input?.kind ?? 'card')).toEqual([
-      'card',
-      'recovery',
-    ]);
+    expect(fresh?.turns[0]?.messages).toHaveLength(1);
+    expect(JSON.parse(fresh?.turns[0]?.messages[0]?.text ?? '{}').recovery).toContain(
+      'rate limited',
+    );
     expect(h.cli.sent.map((m) => m.text)).toEqual(['again']);
   });
 

@@ -50,8 +50,8 @@ In the order an event meets them.
 |---|---|
 | **Ticket** | One unit of authorized work, following one playbook. Everything about the work hangs on it. |
 | **Stage** | The playbook milestone the Ticket is in. It changes only through a Report that the playbook allows. |
-| **Assignment** | One worker session on a Ticket. A Ticket can have several over time (a retry, a restart). |
-| **Input** | Something delivered to the worker: a new message on the Thread, a recovery note after a restart. An unconsumed Input can be delivered again to a new Assignment after recovery. |
+| **Assignment** | One worker session on a Ticket. A Ticket can have several over time. After a retry or restart the new Assignment includes a recovery note in its first card. |
+| **Input** | Something delivered to the worker: for example, a new message on the Thread. An unconsumed Input can be delivered again to a new Assignment after recovery. |
 | **Report** | The worker's statement through the `report` tool: `progress`, `ready`, `blocked`, `failed` or `dropped`, with the stage and evidence. The only way a worker changes its Ticket. |
 | **Evidence** | A named result the playbook requires for a stage, such as a test log. Stored on the Ticket. |
 | **Subscription** | A link between a Ticket and a Thread. A new Trigger on a subscribed Thread goes to the Ticket as an Input. |

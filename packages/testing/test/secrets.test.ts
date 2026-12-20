@@ -180,8 +180,10 @@ describe('constraint: a secret never reaches the model or a message', () => {
     expect(ticket.title).toBe('x'.repeat(70) + REDACTED);
     expect(ticket.mandate.scope).toBe(ticket.title);
     expect(src.sent.map((m) => m.text)).toEqual([ticket.title, `here is ${REDACTED}`]);
-    expect(ticket.inputs[0]?.text).toContain('Your previous session failed');
-    expect(JSON.stringify([rt.sent, ticket.inputs, ticket.shortName])).not.toMatch(/alphabeta/i);
+    expect(ticket.assignments.at(-1)?.recovery).toContain('Your previous session failed');
+    expect(
+      JSON.stringify([rt.sent, ticket.assignments.at(-1)?.recovery, ticket.shortName]),
+    ).not.toMatch(/alphabeta/i);
   });
 
   test('a token where text is cut is redacted before the cut, so no part of it shows', async () => {

@@ -154,7 +154,9 @@ export function assignmentCard(
   origin: Trigger | undefined,
   sourcePointer?: (thread: ThreadRef) => string | undefined,
 ): string {
+  const recovery = ticket.assignments.at(-1)?.recovery;
   const card = {
+    recovery: recovery && cut(recovery, PREVIEW_CHARS),
     ticket: {
       id: ticket.id,
       title: ticket.title,

@@ -1,10 +1,18 @@
 // Host tools end to end: createFramework({ tools }), a playbook's `tools` and `actions`, the
 // real loop with a scripted model. No tokens.
-import { type Playbook, type Ticket, type ToolDefinition, toolInput } from '@fyllo-agent/core';
-import { afterEach, describe, expect, test } from 'vitest';
-import { createHarness, type Harness } from '../src/harness.js';
-import type { ModelStep } from '../src/scripted-model.js';
-import { triage as baseTriage, runLoop, toolResults } from './helpers/run-fixtures.js';
+import {
+  allowlistGate,
+  createFramework,
+  loopRuntime,
+  type Playbook,
+  type Ticket,
+  type ToolDefinition,
+  toolInput,
+} from '@fyllo-agent/core';
+import { describe, expect, test } from 'vitest';
+import { createHarness } from '../src/harness.js';
+import { type ModelStep, scriptedModel } from '../src/scripted-model.js';
+import { triage as baseTriage, MODEL, runLoop, toolResults } from './helpers/run-fixtures.js';
 
 interface IssueArgs {
   issue: number;
@@ -207,12 +215,6 @@ describe('the tool call ledger', () => {
 });
 
 describe('a crash during a tool call', () => {
-  let h: Harness | undefined;
-  afterEach(async () => {
-    await h?.stop();
-    h = undefined;
-  });
-
   test('the call becomes interrupted, and the recovery note names it', async () => {
     const forever = new Promise<never>(() => {});
     const openPr: ToolDefinition<{ title: string }> = {
@@ -226,31 +228,39 @@ describe('a crash during a tool call', () => {
       invoke: () => forever, // the host dies while the request is out
     };
     const playbook = { ...triage, tools: ['github_open_pr'] };
-    h = await createHarness({
+    const h = await createHarness({
       playbooks: [playbook],
       tools: [openPr],
       scripts: [[[{ tool: 'github_open_pr', args: { title: 'Fix the crash' } }]]],
     });
-    const harness = h;
-    const ticket = () => harness.store.snapshot().tickets[0] as Ticket;
+    const ticket = () => h.store.snapshot().tickets[0] as Ticket;
     await h.cli.say('!triage 7');
     await expect.poll(() => ticket()?.toolCalls[0]?.outcome).toBe('running');
 
     h.crash();
-    let note = '';
-    await h.restart({
-      scripts: [
-        [
-          (view) => {
-            note = view.messages.map((m) => m.text).join('\n');
-            return [
-              { tool: 'report', args: { state: 'progress', stage: 'done', summary: 'Checked' } },
-            ];
-          },
-        ],
-      ],
+    h.advance(1000); // past the dead engine's lease
+    const model = scriptedModel([{ text: 'Checking outside state.' }]);
+    const runtime = loopRuntime(model, { model: MODEL });
+    const recovered = createFramework({
+      runtime,
+      store: h.store.connect(),
+      sources: [h.cli],
+      gate: allowlistGate({ cli: { humans: ['me'] } }),
+      playbooks: [playbook],
+      tools: [openPr],
+      observers: [{ on: (event) => void h.events.push(event) }],
     });
+    await recovered.start();
+    await recovered.settle();
+    await runtime.idle();
+    await recovered.stop();
 
+    expect(model.requests).toHaveLength(1);
+    const messages = model.requests[0]?.messages;
+    expect(messages).toHaveLength(1);
+    const note = JSON.parse(messages?.[0]?.text ?? '{}').recovery;
+    expect(note).toContain('Check your workspace');
+    expect(note).toContain('before repeating any outside action');
     expect(ticket().toolCalls).toMatchObject([
       { n: 1, tool: 'github_open_pr', risk: 'draft', outcome: 'interrupted' },
     ]);

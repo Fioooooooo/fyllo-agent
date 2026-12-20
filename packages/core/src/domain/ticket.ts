@@ -40,6 +40,8 @@ export interface Assignment {
    * that was idle when the host stopped (design 04, "Recovery").
    */
   waitsForInput?: true;
+  /** Initialization context sent in the assignment card after a restart or retry. */
+  recovery?: string;
   endReason?: AssignmentEndReason;
   /** The runtime error that ended it, if one did. */
   error?: string;
@@ -48,7 +50,7 @@ export interface Assignment {
   endedAt?: Date;
 }
 
-export type InputKind = 'trigger' | 'approval' | 'action' | 'note' | 'recovery';
+export type InputKind = 'trigger' | 'approval' | 'action' | 'note';
 
 /** Something delivered to a worker. Stored before delivery. */
 export interface Input {

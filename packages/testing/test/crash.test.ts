@@ -43,12 +43,12 @@ describe('crash and recovery (in process)', () => {
     }
 
     expect(h.cli.sent.map((m) => m.text)).toEqual(['hello']); // sent once
-    expect(seen.map((m) => m.kind)).toEqual(['card', 'recovery']);
-    expect(seen[1]?.text).toContain('The host restarted during your turn.');
-    expect(seen[1]?.text).toContain(
+    expect(seen.map((m) => m.kind)).toEqual(['card']);
+    expect(seen[0]?.text).toContain('The host restarted during your turn.');
+    expect(seen[0]?.text).toContain(
       'Your last report: state ready, stage echoed. Summary: Echoed hello',
     );
-    expect(seen[1]?.text).toContain('- to cli:main: "hello"');
+    expect(seen[0]?.text).toContain('- to cli:main: "hello"');
     expect(replies[0]).toContain('Your message was not posted again');
     expect(ticket(h)).toMatchObject({ status: 'ended', outcome: 'done' });
     expect(ticket(h).assignments.map((a) => a.endReason)).toEqual(['host_restart', 'ticket_ended']);
@@ -97,9 +97,9 @@ describe('crash and recovery (in process)', () => {
         ],
       ],
     });
-    expect(seen.map((m) => m.kind)).toEqual(['card', 'recovery', 'trigger']);
-    expect(seen[1]?.text).toContain('1 message(s) you had not read yet follow this note.');
-    expect(seen[2]?.text).toBe('wait, one more thing');
+    expect(seen.map((m) => m.kind)).toEqual(['card', 'trigger']);
+    expect(seen[0]?.text).toContain('1 message(s) you had not read yet follow this note.');
+    expect(seen[1]?.text).toBe('wait, one more thing');
   });
 
   // A graceful stop (a deploy) leaves the assignment running, like a crash.
@@ -125,8 +125,8 @@ describe('crash and recovery (in process)', () => {
       });
       expect(h.runtime.sessions).toEqual([]);
       await h.say('thanks');
-      expect(seen.map((m) => m.kind)).toEqual(['card', 'recovery', 'trigger']);
-      expect(seen[1]?.text).toContain('The host restarted while you were waiting.');
+      expect(seen.map((m) => m.kind)).toEqual(['card', 'trigger']);
+      expect(seen[0]?.text).toContain('The host restarted while you were waiting.');
       expect(ticket(h)).toMatchObject({ status: 'ended', outcome: 'done' });
       expect(h.cli.sent.map((m) => m.text)).toEqual(['hello']);
     },

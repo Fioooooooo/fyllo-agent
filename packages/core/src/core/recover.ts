@@ -1,4 +1,4 @@
-import type { Assignment, Input, Ticket } from '../domain/ticket.js';
+import type { Assignment, Ticket } from '../domain/ticket.js';
 import type { ToolCallEntry } from '../domain/tool-call.js';
 import type { TransitionBuilder } from './builder.js';
 import type { CommandOf } from './commands.js';
@@ -21,13 +21,13 @@ export function recover(b: TransitionBuilder, cmd: CommandOf<'Recover'>): void {
   old.inTurn = false;
   const interrupted = interruptToolCalls(b, ticket);
   const note = recoveryNote(ticket, wasInTurn ? 'turn' : 'idle', interrupted, b.scan);
-  const unread = ticket.inputs.some((i) => i.kind !== 'recovery' && !i.consumed);
+  const unread = ticket.inputs.some((i) => !i.consumed);
   restart(b, ticket, old, note, wasInTurn || unread);
 }
 
 /**
  * Starts a new Assignment after `old` ended without the ticket ending: re-queues Inputs `old`
- * never consumed, adds `note` as a `recovery` Input, and launches now (`launch: true`, or at
+ * never consumed, stores `note` on the new Assignment, and launches now (`launch: true`, or at
  * `notBefore`) or when the next Input arrives (`launch: false`).
  */
 export function restart(
@@ -42,14 +42,7 @@ export function restart(
     if (input.assignment === old.id && !input.consumed) delete input.assignment;
   }
   const next = addAssignment(b, ticket);
-  const recovery: Input = {
-    id: b.env.newId(),
-    kind: 'recovery',
-    text: note,
-    at: b.env.now,
-    consumed: false,
-  };
-  ticket.inputs.push(recovery);
+  next.recovery = note;
   if (launch) queueLaunch(b, ticket, next, notBefore);
   else next.waitsForInput = true;
   return next;
@@ -110,7 +103,7 @@ export function recoveryNote(
     }
   }
 
-  const unread = ticket.inputs.filter((i) => !i.consumed && i.kind !== 'recovery').length;
+  const unread = ticket.inputs.filter((i) => !i.consumed).length;
   if (unread > 0) {
     lines.push('', `${unread} message(s) you had not read yet follow this note.`);
   }

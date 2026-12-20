@@ -136,6 +136,7 @@ One session per Ticket (`worker:<ticketId>`), opened on the first launch and reu
 {
   "ticket": { "id": "...", "title": "...", "playbook": "bugfix", "stage": "triage" },
   "trigger": { "…": "the originating trigger, capped, with read pointer" },
+  "recovery": "recovery note after a restart or retry (omitted on first launch)",
   "note": "router note if any (≤30 words)",
   "evidence": [{ "name": "issue_snapshot", "preview": "…", "read": "ticket/<id>/evidence/issue_snapshot" }],
   "parent": { "id": "...", "playbook": "incident", "brief": "…" } | null
@@ -234,8 +235,8 @@ Dispatcher rules (from DeepSeek's `effects.ts`):
 On start, after taking the lease ([02](02-spi.md#store)):
 
 1. Effects resume from the table.
-2. Assignments that were `running` end with `host_restart`. A new Assignment gets a **recovery note** (an Input of kind `recovery`): "The host restarted during your turn. Check your workspace, git state and the external systems before repeating any outside action." Workers are told about their last report and the messages already sent to people (from the ledger); Inputs the old session never consumed are delivered again, after the note. `pending` Assignments keep their queued `launch` effect. Tool calls still `running` in the ledger become `interrupted`, and the note names them: they may or may not have taken effect, so the worker checks before calling them again.
-   - A worker that was **mid-turn** or has unread non-recovery Inputs relaunches at once. A worker that was **idle** with no unread work (between turns, e.g. waiting for a review) gets a new Assignment that **waits for its next Input** (`waitsForInput`) and launches then, with the note first. Relaunching every idle ticket on each restart would cost a model turn per ticket and could post messages nobody asked for. The ticket's activity stays `idle`.
+2. Assignments that were `running` end with `host_restart`. The new Assignment stores a **recovery note** (`recovery?: string`). It goes in the assignment card, not a separate Input, so the first model request includes it: "The host restarted during your turn. Check your workspace, git state and the external systems before repeating any outside action." Workers are told about their last report and the messages already sent to people (from the ledger); Inputs the old session never consumed are delivered again, after the card. `pending` Assignments keep their queued `launch` effect. Tool calls still `running` in the ledger become `interrupted`, and the note names them: they may or may not have taken effect, so the worker checks before calling them again.
+   - A worker that was **mid-turn** or has unread Inputs relaunches at once. A worker that was **idle** with no unread work (between turns, e.g. waiting for a review) gets a new Assignment that **waits for its next Input** (`waitsForInput`) and launches then, with the note first. Relaunching every idle ticket on each restart would cost a model turn per ticket and could post messages nobody asked for. The ticket's activity stays `idle`.
 3. Approved-but-not-executed actions are executed only if the tool has an `idempotencyKey`. Otherwise they become Attention ("approved action may or may not have run; confirm").
 4. Evaluations in progress requeue.
 5. Sources restart from their stored cursors. Reconcile polls catch missed webhooks.

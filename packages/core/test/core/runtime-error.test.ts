@@ -58,7 +58,9 @@ describe('RuntimeError', () => {
         payload: { ticket: TICKET, assignment: 'id-101' },
       },
     ]);
-    expect(ticket.inputs.at(-1)?.text).toContain('Your previous session failed: overloaded');
+    expect(ticket.assignments.at(-1)?.recovery).toContain(
+      'Your previous session failed: overloaded',
+    );
   });
 
   test('the second retry waits 20 s; one more transient error fails the ticket', () => {
