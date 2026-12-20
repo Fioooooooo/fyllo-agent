@@ -12,8 +12,13 @@ Create a bot account: a separate GitHub user with access to the repositories. Cr
 
 ## 2. Install and configure
 
+Use a TypeScript project with ES modules. Follow [Choosing a model](choosing-a-model.md) to install the model packages, save `src/runtime.ts` and set its environment variables. Set `GITHUB_BOT_TOKEN` and copy [the Playbook below](#example-a-bug-fix-playbook) to `playbooks/bugfix.ts`. Replace `acme/app` with your repository and set the allowlist to your GitHub logins.
+
+**This example runs commands on the host.** `localSandbox` provides a separate directory, not isolation. Read [the deployment constraints](production.md#before-starting) before starting it.
+
 ```bash
-pnpm add @fyllo-agent/core @fyllo-agent/source-github @fyllo-agent/workspace-git @fyllo-agent/sandbox
+pnpm add @fyllo-agent/core @fyllo-agent/source-github @fyllo-agent/workspace-git @fyllo-agent/sandbox @fyllo-agent/store-sqlite
+mkdir -p data
 ```
 
 ```ts
@@ -24,24 +29,30 @@ import { sqliteStore } from '@fyllo-agent/store-sqlite';
 import { localSandbox, withSandbox } from '@fyllo-agent/sandbox';
 import { gitWorkspace } from '@fyllo-agent/workspace-git';
 import bugfix from './playbooks/bugfix.js';
+import { createRuntime } from './src/runtime.js';
 
+const repo = 'acme/app';
 const github = githubSource({
   id: 'github',                              // prefix of Trigger ids and threads: 'github:owner/repo#12'
-  repos: ['acme/app', 'acme/api'],           // one Source can watch many repositories
+  repos: [repo],
   token: process.env.GITHUB_BOT_TOKEN ?? '',
   agent: { mentions: ['@fyllo'] },           // optional: handles that address the agent
 });
 
 // The example playbook works in a git checkout and opens pull requests: see "The GitHub tools".
 const git = gitWorkspace({
-  root: '/var/lib/my-app/workspaces',
-  repository: 'https://github.com/acme/app.git',
-  credentials: (url) => github.gitCredentials(url),
+  root: './git',
+  repository: `https://github.com/${repo}.git`,
+  credentials: github.gitCredentials,
 });
 
 const fyllo = createFramework({
   store: sqliteStore({ path: 'data/fyllo.db' }),
-  runtime,                                   // see "Choosing a model"
+  runtime: createRuntime(),
+  secrets: {
+    GITHUB_BOT_TOKEN: process.env.GITHUB_BOT_TOKEN ?? '',
+    MODEL_API_KEY: process.env.MODEL_API_KEY ?? '',
+  },
   sources: [github],
   gate: allowlistGate({ github: { humans: ['alice', 'bob'] } }),   // GitHub logins
   playbooks: [bugfix],
@@ -50,6 +61,8 @@ const fyllo = createFramework({
 });
 await fyllo.start();
 ```
+
+**Repository selection:** the GitHub tools target the checkout, not `trigger.data.repo`. Adding a second entry to `repos` does not change the checkout. If one Source watches multiple repositories, restrict each single-repository Playbook's `match` to the intended repository, or configure [named repositories](reference/workspace-git.md#on-demand-checkouts) and select the correct one for acquisition, push and PR creation.
 
 Options of `githubSource`:
 
@@ -67,20 +80,9 @@ Options of `githubSource`:
 
 ### Giving a git workspace the agent's credentials
 
-A `gitWorkspace` from `@fyllo-agent/workspace-git` fetches the repository into a host-side mirror and pushes tickets' branches from there. Give it the Source's credentials, so it uses the agent's own identity and nothing is stored on disk:
+A `gitWorkspace` from `@fyllo-agent/workspace-git` fetches the repository into a host-side mirror and pushes tickets' branches from there. Credentials stay on the host, outside the checkout.
 
-```ts
-import { githubSource } from '@fyllo-agent/source-github';
-import { localSandbox, withSandbox } from '@fyllo-agent/sandbox';
-import { gitWorkspace } from '@fyllo-agent/workspace-git';
-
-const github = githubSource({ repos: ['acme/shop'], token: process.env.FYLLO_GITHUB_TOKEN ?? '' });
-const git = gitWorkspace({
-  root: '/var/lib/my-app/workspaces',
-  repository: 'https://github.com/acme/shop.git',
-  credentials: (url) => github.gitCredentials(url),   // only for the watched repositories
-});
-```
+Set `credentials: github.gitCredentials` on the inner `gitWorkspace` as in the example above. Only HTTPS clone URLs for watched GitHub repositories receive the token.
 
 For pushing, the token needs **Contents: read and write** on the repository; fetching needs read.
 
@@ -119,23 +121,23 @@ Each message the framework sends becomes one comment with a hidden marker (`<!--
 
 ## 4. Review before you switch to `auto`
 
-Start the bug-fix playbook in `observe` mode. It records `would_accept` decisions instead of starting work. After a week, list them and check each one:
+Start the bug-fix playbook in `observe` mode. For inferred starts it records `would_accept` decisions instead of starting work. Explicit starts still run. Once you have a representative sample, list the proposed starts and check each one:
 
 ```ts
-// scripts/review.ts: run while the engine runs, or after
+// scripts/review.ts
 import { sqliteStore } from '@fyllo-agent/store-sqlite';
 
 const store = sqliteStore({ path: 'data/fyllo.db' });
 const decisions = await store.transaction((tx) => tx.decisions.list({ playbook: 'bugfix' }));
 for (const d of decisions) {
+  if (d.kind !== 'would_accept') continue;
   const trigger = await store.transaction((tx) => tx.triggers.get(d.triggers[0]!));
   console.log(d.at.toISOString(), d.kind, trigger?.data?.url, trigger?.data?.title, '-', d.reason);
 }
-// `d.kind` is 'would_accept' for what it would have started, 'ignore' for what it ignored.
 await store.close();
 ```
 
-Inside the running application, `fyllo.decisions(query)` and `fyllo.trigger(id)` return the same.
+Run this against the same database, from the project directory. In a running application use `fyllo.decisions({ playbook: 'bugfix' })` and `fyllo.trigger(id)`. An `ignore` Decision has no Playbook id. To inspect misses, call `fyllo.decisions()` **without** a filter, then look up the Trigger and check its Source and repository. For an event with no Decision, [inspect its disposition](reference/core.md#diagnosing-a-trigger).
 
 ## The GitHub tools
 
@@ -146,38 +148,9 @@ Inside the running application, `fyllo.decisions(query)` and `fyllo.trigger(id)`
 | `github_push_branch` | `draft` | `repository?` | Pushes the ticket's branch (`fyllo/<shortName>`), fast-forward only. Returns the commit and a compare link. A refused push (nothing committed, the branch changed on GitHub) is a tool error with the reason. |
 | `github_open_pr` | `draft` | `repository?`, `title`, `body`, `base?`, `draft?` | Opens a pull request from the ticket's branch into `base` (default: the branch the checkout started from). If one from that branch is already open, returns it, so a repeated call opens nothing twice. GitHub's validation errors (`No commits between …`) come back as tool errors. |
 
-The repository is the one the ticket's checkout was cloned from, and it must be one the Source watches: an HTTPS URL on github.com, such as `https://github.com/acme/shop.git`. For any other checkout the tools refuse. Titles and bodies pass through the framework's redaction before they reach GitHub.
+Both tools resolve `repository` against the Git allowlist. Omit it only for one allowed repository. The checkout must be ready and mapped to a watched repository (by default, an HTTPS URL such as `https://github.com/acme/shop.git`). Push also requires the Sandbox on the handle. Titles and bodies pass through the framework's redaction before they reach GitHub.
 
-```ts
-// main.ts
-import { allowlistGate, createFramework, definePlaybook } from '@fyllo-agent/core';
-import { githubSource } from '@fyllo-agent/source-github';
-import { localSandbox, withSandbox } from '@fyllo-agent/sandbox';
-import { gitWorkspace } from '@fyllo-agent/workspace-git';
-
-const github = githubSource({ repos: ['acme/shop'], token: process.env.FYLLO_GITHUB_TOKEN ?? '' });
-const git = gitWorkspace({
-  root: '/var/lib/my-app/workspaces',
-  repository: 'https://github.com/acme/shop.git',
-  credentials: (url) => github.gitCredentials(url),
-});
-
-const fixer = definePlaybook({
-  // … id, match, stages as in the example below …
-  workspace: 'git',
-  tools: ['github_push_branch', 'github_open_pr'],
-});
-
-const fyllo = createFramework({
-  store,
-  runtime,
-  sources: [github],
-  gate: allowlistGate({ github: { humans: ['alice'] } }),
-  playbooks: [fixer],
-  workspaces: [withSandbox(localSandbox({ root: './sandboxes' }), git, { kind: 'git' })],
-  tools: github.tools({ workspace: git }),
-});
-```
+In the [configuration above](#2-install-and-configure), register `github.tools({ workspace: git })` on the framework and give the Playbook `workspace: 'git'` and `tools: ['github_push_branch', 'github_open_pr']`. Pass the inner Git Workspace to the tools and the wrapped provider to `workspaces`.
 
 `workspace` needs `repositoryName(name)`, `checkout(ticket, repository)` and `push(ticket, { repository, sandbox, signal })`, which `gitWorkspace` has; `@fyllo-agent/source-github` doesn't depend on `@fyllo-agent/workspace-git`. In tests, where the repository is a local path, pass `repoOf: (url) => (url === localRepo ? 'acme/shop' : undefined)` to name the watched repository it stands for.
 
@@ -273,7 +246,7 @@ export default definePlaybook({
 Notes:
 
 - Start on the label event, not on `issue.opened`. GitHub records an `issue.labeled` event also for labels chosen when the issue is created (from the web form and from the API), so `issue.labeled` alone covers new and relabelled issues, each exactly once. Matching `issue.opened` with `data.labels` as well would count every new labelled issue twice.
-- A labelled issue is `start`: with `mode: 'observe'` and a listed human who didn't address the agent (`inferred`), it becomes a `would_accept` decision. A listed human who mentions the agent is `explicit` and always runs.
+- A labelled issue is `start`: with `mode: 'observe'` and a listed human who didn't address the agent (`inferred`), it becomes a `would_accept` decision. An explicit admission bypasses `observe` only when there is a single `start`.
 - A comment that mentions the agent is a `candidate`: the router decides. The router isn't available yet, so such comments wait (their disposition shows `routing`).
 - `pr_open → done` is reported by the worker for now. A later version ends the ticket when the pull request is merged (`endOn`).
 - `workspace: 'git'` and the two [GitHub tools](#the-github-tools) let the worker change the code and open the pull request. The playbook needs the wrapped Git provider in `workspaces` and `github.tools({ workspace })` in `tools`, as in step 2.
@@ -302,8 +275,6 @@ expect((await fyllo.decisions()).filter((d) => d.kind === 'would_accept')).toHav
 ```
 
 The fake also serves pull requests for the tools: `gh.pull(repo, number)` shows one, `gh.openPull(…)` opens one as a person, and `fakeGitHub({ checkPull })` refuses a new pull request with GitHub's message (for example after checking a local repository for the branch). See the [reference](reference/source-github.md) for the fake's full API.
-
-Both tools resolve `repository` against the Git allowlist. Omit it only for one allowed repository. The checkout must be ready and mapped to a watched GitHub repository. Push also requires the Sandbox on the handle.
 
 ## GitHub as a code host only
 

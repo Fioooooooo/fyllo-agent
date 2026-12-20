@@ -11,6 +11,8 @@ pnpm add @ai-sdk/openai-compatible          # or any other AI SDK provider packa
 
 ## `aiSdkClient(options): ModelClient`
 
+`AiSdkClientOptions` maps provider names to `ModelSource` values. `ProviderOptions` configures provider-specific request and cache settings.
+
 ```ts
 import { createOpenAICompatible } from '@ai-sdk/openai-compatible';
 import { createFramework, loopRuntime } from '@fyllo-agent/core';

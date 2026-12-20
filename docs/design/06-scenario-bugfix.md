@@ -1,5 +1,7 @@
 # 06 Scenario: bug fix
 
+> The [runnable Playbook](../usage/connecting-github.md#example-a-bug-fix-playbook) covers issues through opening a PR. Hooks, PR review and CI Triggers, and automatic completion on merge below are design targets.
+
 A tester opens a GitHub issue labelled `bug`. The system checks whether it is a real, reproducible bug, fixes it, and opens a pull request. A person reviews and merges. This document builds on [01](01-domain-model.md)–[05](05-safety.md).
 
 ## Components
@@ -10,7 +12,7 @@ A tester opens a GitHub issue labelled `bug`. The system checks whether it is a 
 | Gate | Allowlist: QA and dev accounts are `explicit` when they mention the agent, `inferred` otherwise; `dependabot[bot]` is `inferred`; everyone else `none` |
 | Workspace | `withSandbox(localSandbox({ root: './sandboxes' }), gitWorkspace({ root: './git', repository, credentials: github.gitCredentials }), { kind: 'git' })`: a checkout on branch `fyllo/<short-name>`; commands run on the host, in the checkout. No secrets. |
 | Host tools | `github_push_branch` (built on `GitWorkspace.push`) and `github_open_pr`; see [The GitHub tools](#the-github-tools). People are answered with `report` and `ack`, not a comment tool. |
-| Workspace tools | `workspace_read_file`, `workspace_search`, `workspace_write_file`, `workspace_edit_file`, `workspace_exec` (in the checkout; no credentials, so it can't push) |
+| Workspace tools | `workspace_repositories`, `workspace_acquire`, `workspace_read_file`, `workspace_search`, `workspace_write_file`, `workspace_edit_file`, `workspace_exec` (no Git credentials supplied; [local execution is not isolated](05-safety.md#isolation)) |
 
 ## Threads and triggers
 
@@ -70,8 +72,8 @@ They show the issue as it is now: GitHub records no event for an edited body or 
 
 | Tool | Risk | Arguments | Does |
 |---|---|---|---|
-| `github_push_branch` | `draft` | none | `workspace.push`: the ticket's branch, fast-forward only. The result names the commit and a compare link; a `GitPushError` becomes a tool error with its reason. |
-| `github_open_pr` | `draft` | `title`, `body`, `base?`, `draft?` | A pull request from the ticket's branch into `base` (default: the branch the work started from). If one is already open for that head, it is returned instead, so a call repeated after a crash opens nothing twice. Title and body go through `ctx.redact`. GitHub's validation errors (no commits between the branches, the branch not pushed) come back as tool errors with GitHub's messages. |
+| `github_push_branch` | `draft` | `repository?` | `workspace.push`: the ticket's branch, fast-forward only. The result names the commit and a compare link; a `GitPushError` becomes a tool error with its reason. |
+| `github_open_pr` | `draft` | `repository?`, `title`, `body`, `base?`, `draft?` | A pull request from the ticket's branch into `base` (default: the branch the work started from). If one is already open for that head, it is returned instead, so a call repeated after a crash opens nothing twice. Title and body go through `ctx.redact`. GitHub's validation errors (no commits between the branches, the branch not pushed) come back as tool errors with GitHub's messages. |
 
 The pull request opened by the agent becomes the ticket's thread only when the Source reads pull requests and the work's own threads become `owner` Subscriptions. Until then the worker reports the number, and the walkthrough stops at `pr_open`.
 
@@ -163,7 +165,7 @@ export const bugfix: Playbook = {
 | 5 | Worker fixes, pushes, opens PR #456 | `github_push_branch`, `github_open_pr` (draft risk, auto). `report({ state: 'ready', stage: 'pr_open', evidence: [test_output], message: 'Fixed in #456: …' })`. The ticket subscribes to `#456` (once the Source reads pull requests). The framework posts the message on #123. | Communication |
 | 6 | CI fails on #456 | `pr.checks` (system actor) fanned out as context. It wakes the idle worker, which fixes and pushes. | Lifecycle |
 | 7 | Reviewer comments on #456 | Fan-out. The worker addresses it. If the comment asks for something else ("also refactor module X"), the worker hands it back → candidate → router (likely `ignore`, or `accept` as a new ticket if a listed dev asked). | Ownership |
-| 8 | Lead merges #456 | `endOn` → `done`. `onEnd` hook. Workspace released, session closed after a grace period. | Lifecycle |
+| 8 | Lead merges #456 | `endOn` → `done`. `onEnd` hook. Workspace released, session closed when the current turn ends (immediately if idle). | Lifecycle |
 | 9 | A week later `qa1` comments on #123 "still broken" | The ticket ended (not stopped); the human message resumes it under the same Mandate after revalidation. | Lifecycle, Authority |
 
 ## What this scenario tests in the framework

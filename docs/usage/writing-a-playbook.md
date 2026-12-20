@@ -1,6 +1,6 @@
 # Writing a playbook
 
-A playbook defines one kind of work: what starts it, what the worker is told, and the milestones (stages) the work must pass. The rules in a playbook are enforced in code; only `instructions` is free text for the model.
+A playbook defines one kind of work: what starts it, what the worker is told, and the milestones (stages) the work must pass. The engine checks stage transitions, evidence names and tool permissions in code. Use `instructions` to explain how the Worker should do the work.
 
 > **Status:** this page covers the fields available today. Correlation, `endOn`, approvals, limits, hooks and child tickets are not built yet.
 
@@ -21,13 +21,13 @@ export default definePlaybook({
   match(trigger, admission) {
     if (trigger.kind !== 'message') return 'no';
     if (trigger.text.startsWith('!echo')) return 'start';       // create a ticket directly
-    if (trigger.text.includes('echo')) return 'candidate';     // let the router decide
+    if (trigger.text.includes('echo')) return 'candidate';     // remains pending without a Router
     return 'no';
   },
   mode: 'auto',          // 'off' | 'observe' | 'auto': how inferred starts are handled
-  priority: 'normal',    // 'urgent' | 'normal' | 'low'
+  priority: 'normal',    // required; scheduling by priority is not implemented yet
 
-  instructions: 'Post the text after "!echo" back to the person.',
+  instructions: 'Report ready at echoed with the text after !echo as both echo_text evidence and the message. When the person replies, report done.',
 
   initialStage: 'received',
   stages: {
@@ -44,7 +44,6 @@ export default definePlaybook({
 Then pass the playbooks to the framework:
 
 ```ts
-// main.ts
 import { createFramework } from '@fyllo-agent/core';
 import echo from './playbooks/echo.js';
 
@@ -67,18 +66,18 @@ The framework combines the results of all playbooks:
 
 | Results | What happens |
 |---|---|
-| Exactly one `start` | A ticket is created (subject to `mode` for inferred admissions) |
-| Several `start`, or any `candidate` | The Trigger waits for the router with the candidate playbooks |
+| Exactly one `start`, even with other candidates | A ticket is created (subject to `mode` for inferred admissions) |
+| Several `start`, or no `start` and at least one `candidate` | The Trigger waits for the router with the candidate playbooks |
 | All `no`, admission `explicit` and the agent was addressed | The Trigger waits for the router with the whole catalog |
 | All `no`, otherwise | Decision `ignore` |
 
 A message from a person on a thread that an open ticket owns (the thread the ticket started on) belongs to that ticket and skips matching. If it is really a new request, the worker hands it back with `handback`, and then it goes through matching like any other message.
 
-The router itself is not available yet. A Trigger waiting for it is recorded on its Thread and shows up in its disposition (`routing`), but nothing decides it.
+The router itself is not available yet. A Trigger waiting for it is recorded on its Thread and shows up in its disposition (`routing`), but nothing decides it. The `router_relay` effect is parked with a health error. Use a single deterministic `start` for work that must run today.
 
 ## Mode
 
-`mode` decides what an **inferred** admission (for example a monitoring system or a person who didn't address the agent) does with a `start`. Explicit requests always run.
+`mode` decides what an **inferred** admission (for example a monitoring system or a person who didn't address the agent) does with a `start`. A single `start` with explicit admission bypasses `mode`. An explicit `candidate` still needs the Router.
 
 | Mode | Inferred + `start` |
 |---|---|
@@ -92,8 +91,8 @@ Start every proactive playbook in `observe`, review the `would_accept` decisions
 
 The worker moves the ticket between stages with the `report` protocol tool. The framework refuses a report when:
 
-- `stage` is not in the current stage's `next`, or
-- an evidence name required by the target stage (`evidence: [...]`) is missing from this report and from evidence attached earlier.
+- the Report changes stage and the new stage is absent from `next` or undefined, or
+- on a stage change, an evidence name required by the target stage (`evidence: [...]`) is missing from this report and from evidence attached earlier.
 
 A refused report changes nothing; the worker gets the reason and the allowed options as the tool result.
 
@@ -119,23 +118,16 @@ Nothing checks these; a playbook that breaks one misbehaves at run time:
 ```ts
 definePlaybook({
   // …
-  tools: ['tracker_issue_read', 'tracker_issue_comment'],
+  tools: ['tracker_issue_read', 'tracker_issue_close'],
   actions: { read: 'auto', draft: 'auto', reversible: 'deny', irreversible: 'deny' },   // the default
 });
 ```
 
-| Level | Allowed values now |
-|---|---|
-| `read` | `'auto'` |
-| `draft` | `'auto'` |
-| `reversible` | `'auto'` or `'deny'` |
-| `irreversible` | `'deny'` |
-
-Without `actions`, a playbook gets the default above: its workers may create what a person reviews, nothing that changes live state. A refused call never runs; the worker gets the reason as the tool result. `'approve'` is not available yet: it refuses the call, like `'deny'`. `actions` always comes from your current configuration, also for tickets accepted under an older `version`. How to define tools and choose their risk: [Giving workers tools](giving-workers-tools.md).
+The example grants access to both tool definitions but denies the irreversible close call. `approve` also denies a call; there is no approval queue yet. See [risk levels and supported policies](giving-workers-tools.md#risk-levels-and-actions).
 
 ## Workspace
 
-`workspace` names the kind of a workspace provider registered with `createFramework({ workspaces })`. Each ticket gets its own workspace, prepared before the worker starts and released when the ticket ends. The worker gets the provider's tools besides `tools`, and its description in the system prompt:
+`workspace` names the kind of a workspace provider registered with `createFramework({ workspaces })`. Each Ticket gets its own Workspace. Use a unique provider kind: a missing provider fails during preparation, not at startup. The worker gets the provider's tools besides `tools`, and its description in the system prompt:
 
 ```ts
 definePlaybook({
@@ -157,7 +149,7 @@ A finished ticket (`done`, `dropped`, `closed`) has its workspace destroyed; a `
 | `progress` | `'none'`: post only results and questions. `'stage'`: also post the report's `message` on every stage change. |
 | `maxWords` | Hard cap. Longer messages are cut and end with `…`. |
 
-A report's `message` is posted when its `state` is `ready`, `blocked` or `failed`, when it has a `question`, or when `progress` is `'stage'` and the stage changed. A `question` is posted after the message.
+A report's `message` is posted when its `state` is `ready`, `blocked` or `failed`, when it has a `question`, or when `progress` is `'stage'` and the stage changed. A `question` follows the message in the same post.
 
 A message is never posted twice: if the same text (after the `maxWords` cut, ignoring whitespace differences) was already queued or sent to a channel for this ticket, it isn't posted there again. The report is still accepted, and the worker is told. This matters after a crash, when a recovered worker may repeat its last report.
 
@@ -175,8 +167,18 @@ So `instructions` doesn't need to repeat the stage map or the evidence rules. Us
 
 ## Versioning
 
-Bump `version` on every change. Each ticket records the version it was accepted under in its Mandate.
+Bump `version` when behavior or tool grants change, not for knowledge edits alone. The Mandate records the version at acceptance; it does **not** pin the implementation. Launch and Report validation look up the current Playbook by id. Before restarting with a changed Playbook, make sure open Tickets can still advance from their stored stages.
 
 ## Kits
 
-Set `kits: [{ instructions: '## Project notes…', tools: [trackerIssueRead] }]` on the playbook. Both fields are optional. Await any kit setup before calling `createFramework`; the application closes resources it opens. Bump the playbook version for rule or tool grant changes, not knowledge edits alone.
+A `WorkerKit` can add instructions, tools or both. Use [Markdown](reference/kit-markdown.md) for a knowledge directory, [Agent Skills](reference/kit-skills.md) for on-demand instructions, or [MCP](reference/kit-mcp.md) for a tool server.
+
+```ts
+import { markdownKnowledge } from '@fyllo-agent/kit-markdown';
+import bugfix from './playbooks/bugfix.js';
+
+const docs = await markdownKnowledge({ name: 'shop', dir: './knowledge/shop' });
+const playbooks = [{ ...bugfix, version: 2, kits: [docs] }];
+```
+
+Create `knowledge/shop/index.md` first. Await kit setup before passing `playbooks` to `createFramework`. Workers see kit instructions after the Playbook instructions. The application closes any resources it opens after `fyllo.stop()`.

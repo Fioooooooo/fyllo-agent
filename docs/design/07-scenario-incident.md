@@ -1,5 +1,7 @@
 # 07 Scenario: incident
 
+> Design scenario only. There is no packaged alert or chat Source, correlation engine, approval workflow or child Ticket support. Do not use this Playbook as a runnable configuration.
+
 An alert fires (for example, a CPU spike on a server). The system groups related alerts, investigates the root cause, proposes a remediation for a person to approve, verifies the result, and writes an incident log. If the root cause is a code bug, it starts a bug-fix ticket ([06](06-scenario-bugfix.md)). This document builds on [01](01-domain-model.md)–[06](06-scenario-bugfix.md).
 
 This scenario is where the framework goes beyond DeepSeek's design. It needs correlation, priority, a non-git workspace, risk levels and approvals.

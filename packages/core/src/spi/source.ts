@@ -87,8 +87,8 @@ export type ReadPage =
 
 export interface SourceContext {
   /**
-   * Hand an event to the framework. Idempotent by `trigger.id`. Throws `PermanentError` when
-   * the id or a thread doesn't start with `<source id>:`.
+   * Hand an event to the framework. Idempotent by `trigger.id`. The Source must prefix
+   * the id and every Thread reference with `<source id>:`.
    */
   receive(trigger: TriggerInput): Promise<'accepted' | 'duplicate'>;
   /**

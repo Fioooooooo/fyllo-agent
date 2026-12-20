@@ -69,7 +69,7 @@ Every worker on a playbook with `workspace: 'git'` gets these, next to its playb
 | `workspace_search` | `read` | `pattern`, `dir?`, `glob?`, `ignoreCase?` | `grep -rnIE` (GNU grep): an extended regular expression over the text files, `path:line:text`. Skips `.git`, `.fyllo` and `node_modules`. |
 | `workspace_write_file` | `draft` | `path`, `content` | Creates or replaces a file; creates missing directories. |
 | `workspace_edit_file` | `draft` | `path`, `oldText`, `newText`, `all?` | Replaces `oldText`, which must occur exactly once (or every occurrence with `all: true`). The text is literal: no patterns, no `$&`. |
-| `workspace_exec` | `draft` | `command`, `timeoutSeconds?`, `cwd?` | Runs `sh -c command` in the checkout. See below. |
+| `workspace_exec` | `draft` | `command`, `timeoutSeconds?`, `cwd?` | Runs `sh -c command` relative to the handle's working directory. See below. |
 
 Paths are relative to the handle's working directory. A missing file is a tool error with the system's message.
 
@@ -89,7 +89,7 @@ With `localSandbox` a command runs **on the host, as the engine's user**. The cl
 
 ## Constants
 
-`EXEC_DEFAULT_TIMEOUT_S` (120), `EXEC_MAX_TIMEOUT_S` (600), `EXEC_TAIL_CHARS` (3,000), `SANDBOX_OUTPUT_MAX` (200,000, from `@fyllo-agent/sandbox`). Types: `GitWorkspaceOptions`, `GitWorkspace`, `GitRepository`, `GitCredentials`, `GitCheckoutInfo`, `GitPushResult`, `GitPushErrorCode`.
+`EXEC_DEFAULT_TIMEOUT_S` (120), `EXEC_MAX_TIMEOUT_S` (600), `EXEC_TAIL_CHARS` (3,000), `SANDBOX_OUTPUT_MAX` (200,000, from `@fyllo-agent/sandbox`). Types: `GitWorkspaceOptions`, `GitWorkspace`, `GitRepository`, `GitCredentials`, `GitCheckoutInfo`, `GitPushResult`, `GitRepositoryErrorCode`, `GitPushErrorCode`.
 
 ## Migration
 

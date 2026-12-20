@@ -4,14 +4,16 @@ This document defines the contracts between the framework and the application. I
 
 ## Packages
 
+The list includes proposed adapters. Use the [package index](../usage/README.md#api-reference) for the current release.
+
 ```
-@fyllo-agent/core              engine, domain model, protocol tools, playbook validation, scheduler, effects
+@fyllo-agent/core              engine, domain model, protocol tools, stage validation, scheduler (planned), effects
 @fyllo-agent/testing           in-memory store, fake runtime, scripted sources, scenario harness
 @fyllo-agent/store-sqlite      Store on node:sqlite (local, single machine)
 @fyllo-agent/runtime-ai-sdk    ModelClient on AI SDK (Claude, OpenAI, DeepSeek, OpenAI-compatible gateways)
 @fyllo-agent/source-github     GitHub issues: polling with a bot token; /testing: a fake GitHub
-@fyllo-agent/source-alertmanager  Alert webhook receiver
-@fyllo-agent/source-chat-*     Slack / Feishu / DingTalk adapters
+@fyllo-agent/source-alertmanager  Alert webhook receiver (planned)
+@fyllo-agent/source-chat-*     Slack / Feishu / DingTalk adapters (planned)
 @fyllo-agent/kit-markdown      markdownKnowledge WorkerKit
 @fyllo-agent/kit-skills        agentSkills WorkerKit
 @fyllo-agent/kit-mcp           MCP tools as a WorkerKit
@@ -33,7 +35,7 @@ pnpm add @fyllo-agent/core @fyllo-agent/runtime-ai-sdk ai @ai-sdk/openai-compati
 ```
 
 - **Lockstep versions.** All `@fyllo-agent/*` packages are released together with the same version number, so any core version works with the adapters of the same version.
-- **Peer dependencies.** An adapter declares the third-party SDK it wraps (here `ai`) as a peer dependency, so the application controls that SDK's version. The application also installs the provider package for its model; only the application knows which one that is.
+- **Peer dependencies.** The AI SDK adapter declares `ai` as a peer dependency, so the application controls that SDK's version. The application also installs the provider package for its model; only the application knows which one that is.
 - **Later:** a starter package or a `create-fyllo-agent` scaffolder can bundle common choices. Neither changes core.
 
 ## Assembly
@@ -398,24 +400,14 @@ A workspace defines what the worker can touch without asking. It never contains 
 
 **The lifecycle.**
 
-- **Prepare.** A playbook with `workspace` gives its Ticket a workspace record (`kind`) when the Ticket is created. The accept queues `prepare_workspace` before `launch`, both on the session's order key (`<ticket>:session`), so the workspace is ready before the worker starts. It calls `prepare(ticket, signal)` (the signal aborts when the engine stops) and records `WorkspacePrepared` (handle `id`, `cwd`) on the Ticket. Every `launch` calls `prepare` again: it is idempotent per ticket, so it returns the existing workspace and rebuilds what is missing after a restart. The handle reaches the session (`SessionSpec.workspace`), every host tool (`ToolContext.workspace`) and the prompt (`describe`, section 5 in [04](04-engine.md#prompt-assembly)). A failure follows the effect rules: a transient one retries; a permanent one parks the effect, and the Ticket shows `needs_person/blocked`. An invalid handle (no `id`, no `describe`, no `env`) is a permanent failure.
+- **Prepare.** A playbook with `workspace` gives its Ticket a workspace record (`kind`) when the Ticket is created. The accept queues `prepare_workspace` before `launch`, both on the session's order key (`<ticket>:session`), so the workspace is ready before the worker starts. It calls `prepare(ticket, signal)` (the signal aborts when the engine stops) and records `WorkspacePrepared` (handle `id`, `cwd`) on the Ticket. Every `launch` calls `prepare` again: it is idempotent per ticket, so it returns the existing workspace and rebuilds what is missing after a restart. The handle reaches the session (`SessionSpec.workspace`), every host tool (`ToolContext.workspace`) and the prompt (`describe`, section 5 in [04](04-engine.md#prompt-assembly)). A failure follows the effect rules: a transient one retries; a permanent one parks the effect, and the Ticket shows `needs_person/blocked`. The design calls for a permanent failure on an invalid handle. The current engine trusts the provider to supply `id`, `describe` and `env`.
 - **Release.** When the Ticket ends, `release_workspace` is queued on the session's order key with the mode for its outcome: `done`, `dropped` and `closed` **destroy** (the work is finished or not wanted); `failed` and `stopped` **keep** (a person may want to look). It never runs under a turn: while the worker's last turn still runs in this process, the effect waits (`Later`), and the turn's end queues it again, due at once. After a crash nothing runs, so it goes ahead. The Ticket records `WorkspaceReleased` with the mode, and a released workspace is not released again.
-- **The provider's side:** `prepare` returns the same workspace for the same ticket, also after `keep` (the kept work); after `destroy` it makes a new one. `release` is idempotent in both modes and succeeds for a ticket that was never prepared. The contract suite in `@fyllo-agent/testing/contract` checks this for every provider.
+- **The provider's side:** `prepare` returns the same workspace for the same ticket, also after `keep` (the kept work); after `destroy` it makes a new one. `release` is idempotent in both modes and succeeds for a ticket that was never prepared. For Sandboxed Workspaces, `@fyllo-agent/sandbox/contract` tests this composition.
 - **Tools:** a worker gets its Playbook's tools, kit tools and Workspace tools in order, all through the same binding (validation of the arguments, risk, policy, ledger, redaction). A playbook doesn't list a workspace's tools in its own `tools`: they come with the workspace.
 
 **A workspace brings its tools.** With a runtime that has no built-in tools (the AI SDK runtime), reading, editing and running code are host tools. A `WorkspaceProvider` declares them in `tools`; every worker on a playbook with that `workspace` gets them, next to the playbook's own `tools`. Their `invoke` acts on `ctx.workspace` and never sees credentials.
 
-**`@fyllo-agent/workspace-git`** implements `SandboxedWorkspace`. Use `withSandbox(backend, git, { kind: 'git' })`. The host keeps a bare mirror per URL, temporary bundles and atomic `records/<shortName>.json` files. A checkout lives in `<name>/` in the Sandbox on `fyllo/<shortName>`. Its base defaults to the remote default branch. It continues a pushed Ticket branch if available. Branch bases have `origin/<base>`, tags retain their tag and commits need no extra ref.
-
-The host records acquisition intent before transferring a full Git bundle. The Workspace stages under `.fyllo/` with a matching acquisition ID in `.git/fyllo-checkout.json`. It verifies ownership before and after the move, and only marks a verified checkout ready. It never removes an unidentified directory. The handle supplies Git author and committer identity and disables interactive authentication and system Git configuration.
-
-`push(ticket, { repository, sandbox, signal })` verifies ownership and sends a full branch bundle to the host. The mirror fetches it into `refs/fyllo/push/<shortName>` and pushes only the Ticket branch, fast-forward only. Full bundles cost memory proportional to repository history. Credentials come from `credentials(url)` for each fetch and push through host-side `GIT_ASKPASS`, never the checkout. Destroy removes the record, temporary files and private push refs, leaving mirrors in place. The backend owns the Sandbox contents.
-
-Use exactly one of `repository` and a nonempty `repositories` allowlist. Names match `^[a-z0-9][a-z0-9._-]{0,63}$`. The shorthand derives its name from the URL's last component without `.git`, lowercases, replaces unsupported characters with hyphens and strips leading non-alphanumerics (empty becomes `repo`). It checks out that repository at prepare. With `repositories` only names in `checkout` are eager (default none).
-
-The working directory is the checkout only for one allowed, eager repository. Otherwise paths stay relative to the Sandbox root, even after acquisition. Tool calls may omit `repository` only for a single allowed repository, regardless of how many are checked out.
-
-`workspace_acquire` and `workspace_repositories` are read tools. The former acquires or reuses a checkout, the latter verifies and reports the recorded checkouts without changing them. Paths for file tools, search directories and `workspace_exec.cwd` follow the handle.
+**Git and the Sandbox.** The Git Workspace owns repository policy, host mirrors and checkout records. The Sandbox backend owns the files and processes. Git credentials stay with the host; only bundles cross the boundary. This lets the Workspace recover even when a backend replaces a Sandbox. See [Checkout recovery](#checkout-recovery) for the invariant and [the Git adapter reference](../usage/reference/workspace-git.md) for options, path rules and tools.
 
 ## Tools
 
@@ -649,8 +641,6 @@ function withSandbox(backend, workspace, { kind }): WorkspaceProvider {
 
 ## Checkout recovery
 
-Each prepare verifies every recorded checkout. Acquire and push verify the named checkout. A matching acquisition marker identifies the checkout; a missing marker triggers a filesystem probe. Errors propagate without recording a loss. An existing directory with a missing, malformed or different marker is left alone. Move it aside before calling `workspace_acquire`. A push from it is refused.
+The host records intent before a transfer. It cannot infer ownership from a directory name or loss from a failed probe. Only a matching acquisition marker proves ownership; only verified absence proves loss. Leave unidentified directories untouched. Record losses before rebuilding so an interrupted repair does not erase the history the Worker needs.
 
-A verified absence changes `ready` to `lost`. The host saves one loss entry per batch before any fetch, with the last pushed commit or the checkout's starting commit. Prepare and acquire rebuild missing checkouts from the pushed branch or original base, using a new acquisition ID. An original directory returned before a new intent is saved is reused, edits intact. An interrupted `acquiring` operation reuses its intent; if the marker is already in place the checkout becomes ready without another move.
-
-The prompt and `workspace_repositories` show historical losses separately from current availability. A loss means the directory was absent, not that edits were destroyed or a rebuild succeeded. Unpushed work cannot be reconstructed from the mirror.
+A replacement checkout can recover committed work from the pushed branch or the original base, not unpushed edits. See [adapter behavior and recovery steps](../usage/reference/workspace-git.md#checkout-recovery).

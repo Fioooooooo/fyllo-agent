@@ -16,7 +16,7 @@ export type Risk = (typeof RISKS)[number];
 /**
  * What a worker may do without asking, per risk level. `auto` runs the call, `deny` refuses
  * it. `approve` (a person approves the exact call) is part of the type but not available yet:
- * a playbook that uses it is refused at startup.
+ * the playbook can start, but a call that requires approval is denied.
  */
 export interface ActionPolicy {
   read: 'auto';

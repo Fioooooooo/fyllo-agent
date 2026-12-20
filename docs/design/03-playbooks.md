@@ -1,5 +1,7 @@
 # 03 Playbooks
 
+> Target Playbook model. For the fields you can use now, see [Writing a playbook](../usage/writing-a-playbook.md).
+
 A playbook is how an application defines a kind of work. It builds on [01 Domain model](01-domain-model.md) and [02 SPI](02-spi.md).
 
 ## Why playbooks, not workflows
@@ -26,7 +28,7 @@ export default definePlaybook({ id: 'bugfix', version: 1, /* … */ });
 ```ts
 interface Playbook {
   id: string;                          // 'bugfix'
-  version: number;                     // bump on any change; Mandates record it
+  version: number;                     // bump for behavior or tool grant changes; Mandates record it
   description: string;                 // one line; the router sees this
 
   // ── What starts it ─────────────────────────────────────────────
@@ -233,4 +235,6 @@ One exception: `createFramework` resolves tool names from the registry, takes in
 
 ## Versioning
 
-A playbook change bumps `version`. Open tickets keep running under their Mandate's version for instructions and stages. Guardrails (`actions`, `limits`, approvers) always use the **current** version, so tightening a rule takes effect immediately. When a ticket's version is behind, it receives a `policy_changed` Input that describes the difference.
+**Current behavior.** The Mandate records the version at acceptance. Launch and Report validation look up the configured Playbook by id. A restart can therefore give an existing Ticket new instructions and stage rules. There is no historical version lookup or `policy_changed` notification.
+
+**Target behavior.** When behavior or tool grants change, bump `version` (see [Kits](#kits)). Open tickets keep running under their Mandate's version for instructions and stages. Guardrails (`actions`, `limits`, approvers) always use the **current** version, so tightening a rule takes effect immediately. When a ticket's version is behind, it receives a `policy_changed` Input that describes the difference.

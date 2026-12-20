@@ -1,5 +1,7 @@
 # 01 Domain model
 
+> These are the target domain rules. See [current domain types](../usage/reference/core/domain.md) for what the engine records today. In particular, recovering an open Ticket is not resuming an ended one.
+
 This document names the framework's concepts and the rules each one keeps. Code, tool names, prompts and later documents use these terms and no others. It builds on [00 Overview](00-overview.md).
 
 ## Flow

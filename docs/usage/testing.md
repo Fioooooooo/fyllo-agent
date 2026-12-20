@@ -3,7 +3,8 @@
 Fyllo applications are tested without a model and without tokens. `@fyllo-agent/testing` gives you an in-memory store, a **fake runtime** that plays scripted worker turns, and a CLI Source to type into. Your playbooks, Gate and Sources run for real; only the model is scripted.
 
 ```bash
-pnpm add -D @fyllo-agent/testing vitest
+pnpm add @fyllo-agent/core
+pnpm add -D @fyllo-agent/testing vitest@^5
 ```
 
 ## A complete scenario test
@@ -87,12 +88,18 @@ Tool results look like `Report accepted. Stage: echoed. Ticket: open.` or `Repor
 
 ## A playbook with a git workspace and GitHub
 
+Install Git and the adapters below, and copy [the bug-fix Playbook](connecting-github.md#example-a-bug-fix-playbook) into `playbooks/bugfix.ts`. Run `pnpm exec vitest run bugfix.test.ts` after saving the test.
+
+```bash
+pnpm add @fyllo-agent/source-github @fyllo-agent/sandbox @fyllo-agent/workspace-git
+```
+
 `createHarness` covers matching, stages and messages. To test a playbook that changes code and opens pull requests, run the real pieces around a scripted model: the GitHub Source on `fakeGitHub()`, a `gitWorkspace` on a local bare repository, and the GitHub tools. `loopRuntime` with `scriptedModel` drives the worker through the real tools, so every step runs as in production except the model and GitHub's servers.
 
 ```ts
 // bugfix.test.ts
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { allowlistGate, createFramework, loopRuntime } from '@fyllo-agent/core';
@@ -112,9 +119,10 @@ const git = (cwd: string, ...args: string[]) =>
   }).trim();
 const call = (name: string, args: Record<string, unknown>): ModelStep => ({ toolCalls: [{ name, args }] });
 
-test('a labelled issue becomes a pull request', async () => {
+test('a labelled issue becomes a pull request', async ({ onTestFinished }) => {
   // The repository GitHub would hold: a bare repository with the bug.
   const dir = mkdtempSync(join(tmpdir(), 'bugfix-'));
+  onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
   const seed = join(dir, 'seed');
   git(dir, 'init', '-q', '-b', 'main', seed);
   writeFileSync(join(seed, 'greet.js'), 'export const greet = (n) => `Helo, ${n}!`;\n');
@@ -189,4 +197,4 @@ test('a labelled issue becomes a pull request', async () => {
 
 ## Sandbox contracts
 
-With Vitest 5 or later, import `sandboxBackendContract` and `sandboxedWorkspaceContract` from `@fyllo-agent/sandbox/contract`. Pass a suite name and an async factory returning `{ backend }` or `{ backend, workspace }` respectively. Include `cleanup(): Promise<void>` to remove test resources after each test. See [Sandbox](reference/sandbox.md).
+When writing a backend or a Sandboxed Workspace, run the [Sandbox contract suites](reference/sandbox.md#contract-suites) in Vitest.

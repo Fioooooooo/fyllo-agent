@@ -8,6 +8,8 @@ Test helpers for Fyllo applications: run your Sources, playbooks and Gate end to
 
 ## `createHarness(options): Promise<Harness>`
 
+`HarnessOptions` configures the engine, CLI and scripted turns.
+
 ```ts
 const h = await createHarness({
   playbooks: [myPlaybook],          // required
@@ -35,6 +37,7 @@ const h = await createHarness({
 Crash test: the worker posts a message and is still in its turn when the process dies. After the restart it gets the recovery note, and the message is not posted twice.
 
 ```ts
+// crash.test.ts
 import { createHarness, echoPlaybook, type Step } from '@fyllo-agent/testing';
 import { expect, test } from 'vitest';
 
@@ -75,6 +78,8 @@ To crash at a precise point, call `h.crash()` from inside a stub, for example fr
 
 ## `fakeRuntime(options?): FakeRuntime`
 
+`FakeRuntimeOptions.scripts` contains one array of `Turn` values per session.
+
 An `AgentRuntime` that plays scripted turns.
 
 ```ts
@@ -106,6 +111,8 @@ const runtime = fakeRuntime({
 
 ## `scriptedModel(steps?): ScriptedModel`
 
+Each step is a `ModelStep`. Inspect `RecordedRequest` entries in `model.requests`.
+
 A `ModelClient` that answers from a script, one step per request: no model, no tokens. Pair it with `loopRuntime` from `@fyllo-agent/core` to test the real loop (guard, steering, events) or a whole application with the real runtime.
 
 ```ts
@@ -126,6 +133,8 @@ const runtime = loopRuntime(model, { model: { provider: 'test', id: 'm' } });
 - `requests` records every request without its signal: `model`, `system`, `context` (the sections rendered for that request), `messages`, `tools`. `script(...steps)` appends steps; `remaining()` counts unused ones.
 
 ## `cliSource(options?): CliSource`
+
+Use `CliSourceOptions` for the input stream, output stream and identity.
 
 A Source for a terminal conversation.
 
@@ -150,6 +159,8 @@ A toy `Playbook` for tests and demos. `!echo <text>` starts it (`mode: 'auto'`).
 
 ## `memoryStore(options?): MemoryStore`
 
+`snapshot()` returns a `MemorySnapshot`.
+
 A `Store` in memory. Transactions run one at a time and roll back when the function throws. Documents go through the same codec as every durable store (JSON plus Dates), so they round-trip the same way.
 
 ```ts
@@ -167,6 +178,8 @@ const second = store.connect();              // another handle on the same data,
 - `kill()` simulates the handle's process dying: every later call on it fails, and its leases are neither renewed nor released, so they expire after their `ttlMs`. The data and other handles are untouched. Used by `harness.crash()`.
 
 ## `fakeWorkspace(options?): FakeWorkspace`
+
+`FakeWorkspaceOptions` configures the provider. Each recorded call is a `FakeWorkspaceCall`.
 
 A `WorkspaceProvider` that keeps each ticket's files in memory, for tests of playbooks with a `workspace`.
 
@@ -209,7 +222,7 @@ Defaults: `ticket: TEST_TICKET` (id `01TESTTICKET000000000000`, shortName `test-
 
 ### `storeContract(name, create)`
 
-`storeContract(name, create)` registers the Vitest tests every `Store` must pass: document round trips with Dates, rollback, refused non-JSON documents, tool call records, `listOpen`, the effect queue rules, and the lease with fencing. Run it from the test files of a store package. `vitest` is a peer dependency of this entry point.
+The factory returns a `StoreUnderTest`. `storeContract(name, create)` registers the Vitest tests every `Store` must pass: document round trips with Dates, rollback, tool call records, `listOpen`, the effect queue rules, and the lease with fencing. Run it from the test files of a store package. `vitest` is a peer dependency of this entry point.
 
 ```ts
 import { storeContract } from '@fyllo-agent/testing/contract';
@@ -228,6 +241,8 @@ storeContract('myStore', async () => {
 The lease tests give each handle its own clock, so a store must take the lease-expiry clock as an option.
 
 ### `modelClientContract(name, create)`
+
+The factory receives a `ModelContractScenario`.
 
 Registers the Vitest tests every `ModelClient` must pass. `create(scenario)` returns a client whose model behaves as the scenario says. Connect each scenario to your client's mock layer (a mock provider, a fake HTTP server), so the suite runs without tokens:
 

@@ -1,6 +1,6 @@
 # @fyllo-agent/sandbox
 
-Install `@fyllo-agent/sandbox` alongside `@fyllo-agent/core`. Combine a backend and a SandboxedWorkspace with `withSandbox(backend, workspace, { kind })` and pass the returned provider to `createFramework({ workspaces: [provider], … })`. The Playbook's `workspace` names this kind. See [Sandbox types](core.md#sandbox).
+Install `@fyllo-agent/sandbox` alongside `@fyllo-agent/core`. Combine a backend and a SandboxedWorkspace with `withSandbox(backend, workspace, { kind })` and pass the returned provider to `createFramework({ workspaces: [provider], … })`. The Playbook's `workspace` names this kind. See [Sandbox types](core/workspace.md#sandbox).
 
 ```ts
 import type { TicketInfo, ToolDefinition } from '@fyllo-agent/core';
@@ -68,6 +68,15 @@ export const SANDBOX_OUTPUT_MAX = 200_000;
 
 ```
 
+
+## Contract suites
+
+Install Vitest 5 or later. Import these suites from `@fyllo-agent/sandbox/contract` in a test file. Each factory may also return `cleanup(): Promise<void>`.
+
+| Suite | Async factory result | Checks |
+|---|---|---|
+| `sandboxBackendContract(name, create)` | `{ backend }` | Execution, files, paths and lifecycle |
+| `sandboxedWorkspaceContract(name, create)` | `{ backend, workspace }` | Repeated preparation and release through `withSandbox` |
 
 ## Composition
 

@@ -14,7 +14,8 @@
     "test:watch": "vitest",
     "lint": "biome check .",
     "format": "biome check --write .",
-    "check": "pnpm typecheck && pnpm lint && pnpm test",
+    "check:docs": "node scripts/check-docs.mjs",
+    "check": "pnpm typecheck && pnpm lint && pnpm check:docs && pnpm test",
     "set-version": "node scripts/set-version.mjs",
     "release": "pnpm check && pnpm build && pnpm -r publish"
   },

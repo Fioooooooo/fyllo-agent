@@ -86,6 +86,8 @@ Thrown by `sync()` and logged by the poll loop: `{ status, retry, waitMs?, gone 
 
 ### `fakeGitHub(options?): FakeGitHub`
 
+The testing entry exports `FakeRequest` and `FakeFailure`. Import the issue event shape `GhIssueEvent` from `@fyllo-agent/source-github`.
+
 An in-memory GitHub REST API that serves the endpoints the Source uses, with `link` pagination, token auth, and injected failures.
 
 ```ts

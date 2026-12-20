@@ -1,6 +1,6 @@
 # Giving workers tools
 
-A tool is a function a worker can call: read an issue, query metrics, open a pull request. Fyllo runs every tool **host-side**, in the framework's own process, not in the model's sandbox. A tool that needs a token reads it on the host and returns only its result, so credentials never reach the model.
+A Tool lets a Worker read an issue, query metrics or open a pull request. Fyllo invokes the Tool on the host. The Tool can call an external API or run a command in a Sandbox. Keep credentials on the host and out of the result.
 
 > **Status:** this page covers defining a tool, its input schema, risk levels and the playbook's `actions`, capped results, the tool call ledger, secrets and redaction, workspaces with `@fyllo-agent/workspace-git`, and the GitHub tools (see [Connecting GitHub](connecting-github.md#the-github-tools)). Approvals (`approve` in `actions`) come later.
 
@@ -38,10 +38,9 @@ export const trackerIssueRead: ToolDefinition<z.output<typeof issueInput>> = {
 };
 ```
 
-Register the tool with the framework, and give it to the workers of a playbook by name:
+Register the tool and select it in the Playbook. The following fragment shows the options to add to your existing `createFramework` call:
 
 ```ts
-// main.ts
 import { createFramework } from '@fyllo-agent/core';
 import triage from './playbooks/triage.js';
 import { trackerIssueRead } from './tools/tracker.js';
@@ -60,7 +59,17 @@ import { definePlaybook } from '@fyllo-agent/core';
 
 export default definePlaybook({
   id: 'triage',
-  // …
+  version: 1,
+  description: 'Summarize a tracker issue',
+  match: (trigger) => trigger.kind === 'message' && trigger.text.startsWith('!triage ') ? 'start' : 'no',
+  mode: 'off',    // only explicit starts
+  priority: 'normal',
+  initialStage: 'reading',
+  stages: {
+    reading: { description: 'Read the issue', next: ['summarized'] },
+    summarized: { description: 'Summary posted', next: [], terminal: 'done' },
+  },
+  communication: { ack: 'none', progress: 'stage', maxWords: 100 },
   instructions: 'Read the issue with tracker_issue_read, then report a summary.',
   tools: ['tracker_issue_read'],
 });
@@ -70,32 +79,7 @@ Alternatively, put the definition directly in `Playbook.tools` without registeri
 
 ## `ToolDefinition`
 
-```ts
-interface ToolDefinition<A = any> {
-  name: string;                                // ^[a-zA-Z0-9_-]{1,64}$, unique
-  description: string;                         // for the model
-  input: ToolInput<A>;                         // validates, and converts to JSON Schema
-  jsonSchemaOptions?: Record<string, unknown>; // passed to the schema library when converting
-  risk: Risk | ((args: A) => Risk);            // 'read' | 'draft' | 'reversible' | 'irreversible'
-  invoke(args: A, ctx: ToolContext): Promise<ToolResult>;
-}
-
-interface ToolContext {
-  ticket: TicketInfo;      // the worker's ticket as it is now: id, title, playbook, stage, status, data
-  signal: AbortSignal;     // aborts when the turn is interrupted or the session closes
-  log: Logger;             // the framework's logger
-  secrets: SecretResolver; // get(name): the application's secrets; see Secrets
-  workspace?: WorkspaceHandle;   // the ticket's prepared workspace; see Workspaces
-  sources: { read(resource: string, page?: PageRequest): Promise<ReadPage> };   // see below
-  redact(text: string): string;  // the framework's redaction, for text the tool publishes
-}
-
-interface ToolResult {
-  text: string;            // what the model reads
-  isError?: boolean;       // the model sees a tool error ("not found", "conflict")
-  data?: unknown;          // structured output for the tool call ledger; the model doesn't see it
-}
-```
+Import `ToolDefinition`, `ToolContext` and `ToolResult` from `@fyllo-agent/core`. See the [tool reference](reference/core/tools.md#tooldefinitiona) for their signatures.
 
 Type the definition with the schema's **output** type (`ToolDefinition<z.output<typeof input>>`), because `invoke` receives the validated, parsed value: defaults filled in, transforms applied.
 
@@ -138,6 +122,7 @@ Validation still enforces all of it. Tell the model about such constraints in `d
 **Without a library**, write the JSON Schema (draft-07) and a validator yourself with `toolInput`:
 
 ```ts
+// tools/close.ts
 import { type ToolDefinition, toolInput } from '@fyllo-agent/core';
 
 interface CloseArgs { issue: number }
@@ -166,7 +151,7 @@ export const trackerIssueClose: ToolDefinition<CloseArgs> = {
 };
 ```
 
-Keep the two in agreement: the model writes arguments from `jsonSchema`, and only what `validate` accepts reaches `invoke`. `toolInput` supports the `draft-07` target only.
+Keep the two in agreement: the model writes arguments from `jsonSchema`, and only what `validate` accepts reaches `invoke`. Supply a `draft-07` schema; `toolInput` does not translate between dialects.
 
 ## What happens on each call
 
@@ -252,6 +237,8 @@ Not redacted: a tool's raw arguments in the ledger (the model wrote them), the T
 
 A workspace is where a ticket's worker works: a checkout of a repository, a scratch directory, a container. A playbook names one by `kind`; the framework prepares one per ticket before the worker starts, gives the worker the tools that come with it, and releases it when the ticket ends.
 
+**`localSandbox` is not an isolation boundary.** Commands run as the engine user with access to that user's files and network. Read [Isolation](reference/workspace-git.md#isolation) before running the example.
+
 **For Git**, compose `@fyllo-agent/workspace-git` with a Sandbox. Use `repository` for an eager checkout or `repositories` for an allowlist. Workers get `workspace_repositories`, `workspace_acquire`, `workspace_read_file`, `workspace_search` (read), `workspace_write_file`, `workspace_edit_file` and `workspace_exec` (draft).
 
 ```ts
@@ -259,7 +246,7 @@ import { localSandbox, withSandbox } from '@fyllo-agent/sandbox';
 import { gitWorkspace } from '@fyllo-agent/workspace-git';
 
 const git = gitWorkspace({
-  root: '/var/lib/my-app/workspaces',
+  root: './git',
   repository: 'https://github.com/acme/shop.git',
   credentials: async () => ({ username: 'x-access-token', password: await token() }),   // host-side only
 });
@@ -275,9 +262,9 @@ const { sandbox, cwd, env } = ctx.workspace;
 return { text: (await sandbox.exec(['git', 'status'], { cwd, env, timeoutMs: 30_000, signal: ctx.signal })).output };
 ```
 
-Its options, what `prepare` and `release` do, each tool, and why the engine should run as a dedicated user on a machine of its own: [the `@fyllo-agent/workspace-git` reference](reference/workspace-git.md).
+For Git configuration and execution constraints, see [the Git Workspace reference](reference/workspace-git.md).
 
-For anything else, write a `WorkspaceProvider`:
+To provide a scratch directory, implement `WorkspaceProvider`. This example assumes a trusted directory tree: it checks relative paths, not symlink targets.
 
 ```ts
 // workspaces/scratch.ts
@@ -327,7 +314,6 @@ export const scratchWorkspace: WorkspaceProvider = {
 ```
 
 ```ts
-// main.ts
 const fyllo = createFramework({
   /* store, runtime, sources, gate, tools, */
   playbooks: [notes],             // definePlaybook({ …, workspace: 'scratch' })
@@ -341,14 +327,14 @@ What the framework does with it:
 - **Every launch** (the first, a retry, after a restart) calls `prepare` again. So `prepare` must be **idempotent per ticket**: return the existing workspace, and rebuild only what is missing (a container that is gone after a reboot).
 - **The worker** gets the provider's `tools` besides its playbook's `tools`, and `describe` as a `# Workspace` section of its system prompt. Each tool gets the handle as `ctx.workspace`. Workspace tools go through the same checks as any tool: validation, risk, `actions`, the ledger, redaction.
 - **End:** `release(ticket, mode)` runs once the worker's last turn is over: `destroy` for outcomes `done`, `dropped` and `closed`; `keep` for `failed` and `stopped`, so a person can look at what went wrong. The ticket records `ticket.workspace.released`. `release` must be idempotent and must succeed for a ticket whose workspace was never prepared. After `keep`, a later `prepare` for the same ticket returns the kept work.
-- **Failures:** throw `TransientError` (or any error) from `prepare` to retry with backoff; `PermanentError` parks it, and the ticket shows as blocked until a person looks. A handle without `id`, `describe` or `env` counts as a permanent failure.
+- **Failures:** throw `TransientError` (or any error) from `prepare` to retry with backoff; `PermanentError` parks it, and the ticket shows as blocked until a person looks. Return a complete `WorkspaceHandle` with `id`, `describe` and `env`; the engine trusts the provider and does not validate these fields.
 - **`signal`** in `prepare(ticket, signal)` aborts when the engine stops; pass it to long operations (a clone, an image pull).
 
 `ticket.shortName` (on `TicketInfo`) is made for directories, branches and project names: `<playbook>-<up to 4 title words>-<last 6 characters of the ticket id>`, e.g. `bugfix-null-pointer-on-login-7k2qpx`, lowercase ASCII letters, digits and `-`, at most 48 characters.
 
 **Never put secrets in a workspace.** A worker's commands run there; whatever is in its files or `env` can end up in the model's context. Tools that need credentials run on the host and use `ctx.secrets` (see [Secrets](#secrets)).
 
-Give each provider its own `kind`, and don't list a workspace's tools in a playbook's `tools` (set `workspace` instead). Nothing checks this.
+Give each provider its own `kind`. The engine checks tool conflicts, not provider kinds. See [Workspace registration](reference/core/workspace.md#workspaces).
 
 **Testing.** `fakeWorkspace()` from `@fyllo-agent/testing` is a provider with in-memory files and the tools `workspace_read_file` and `workspace_write_file`. See [the testing reference](reference/testing.md#fakeworkspaceoptions-fakeworkspace).
 
@@ -359,7 +345,7 @@ Every tool declares what its calls do:
 | Risk | Meaning | Examples |
 |---|---|---|
 | `read` | No side effects outside the framework | query metrics or logs, read files or issues |
-| `draft` | Creates something a person reviews before it has effect | push a branch, open a pull request, comment on an issue |
+| `draft` | Creates something a person reviews before it has effect | push a branch, open a pull request |
 | `reversible` | Changes live state, and can be undone | restart a service, scale, roll back a deploy, toggle a feature flag |
 | `irreversible` | Can't be undone, or has external consequences | merge to main, delete data, close an issue that notifies people, email customers |
 
@@ -402,7 +388,7 @@ Prefix a tool with its system and put the object before the verb: `tracker_issue
 
 ## Testing a tool
 
-Validation and the action policy run before `invoke`, so you can test them with a scripted model and `loopRuntime` without tokens and without touching the system behind the tool:
+Save `tools/tracker.ts`, `playbooks/triage.ts` and `tools/close.ts` from above. Use the [test dependencies](getting-started.md#1-install) and Zod 4.2 or later. Validation and the action policy run before `invoke`, so you can test them with a scripted model and `loopRuntime` without tokens and without touching the system behind the tool:
 
 ```ts
 // tools.test.ts
@@ -410,7 +396,8 @@ import { allowlistGate, createFramework, loopRuntime } from '@fyllo-agent/core';
 import { cliSource, memoryStore, scriptedModel } from '@fyllo-agent/testing';
 import { expect, test } from 'vitest';
 import triage from './playbooks/triage.js';
-import { trackerIssueClose, trackerIssueRead } from './tools/tracker.js';
+import { trackerIssueClose } from './tools/close.js';
+import { trackerIssueRead } from './tools/tracker.js';
 
 test('invalid arguments and denied calls never reach the tracker', async () => {
   const model = scriptedModel([
@@ -448,24 +435,27 @@ test('invalid arguments and denied calls never reach the tracker', async () => {
 
 `model.requests` records every request: the tools offered (`tools`, with their JSON Schemas) and the conversation, including each tool result the model saw.
 
-To test what `invoke` does, build the tool from a client you can replace, for example `export function trackerIssueRead(tracker: Tracker): ToolDefinition<…>`, pass a fake tracker in tests, and call `invoke` directly with a context from `toolContext()`:
+To test `invoke` directly, replace `fetch` with a fake. Unlike the scripted test, this bypasses input validation, so pass the parsed arguments including `withComments`.
 
 ```ts
 // tools/tracker.test.ts
-import { TEST_TICKET, toolContext } from '@fyllo-agent/testing';
-import { expect, test } from 'vitest';
-import { fakeTracker } from './fake-tracker.js';
+import { toolContext } from '@fyllo-agent/testing';
+import { expect, test, vi } from 'vitest';
 import { trackerIssueRead } from './tracker.js';
 
 test('reads the issue', async () => {
-  const tracker = fakeTracker({ 7: { title: 'Login fails' } });
-  const tool = trackerIssueRead(tracker);
-  const result = await tool.invoke(
-    { issue: 7 },
-    toolContext({ secrets: { get: async () => 'test-token-1' } }),
-  );
-  expect(result.text).toContain('Login fails');
-  expect(tracker.reads).toEqual([{ issue: 7, ticket: TEST_TICKET.id }]);
+  vi.stubGlobal('fetch', async () => Response.json({
+    title: 'Login fails', state: 'open', body: 'Repro steps', comments: [],
+  }));
+  try {
+    const result = await trackerIssueRead.invoke(
+      { issue: 7, withComments: false },
+      toolContext({ secrets: { get: async () => 'test-token-1' } }),
+    );
+    expect(result.text).toContain('Login fails');
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });
 ```
 

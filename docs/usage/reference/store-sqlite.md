@@ -10,6 +10,8 @@ Requires Node.js 22.13 or later.
 
 ## `sqliteStore(options): Store`
 
+`SqliteStoreOptions` configures the file, clock and busy timeout.
+
 ```ts
 import { createFramework } from '@fyllo-agent/core';
 import { sqliteStore } from '@fyllo-agent/store-sqlite';
@@ -34,7 +36,7 @@ The package's tests kill an engine process with `SIGKILL` while its worker is mi
 Rules:
 
 - Each transaction is `BEGIN IMMEDIATE … COMMIT`. Transactions on one store run one at a time.
-- Several processes may open the same file. The engine lease (see `Store.acquireLease` in the [core reference](core.md#store)) keeps exactly one of them active. A process that lost the lease can't commit.
+- Several processes may open the same file. The engine lease (see `Store.acquireLease` in the [core reference](core/store.md)) keeps exactly one of them active. A process that lost the lease can't commit.
 - Back up the file with SQLite's online backup (`sqlite3 fyllo.db ".backup copy.db"`), not with `cp` while the engine runs.
 
 ## `migrations`

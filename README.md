@@ -1,33 +1,35 @@
 # Fyllo
 
-Fyllo is a Node.js / TypeScript framework for building "super-agent" systems: a thin router and many isolated workers that act on events from GitHub, monitoring, chat and any other system that implements a `Source`. Applications provide Sources, Tools, Workspaces, Playbooks and a runtime adapter; Fyllo owns intake, routing, ticket lifecycle, approvals, durability and recovery.
+Fyllo is a Node.js / TypeScript framework for running agent work from events. A Source turns an event into a Trigger. The Gate checks who may start work, a Playbook matches it, and a Worker takes a Ticket through stages with evidence. Replies on the same Thread reach the open Ticket. Fyllo records decisions and queues effects so work can recover after a restart.
+
+For example, a GitHub label can start a bug fix. The Worker edits a checkout and opens a pull request. A person reviews and merges it. Fyllo does not yet process PR reviews, route ambiguous requests with a model, or run an approval workflow.
 
 Fyllo is pronounced FEE-loh (/ˈfiːloʊ/).
 
 ## Using Fyllo
 
-**Docs for building on Fyllo: [docs/usage/README.md](docs/usage/README.md)**: guides and API reference. They also ship inside `@fyllo-agent/core`, so after installing it you can tell your coding agent to read `node_modules/@fyllo-agent/core/docs/README.md`.
+- [Run your first Ticket](docs/usage/getting-started.md) without a model, tokens or GitHub.
+- [Build an application](docs/usage/README.md): supported features, guides and API reference.
+- After installing `@fyllo-agent/core`, point your coding agent at `node_modules/@fyllo-agent/core/docs/README.md`.
 
 ## Design
 
-How Fyllo works inside, and why: start with [docs/design/README.md](docs/design/README.md) and read the documents in order.
+[Technical design](docs/design/README.md) explains the domain model, trade-offs and target behavior. The engine separates pure decisions (`decide`) from I/O. Integrations implement core interfaces without introducing vendor dependencies into core.
 
 ## Layout
 
-```
-packages/
-  core/            @fyllo-agent/core            engine, domain model, SPI (no runtime dependencies)
-  testing/         @fyllo-agent/testing         in-memory store, fake runtime, CLI Source, scenario harness
-  store-sqlite/    @fyllo-agent/store-sqlite    Store on node:sqlite
-  runtime-ai-sdk/  @fyllo-agent/runtime-ai-sdk  ModelClient on AI SDK
-  source-github/   @fyllo-agent/source-github   Source for GitHub issues, branch and pull request tools
-  workspace-git/   @fyllo-agent/workspace-git   a git checkout per ticket, with file and command tools
-docs/usage/        usage docs: guides + API reference (shipped in @fyllo-agent/core)
-docs/design/       design documents
-scripts/           repo scripts
-```
-
-Each package has a README.md that introduces it: what it is, its rules, and its source layout.
+| Package | Responsibility |
+|---|---|
+| [`@fyllo-agent/core`](packages/core/README.md) | Domain model, engine and adapter interfaces |
+| [`@fyllo-agent/testing`](packages/testing/README.md) | In-memory Store, fake runtime, CLI Source, scenarios and contracts |
+| [`@fyllo-agent/store-sqlite`](packages/store-sqlite/README.md) | Durable Store on `node:sqlite` |
+| [`@fyllo-agent/runtime-ai-sdk`](packages/runtime-ai-sdk/README.md) | ModelClient for AI SDK providers |
+| [`@fyllo-agent/source-github`](packages/source-github/README.md) | Issue Triggers, comments, branch and PR tools |
+| [`@fyllo-agent/sandbox`](packages/sandbox/README.md) | Sandbox composition, local execution and contracts |
+| [`@fyllo-agent/workspace-git`](packages/workspace-git/README.md) | Git mirrors and on-demand checkouts inside a Sandbox |
+| [`@fyllo-agent/kit-markdown`](packages/kit-markdown/README.md) | Markdown knowledge for Workers |
+| [`@fyllo-agent/kit-skills`](packages/kit-skills/README.md) | Agent Skills for Workers |
+| [`@fyllo-agent/kit-mcp`](packages/kit-mcp/README.md) | MCP tools for Workers |
 
 ## Development
 
@@ -35,7 +37,8 @@ Requires Node.js 22.13 or later (24 recommended, see `.nvmrc`) and pnpm.
 
 ```bash
 pnpm install
-pnpm check        # typecheck + lint + tests
+pnpm check        # typecheck + lint + documentation checks + tests
+pnpm check:docs   # local links, package docs, TypeScript examples and offline scenarios
 pnpm test         # tests only (Vitest); no build needed
 pnpm build        # emit packages/*/dist with TypeScript project references
 pnpm format       # apply Biome formatting and safe lint fixes
@@ -44,8 +47,13 @@ pnpm set-version 0.0.2   # set one version in every package
 
 Tests import workspace packages from source (`vitest.config.ts` aliases `@fyllo-agent/*` to `packages/*/src`), so they run without a build.
 
+### Maintaining docs
+
+Edit `docs/usage/`, not the copy in `packages/core/docs/` made at pack time. Keep its links self-contained. Use a first line like `// playbooks/bugfix.ts` in a complete TypeScript block to check it as a file. Named files share a project; `*.test.ts` examples run without credentials. Leave partial snippets unnamed.
+
 ### Adding a package
 
 1. Create `packages/<name>/` with `package.json` (name `@fyllo-agent/<name>`, same version as the other packages), `tsconfig.json` (copy one from an existing package), `src/index.ts` and a short `README.md` (copy the shape of an existing one).
 2. Add it to `references` in the root `tsconfig.json`, and to the package's own `references` for each workspace package it depends on.
-3. Run `pnpm install` and `pnpm check`.
+3. Link its README above and add its API reference to [Using Fyllo](docs/usage/README.md).
+4. Run `pnpm install` and `pnpm check`.

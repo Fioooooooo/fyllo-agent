@@ -1,5 +1,7 @@
 # 05 Safety
 
+> Target controls, not deployment guarantees. The current engine refuses calls requiring approval. Ticket budgets and approval workflows are not implemented. [Deployment constraints](../usage/production.md) apply even when a Playbook allows only `read` and `draft`.
+
 This document covers who may cause work, what workers may do, and how the framework limits damage when an agent is wrong or manipulated. It builds on [01](01-domain-model.md)–[04](04-engine.md).
 
 ## Threat model

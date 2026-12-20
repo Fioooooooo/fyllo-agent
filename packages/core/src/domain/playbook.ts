@@ -7,7 +7,7 @@ import type { Trigger } from './trigger.js';
 /** A playbook's decision for an admitted Trigger that no Ticket owns. */
 export type Match = 'start' | 'candidate' | 'no';
 
-/** How inferred starts are handled. Explicit requests always run. */
+/** How inferred starts are handled. An explicit start bypasses this mode. */
 export type PlaybookMode = 'off' | 'observe' | 'auto';
 
 export type Priority = 'urgent' | 'normal' | 'low';
@@ -55,7 +55,7 @@ export interface WorkerKit {
  */
 export interface Playbook {
   id: string;
-  /** Bump on any change. Mandates record it. */
+  /** Bump for behavior or tool grant changes. The Mandate records the version but does not pin it. */
   version: number;
   /** One line. The router sees this. */
   description: string;

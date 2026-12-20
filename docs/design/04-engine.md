@@ -1,5 +1,7 @@
 # 04 Engine
 
+> Target engine. The [current command and effect lists](../usage/reference/core/engine.md) exclude Router decisions, scheduling by priority, hooks, approvals and pause/resume controls.
+
 This document describes how the framework runs: the event flow, router and worker loops, protocol tools, scheduling, durability, recovery and context. It builds on [01](01-domain-model.md)–[03](03-playbooks.md).
 
 ## Structure: functional core, imperative shell
