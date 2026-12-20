@@ -21,6 +21,12 @@
     },
     {
       "path": "packages/sandbox"
+    },
+    {
+      "path": "packages/kit-markdown"
+    },
+    {
+      "path": "packages/kit-skills"
     }
   ]
 }

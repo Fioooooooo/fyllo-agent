@@ -12,6 +12,8 @@ This document defines the contracts between the framework and the application. I
 @fyllo-agent/source-github     GitHub issues: polling with a bot token; /testing: a fake GitHub
 @fyllo-agent/source-alertmanager  Alert webhook receiver
 @fyllo-agent/source-chat-*     Slack / Feishu / DingTalk adapters
+@fyllo-agent/kit-markdown      markdownKnowledge WorkerKit
+@fyllo-agent/kit-skills        agentSkills WorkerKit
 @fyllo-agent/sandbox           Sandbox composition, local backend and contract tests
 @fyllo-agent/workspace-git     Git checkouts in a Sandbox, host-side mirrors
 @fyllo-agent/web-ui            a panel (optional; later, name not final)
