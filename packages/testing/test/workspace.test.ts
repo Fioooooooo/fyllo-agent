@@ -244,3 +244,46 @@ test('relaunch checks the recorded Workspace kind for conflicts', async () => {
     },
   ]);
 });
+
+test('a tool gets the Sandbox from the prepared handle', async () => {
+  const ws = fakeWorkspace({ files: { a: 'one' } });
+  const sandbox: import('@fyllo-agent/core/spi').Sandbox = {
+    async exec() {
+      throw new Error();
+    },
+    async readFile() {
+      return new Uint8Array();
+    },
+    async writeFile() {},
+  };
+  const [read] = ws.tools ?? [];
+  if (!read) throw new Error('missing fixture');
+  let seen: typeof sandbox | undefined;
+  await runLoop([{ toolCalls: [{ name: 'probe', args: { path: 'a' } }] }, { text: 'Done.' }], {
+    playbook: {
+      ...fixer,
+      tools: [
+        {
+          ...read,
+          name: 'probe',
+          async invoke(_, ctx) {
+            seen = ctx.workspace?.sandbox;
+            return { text: 'ok' };
+          },
+        },
+      ],
+    },
+    say: '!fix this',
+    options: {
+      workspaces: [
+        {
+          ...ws,
+          async prepare(ticket, signal) {
+            return { ...(await ws.prepare(ticket, signal)), sandbox };
+          },
+        },
+      ],
+    },
+  });
+  expect(seen).toBe(sandbox);
+});

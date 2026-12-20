@@ -28,6 +28,7 @@ export type {
   ToolGuard,
 } from './runtime.js';
 export { renderSections } from './runtime.js';
+export type { Sandbox, SandboxExecOptions, SandboxExecResult } from './sandbox.js';
 export type {
   ItemsPage,
   OutboundMessage,

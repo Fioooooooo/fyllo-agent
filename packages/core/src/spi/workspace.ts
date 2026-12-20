@@ -1,4 +1,5 @@
 import type { TicketInfo } from '../domain/ticket.js';
+import type { Sandbox } from './sandbox.js';
 import type { ToolDefinition } from './tools.js';
 
 /**
@@ -33,7 +34,9 @@ export type WorkspaceReleaseMode = 'keep' | 'destroy';
 export interface WorkspaceHandle {
   /** Stable per ticket, e.g. the worktree's path or the container's name. */
   id: string;
-  /** The working directory its tools use. */
+  /** Where commands and file operations run. */
+  sandbox?: Sandbox;
+  /** Relative to the Sandbox root (default: root); provider-defined without a Sandbox. */
   cwd?: string;
   /** Non-secret variables only. */
   env: Record<string, string>;
