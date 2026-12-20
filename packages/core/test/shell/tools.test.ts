@@ -2,10 +2,16 @@ import { describe, expect, test } from 'vitest';
 import type { Risk } from '../../src/domain/actions.js';
 import type { TicketInfo } from '../../src/domain/ticket.js';
 import { createRedactor, REDACTED, secretsFor } from '../../src/shell/redact.js';
-import { formatIssue, prepareTools } from '../../src/shell/tools.js';
+import { formatIssue, resolveTools } from '../../src/shell/tools.js';
 import type { ToolInput } from '../../src/spi/tools.js';
 import { type ToolDefinition, toolInput } from '../../src/spi/tools.js';
-import { bind, defaultActions, recordingLedger, ticketInfo } from '../helpers/fixtures.js';
+import {
+  bind,
+  defaultActions,
+  echoPlaybook,
+  recordingLedger,
+  ticketInfo,
+} from '../helpers/fixtures.js';
 
 interface LookupArgs {
   issue: number;
@@ -83,7 +89,37 @@ describe('toolInput', () => {
   });
 });
 
-describe('prepareTools', () => {
+describe('resolveTools', () => {
+  const { tool } = lookupTool();
+  const other = { ...tool };
+  const resolve = (tools: (string | ToolDefinition)[], registry: ToolDefinition[] = []) =>
+    resolveTools({
+      tools: registry,
+      playbooks: [echoPlaybook({ tools })],
+      workspaces: [],
+    });
+  test('reports missing names and both origins of a clash', () => {
+    expect(() => resolve(['missing'])).toThrow("playbook 'echo': tool 'missing' is not registered");
+    expect(() => resolve([tool, other])).toThrow(
+      "playbook 'echo': two different tools are named 'issue_lookup' (tools[0], tools[1])",
+    );
+    expect(() => resolve([{ ...tool, name: 'read' }])).toThrow("'read' (protocol, tools[0])");
+    expect(() => resolve([], [tool, other])).toThrow(
+      "createFramework: two different tools are named 'issue_lookup' in tools",
+    );
+  });
+  test('names are local to a Worker', () => {
+    const { playbookTools } = resolveTools({
+      tools: [tool],
+      workspaces: [],
+      playbooks: [
+        echoPlaybook({ tools: [tool.name] }),
+        echoPlaybook({ id: 'other', tools: [other] }),
+      ],
+    });
+    expect(playbookTools.get('echo')?.tools[0]?.definition).toBe(tool);
+    expect(playbookTools.get('other')?.tools[0]?.definition).toBe(other);
+  });
   test("converts each input once, to draft-07 with the tool's library options", () => {
     const seen: unknown[] = [];
     const input = handInput<unknown>(
@@ -94,11 +130,18 @@ describe('prepareTools', () => {
       },
     );
     const { tool } = lookupTool();
-    const { tools } = prepareTools([
-      { ...tool, input, jsonSchemaOptions: { errorMode: 'ignore' } },
+    const definition = { ...tool, input, jsonSchemaOptions: { errorMode: 'ignore' } };
+    const { playbookTools } = resolveTools({
+      tools: [definition, definition, { ...definition, name: 'unused' }],
+      playbooks: [echoPlaybook({ tools: [definition.name, definition] })],
+      workspaces: [],
+    });
+    expect(playbookTools.get('echo')?.tools.map((t) => t.inputSchema)).toEqual([
+      { type: 'object' },
     ]);
-    expect(tools.get('issue_lookup')?.inputSchema).toEqual({ type: 'object' });
-    expect(seen).toEqual([{ target: 'draft-07', libraryOptions: { errorMode: 'ignore' } }]);
+    expect(seen).toEqual(
+      Array(2).fill({ target: 'draft-07', libraryOptions: { errorMode: 'ignore' } }),
+    );
   });
 });
 

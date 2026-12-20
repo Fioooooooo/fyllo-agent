@@ -41,7 +41,7 @@ interface Playbook {
   // ── What the worker gets ───────────────────────────────────────
   instructions: string;                // natural language; becomes part of the worker's system prompt
   workspace?: string;                  // WorkspaceProvider kind; its tools come with it
-  tools?: string[];                    // host-side tool names (application and package tools)
+  tools?: (string | ToolDefinition)[]; // registry names or definitions
   model?: { provider: string; id: string; effort?: string };   // override the worker default
 
   // ── Milestones ─────────────────────────────────────────────────
@@ -224,7 +224,7 @@ Stage information is re-rendered on every model request, so it is always current
 
 ## No validation at startup
 
-Fyllo doesn't check playbooks, tools or workspaces at startup. Types describe their shape; the rules (stages that exist, a reachable terminal stage, tool names that are registered and unique) are the application's to keep, and the usage guide lists them. A playbook that names a missing tool fails its ticket's launch, which shows as blocked. The framework validates what the model sends: tool arguments, reports and read requests.
+One exception: `createFramework` resolves tool names from the registry, takes inline definitions as given, then appends Workspace tools. It rejects missing references, name conflicts and schema conversion errors (see [02](02-spi.md)). Launch uses the Ticket's recorded Workspace kind; if it changed, the list is recomposed and a conflict is a permanent launch error. Stage rules, name syntax and Workspace kinds are not checked at startup.
 
 ## Versioning
 

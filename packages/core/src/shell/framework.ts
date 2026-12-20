@@ -33,7 +33,7 @@ import { assignmentCard, inputMessage, workerContext, workerSystem } from './pro
 import { ackTool, handbackTool, reportTool } from './protocol.js';
 import { type ReadRequest, readTool, resolveSourceRead, type SourceReadScope } from './read.js';
 import { createRedactor, type Redactor, secretsFor } from './redact.js';
-import { bindTool, prepareTools, type ToolLedger } from './tools.js';
+import { bindTool, launchTools, resolveTools, type ToolLedger } from './tools.js';
 
 export interface FrameworkOptions {
   store: Store;
@@ -42,9 +42,8 @@ export interface FrameworkOptions {
   gate: Gate;
   playbooks: Playbook[];
   /**
-   * Host tools: the application's own and those of Fyllo's packages. A playbook gives them to
-   * its workers by name (`Playbook.tools`). Checked at startup: names, duplicates, and that
-   * every input converts to JSON Schema.
+   * Host tools a Playbook can name in `Playbook.tools`. Registering a tool gives it to no Worker.
+   * Checked in `createFramework`: duplicate names, and that every input converts to JSON Schema.
    */
   tools?: ToolDefinition[];
   /**
@@ -133,7 +132,11 @@ export interface Framework {
  * tickets recover on start. Not yet: the router.
  */
 export function createFramework(options: FrameworkOptions): Framework {
-  const hostTools = prepareTools(options.tools ?? [], options.workspaces);
+  const hostTools = resolveTools({
+    tools: options.tools ?? [],
+    playbooks: options.playbooks,
+    workspaces: options.workspaces ?? [],
+  });
 
   const { store, runtime } = options;
   const config: CoreConfig = {
@@ -324,14 +327,7 @@ export function createFramework(options: FrameworkOptions): Framework {
             }),
           (request, signal) => readSource(ticket.id, request, signal),
         ),
-        ...[
-          ...(playbook.tools ?? []).map((name) => {
-            const tool = hostTools.tools.get(name);
-            if (!tool) throw new PermanentError(`tool '${name}' is not configured`);
-            return tool;
-          }),
-          ...(ticket.workspace ? (hostTools.workspaceTools.get(ticket.workspace.kind) ?? []) : []),
-        ].map((tool) =>
+        ...launchTools(hostTools, playbook, ticket.workspace?.kind).map((tool) =>
           bindTool(tool, {
             ticketId: ticket.id,
             ledger,

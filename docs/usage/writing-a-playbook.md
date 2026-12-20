@@ -109,13 +109,12 @@ Nothing checks these; a playbook that breaks one misbehaves at run time:
 - a terminal stage has no `next` stages, and a non-terminal stage has some;
 - a terminal stage is reachable from `initialStage`;
 - `version` and `maxWords` are positive integers; `ack: 'template'` comes with an `ackTemplate`;
-- `tools` names tools registered with `createFramework({ tools })`, not protocol tools (`report`, `ack`, `handback`, `read`). A missing tool fails the ticket's launch: it shows as blocked;
 - `actions` sets every level, with values allowed now (see [Tools and actions](#tools-and-actions));
 - every playbook has its own `id`.
 
 ## Tools and actions
 
-`tools` lists, by name, the host tools the worker gets besides the protocol tools. Register the tools themselves with `createFramework({ tools })`. `actions` says what the worker may do without asking, per risk level:
+`tools` accepts definitions and names registered in `createFramework({ tools })`, in order. Missing names or conflicting definitions now throw in `createFramework` instead of waiting for launch. `actions` says what the worker may do without asking, per risk level:
 
 ```ts
 definePlaybook({

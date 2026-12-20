@@ -1,3 +1,4 @@
+import type { ToolDefinition } from '../spi/tools.js';
 import type { ActionPolicy } from './actions.js';
 import type { Admission } from './gate.js';
 import type { TicketInfo } from './ticket.js';
@@ -54,10 +55,10 @@ export interface Playbook {
   /** Natural language. Becomes part of the worker's system prompt. */
   instructions: string;
   /**
-   * Host tools the worker gets, by name: tools passed to `createFramework({ tools })`. The
+   * Host tools by definition or by name in `createFramework({ tools })`. The
    * protocol tools (`report`, `ack`, `handback`, `read`) are always there; don't list them.
    */
-  tools?: string[];
+  tools?: (string | ToolDefinition)[];
   /**
    * The `kind` of a workspace provider passed to `createFramework({ workspaces })`. The worker
    * gets that workspace's tools besides `tools`, and its `describe` in the system prompt.

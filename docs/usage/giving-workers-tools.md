@@ -66,7 +66,7 @@ export default definePlaybook({
 });
 ```
 
-A worker gets the protocol tools (`report`, `ack`, `handback`, `read`) and the tools its playbook names, nothing else. A tool registered with the framework but not named by a playbook is never offered to that playbook's workers, and a call to it is refused.
+Alternatively, put the definition directly in `Playbook.tools` without registering it. Workers get protocol tools first, then the playbook's tools and finally Workspace tools. Registration alone grants nothing.
 
 ## `ToolDefinition`
 
@@ -386,7 +386,7 @@ Be honest with the levels: `draft` is only right when a person reviews the resul
 
 ## Names
 
-A tool name matches `^[a-zA-Z0-9_-]{1,64}$`: letters, digits, `_` and `-`, at most 64 characters. Model APIs enforce this; OpenAI's refuses dots. Keep names unique across all tools, and don't use the protocol tool names `report`, `ack`, `handback` and `read`. Fyllo doesn't check names.
+A tool name matches `^[a-zA-Z0-9_-]{1,64}$` (enforced by model APIs). Keep names unique within the registry, each Workspace provider and each Worker, including `report`, `ack`, `handback` and `read`. Repeating the same object keeps its first position.
 
 Prefix a tool with its system and put the object before the verb: `tracker_issue_read`, `metrics_query`, `github_open_pr`. The model sees tools from several systems at once, and the prefix keeps them apart.
 

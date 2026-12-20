@@ -57,7 +57,7 @@ await fyllo.stop();    // stops Sources, waits for queued work, releases the lea
 fyllo.lost.then(() => process.exit(1));   // another engine took over: exit and restart
 ```
 
-`createFramework` checks nothing about the configuration. It throws only when a tool's input can't be converted to JSON Schema (see [Tools](#tools)).
+`Playbook.tools?: (string | ToolDefinition)[]` accepts registry names or definitions. `createFramework` now throws for missing names and distinct tools sharing a name in the registry, a Workspace provider or a Worker's list (including protocol names). The same object counts once. Input schema conversion errors also throw (see [Tools](#tools)).
 
 **One active engine.** Several processes may run the same application against one store, for example an active engine and a standby. `start()` takes the store's engine lease and waits while another engine holds it, so a standby waits inside `start()`; while it waits, the process stays alive. The active engine renews the lease every `ttlMs / 3`. If it dies, a standby takes over within `ttlMs` (default 15 s).
 

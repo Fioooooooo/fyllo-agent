@@ -473,7 +473,7 @@ interface ToolResult {
 }
 ```
 
-**Tool names** match `^[a-zA-Z0-9_-]{1,64}$`, the rule the model APIs enforce (dots are refused), and are unique across protocol, application and workspace tools. Nothing checks this (see [03](03-playbooks.md#no-validation-at-startup)). Prefix a tool with its system: `github_open_pr`, `metrics_query`.
+**Tool names** match `^[a-zA-Z0-9_-]{1,64}$` (enforced by model APIs). `createFramework` converts each definition once by identity and rejects distinct definitions sharing a name within the registry, a Workspace provider or one Worker (including protocol names). Repeating an object keeps its first position. Different Workers can use different tools with the same name.
 
 Tool inputs use the [Standard Schema](https://standardschema.dev) interface, not a specific library. Core copies the interfaces in as types, so it keeps no runtime dependency, and applications use any library that implements them.
 

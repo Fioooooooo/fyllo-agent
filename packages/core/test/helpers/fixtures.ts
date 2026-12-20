@@ -11,7 +11,7 @@ import { allowlistGate } from '../../src/gates/allowlist.js';
 import { createRedactor, secretsFor } from '../../src/shell/redact.js';
 import {
   bindTool,
-  prepareTools,
+  resolveTools,
   type ToolCallEnd,
   type ToolLedger,
 } from '../../src/shell/tools.js';
@@ -192,8 +192,12 @@ export function bind(
   redactor = createRedactor(),
   secrets = secretsFor({}, redactor),
 ) {
-  const { tools } = prepareTools([tool]);
-  const prepared = tools.get(tool.name);
+  const playbook = echoPlaybook({ tools: [tool] });
+  const prepared = resolveTools({
+    tools: [],
+    playbooks: [playbook],
+    workspaces: [],
+  }).playbookTools.get(playbook.id)?.tools[0];
   if (!prepared) throw new Error('not prepared');
   return bindTool(prepared, {
     ticketId: ticketInfo.id,
