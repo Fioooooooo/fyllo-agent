@@ -1,0 +1,38 @@
+{
+  "name": "@fyllo-agent/kit-mcp",
+  "version": "0.0.1-beta",
+  "description": "Model Context Protocol tools as a Fyllo WorkerKit.",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Fioooooooo/fyllo-agent.git",
+    "directory": "packages/kit-mcp"
+  },
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "prepack": "node ../../scripts/copy-license.mjs"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "engines": {
+    "node": ">=22.13"
+  },
+  "dependencies": {
+    "@fyllo-agent/core": "workspace:*",
+    "@modelcontextprotocol/sdk": "1.32.3"
+  },
+  "devDependencies": {
+    "@fyllo-agent/testing": "workspace:*"
+  }
+}

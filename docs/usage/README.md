@@ -52,3 +52,4 @@ In reading order. Guides without a link are planned.
 | [`@fyllo-agent/testing`](reference/testing.md) | `createHarness`, `fakeRuntime`, `scriptedModel`, `cliSource`, `echoPlaybook`, `memoryStore`, the store and model client contract suites |
 | [`@fyllo-agent/kit-markdown`](reference/kit-markdown.md) | `markdownKnowledge` |
 | [`@fyllo-agent/kit-skills`](reference/kit-skills.md) | `agentSkills` |
+| [`@fyllo-agent/kit-mcp`](reference/kit-mcp.md) | `mcpServer` |

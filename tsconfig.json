@@ -27,6 +27,9 @@
     },
     {
       "path": "packages/kit-skills"
+    },
+    {
+      "path": "packages/kit-mcp"
     }
   ]
 }
