@@ -1,2 +1,6 @@
 packages:
   - packages/*
+
+# The root prepare script installs the hooks, not the dependency's postinstall.
+allowBuilds:
+  simple-git-hooks: false
