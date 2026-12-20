@@ -21,7 +21,7 @@ export default definePlaybook({
   match(trigger, admission) {
     if (trigger.kind !== 'message') return 'no';
     if (trigger.text.startsWith('!echo')) return 'start';       // create a ticket directly
-    if (trigger.text.includes('echo')) return 'candidate';     // remains pending without a Router
+    if (trigger.text.includes('echo')) return 'candidate';     // ask the Router
     return 'no';
   },
   mode: 'auto',          // 'off' | 'observe' | 'auto': how inferred starts are handled
@@ -73,11 +73,11 @@ The framework combines the results of all playbooks:
 
 A message from a person on a thread that an open ticket owns (the thread the ticket started on) belongs to that ticket and skips matching. If it is really a new request, the worker hands it back with `handback`, and then it goes through matching like any other message.
 
-The router itself is not available yet. A Trigger waiting for it is recorded on its Thread and shows up in its disposition (`routing`), but nothing decides it. The `router_relay` effect is parked with a health error. Use a single deterministic `start` for work that must run today.
+Routing uses the configured runtime automatically. The Router can `ignore` or `accept` with a Playbook from the candidate list. It sees your `description`, not your Worker instructions: describe when the Playbook applies. Its choice goes through the same `mode` check as a deterministic `start`. See [routing and timeouts](reference/core/engine.md#routing).
 
 ## Mode
 
-`mode` decides what an **inferred** admission (for example a monitoring system or a person who didn't address the agent) does with a `start`. A single `start` with explicit admission bypasses `mode`. An explicit `candidate` still needs the Router.
+`mode` decides what an **inferred** admission (for example a monitoring system or a person who didn't address the agent) does with a `start`. A single `start` with explicit admission bypasses `mode`. An explicit `candidate` still needs the Router; if accepted, it also bypasses `mode`.
 
 | Mode | Inferred + `start` |
 |---|---|

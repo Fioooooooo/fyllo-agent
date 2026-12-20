@@ -1,6 +1,6 @@
 # Testing your application
 
-Fyllo applications are tested without a model and without tokens. `@fyllo-agent/testing` gives you an in-memory store, a **fake runtime** that plays scripted worker turns, and a CLI Source to type into. Your playbooks, Gate and Sources run for real; only the model is scripted.
+Fyllo applications are tested without a model and without tokens. `@fyllo-agent/testing` gives you an in-memory store, a **fake runtime** that plays scripted Router and Worker turns, and a CLI Source to type into. Your playbooks, Gate and Sources run for real; only the model is scripted.
 
 ```bash
 pnpm add @fyllo-agent/core
@@ -43,7 +43,7 @@ const finishTurn: Step[] = [
 test('echo: request, reply, done', async () => {
   const h = await createHarness({
     playbooks: [echoPlaybook],
-    scripts: [[echoTurn, finishTurn]],   // one script per worker session, in the order they open
+    scripts: [[echoTurn, finishTurn]],   // one script per session, in the order they open
   });
 
   await h.say('!echo hello');            // types on the CLI and waits until everything settles
@@ -67,9 +67,11 @@ test('echo: request, reply, done', async () => {
 |---|---|
 | `createHarness` | Starts a real engine (`createFramework`) with `memoryStore()`, `fakeRuntime()` and `cliSource()`, a manual clock and ids `id-1`, `id-2`, … The CLI person is `me`, an allowlisted human. |
 | `h.say(text, overrides?)` | One CLI line → a `message` Trigger on thread `cli:main` (or `cli:<topic>` for `#topic text`), addressed to the agent. Waits until the engine and the fake runtime are quiet. Override any Trigger field, e.g. `{ addressed: null }` for an unaddressed message. |
-| Scripts | Each worker session plays one script: a list of turns. A turn is a list of steps (`{ tool, args }` or `{ text }`), or a function `(view) => Step[]` that sees the messages the worker received (`view.messages`), the session spec and earlier turns. |
+| Scripts | Each session plays one script: a list of turns. A turn is a list of steps (`{ tool, args }` or `{ text }`), or a function `(view) => Step[]` that sees the messages received (`view.messages`), the session spec and earlier turns. |
 | Tool calls | Go through the session's guard and the framework's real tool bindings, so a refused report is refused exactly as in production. Results are in `h.runtime.session(key).turns[i].calls`. |
 | Assertions | `h.store.snapshot()` (triggers, threads, tickets, decisions, dispositions, tool calls, effects), `h.cli.sent` (messages to people), `h.events` (DomainEvents), `activityOf(ticket)`. |
+
+If the first Trigger needs [routing](reference/core/engine.md#routing), the first script is the Router's. Script a `route` call with the card's `trigger.id`; on accept, the next script is the new Worker's.
 
 What a worker receives:
 

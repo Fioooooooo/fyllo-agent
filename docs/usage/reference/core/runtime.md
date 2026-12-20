@@ -19,7 +19,7 @@ interface AgentRuntime {
 }
 
 interface SessionSpec {
-  key: string;                 // 'worker:<ticketId>'
+  key: string;                 // 'worker:<ticketId>' or 'router:<id>'
   role: 'router' | 'worker';
   model?: ModelRef;            // { provider, id, effort? }; omitted → the runtime's default
   system: PromptSection[];     // stable sections, in order: { name, text }
@@ -38,7 +38,7 @@ type RuntimeEvent =
   | { type: 'error'; session: string; transient: boolean; message: string };
 ```
 
-A runtime must: start a turn when a message arrives at an idle session; send `system` in order and the result of `context()` after it on every model request (or as a mid-conversation system message, where the model supports that; at least once per turn if the runtime can't hook each request), joining sections with `renderSections(sections)` when the model takes one string; call `guard` before every tool call; emit `turn.started` and `turn.ended` for each turn; and, if `capabilities.inputConsumed` is true, emit `input.consumed` with the message id (otherwise every delivered message counts as consumed at turn end). When a turn fails, emit `error` instead of `turn.ended`, with `transient: true` for rate limits, timeouts and 5xx: the engine retries in a fresh session (it closes the old one and opens the key again), so `openSession` after `close` must start a new session.
+A runtime must: start a turn when a message arrives at an idle session; send `system` in order and the result of `context()` after it on every model request (or as a mid-conversation system message, where the model supports that; at least once per turn if the runtime can't hook each request), joining sections with `renderSections(sections)` when the model takes one string; call `guard` before every tool call; emit `turn.started` and `turn.ended` for each turn; and, if `capabilities.inputConsumed` is true, emit `input.consumed` with the message id (otherwise every delivered message counts as consumed at turn end). When a turn fails, emit `error` instead of `turn.ended`, with `transient: true` for rate limits, timeouts and 5xx: the engine retries a Worker in a fresh session (it closes the old one and opens the key again), so `openSession` after `close` must start a new session.
 
 You rarely implement `AgentRuntime` yourself: `loopRuntime` builds one from a `ModelClient`.
 

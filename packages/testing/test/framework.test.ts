@@ -195,14 +195,29 @@ describe('createFramework', () => {
     await framework.stop();
   });
 
-  test('a candidate parks its router_relay until the router exists', async () => {
-    const { framework, src, store } = setup();
+  test('the router retries once after 120s, then records unavailable', async () => {
+    const { framework, src, store, rt, advance } = setup();
     await framework.start();
     await src.say('maybe echo');
+    await src.say('#next', { threads: ['cli:next'] });
     await framework.settle();
-    expect(store.snapshot().effects).toMatchObject([
-      { kind: 'router_relay', dueAt: null, lastError: expect.stringContaining('router') },
-    ]);
+    expect(rt.sent).toHaveLength(1);
+    const stale = rt.sessions.get('router:1')?.tools[0];
+    advance(120_000);
+    await framework.settle();
+    expect(rt.sent[1]?.id).toBe('candidate:cli:1:2');
+    expect(
+      await stale?.invoke({ decisions: [{ kind: 'ignore', triggerId: 'cli:1', reason: 'late' }] }),
+    ).toMatchObject({ isError: true });
+    advance(120_000);
+    await framework.settle();
+    expect((await framework.disposition('cli:1'))?.decision?.kind).toBe('unavailable');
+    expect(rt.sent[2]?.id).toBe('candidate:cli:2:1');
+    rt.emit({ type: 'turn.ended', session: rt.sent[2]?.session as string });
+    await framework.settle();
+    expect(store.snapshot().effects).toEqual([]);
+    expect(await framework.decisions()).toHaveLength(2);
+    await framework.stop();
   });
 
   test('a failed send is parked; later messages to the same channel still go', async () => {

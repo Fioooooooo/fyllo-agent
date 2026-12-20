@@ -45,14 +45,18 @@ import { allowlistGate, createFramework } from '@fyllo-agent/core';
 
 const fyllo = createFramework({
   store,                       // Store: sqliteStore() from @fyllo-agent/store-sqlite, or memoryStore() in tests
-  runtime,                     // AgentRuntime: runs worker sessions
+  runtime,                     // AgentRuntime: runs Router and Worker sessions
   sources: [chat],             // Source[]: ids must be unique
   gate: allowlistGate({ chat: { humans: ['alice'] } }),
   playbooks: [echo],
   tools: [trackerIssueRead],   // optional; ToolDefinition[]: host tools that playbooks name
   workspaces: [scratchWorkspace],   // optional; WorkspaceProvider[]: what a playbook's `workspace` names
   secrets: { TRACKER_TOKEN: process.env.TRACKER_TOKEN ?? '' },   // optional; names and values
-  roles: { worker: { model: { provider: 'gateway', id: 'some-model' } } },   // optional
+  roles: {                     // optional; each role defaults to the runtime's model
+    worker: { model: { provider: 'gateway', id: 'some-model' } },
+    router: { model: { provider: 'gateway', id: 'routing-model' } },
+  },
+  scheduler: { slots: 4 },      // optional; no Worker cap by default
   prompt: { team: '# Team\nWrite in plain English. Link the PR in every result.' },   // optional
   observers: [{ on: (event) => console.log(event.type) }],                   // optional
   log: myLogger,               // optional; default discards logs
@@ -64,12 +68,14 @@ const fyllo = createFramework({
 
 void fyllo.lost.then(() => process.exit(1));   // another engine took over: exit and restart
 await fyllo.start();   // waits for the engine lease, then starts Sources and runs queued effects
-await fyllo.settle();  // waits until no command is queued and no effect is running or due now
+await fyllo.settle();  // drains commands and runnable effects; does not wait for turns or slots
 await fyllo.disposition('chat:msg-123');   // what happened to a Trigger (see below)
 await fyllo.decisions({ playbook: 'bugfix' });   // recorded Decisions, newest first (see below)
 await fyllo.trigger('chat:msg-123');       // a stored Trigger
 await fyllo.stop();    // stops Sources, waits for queued work, releases the lease
 ```
+
+**Worker concurrency.** `scheduler.slots` counts Workers preparing a Workspace, launching or in a turn. Idle Workers hold no slot. Launches and idle wakes wait in insertion order among due effects; `priority` does not change their order. A follow-up to a running Worker uses its slot. Routing and outgoing messages do not need Worker slots.
 
 **One active engine.** Several processes may run the same application against one store, for example an active engine and a standby. `start()` takes the store's engine lease and waits while another engine holds it, so a standby waits inside `start()`; while it waits, the process stays alive. The active engine renews the lease every `ttlMs / 3`. After a crash, the standby can claim the lease when it expires (default TTL 15 s).
 

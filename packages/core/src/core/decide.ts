@@ -4,7 +4,7 @@ import type { Command } from './commands.js';
 import { effectFailed, effectRecovered } from './effect-failures.js';
 import { handedBack } from './handback.js';
 import { messageSent } from './outbox.js';
-import { receive } from './receive.js';
+import { receive, routerCommand } from './receive.js';
 import { recover } from './recover.js';
 import { runtimeError } from './runtime-error.js';
 import type { Env, State, Transition } from './state.js';
@@ -26,6 +26,11 @@ import { workspacePrepared, workspaceReleased } from './workspace.js';
 export function decide(state: State, command: Command, env: Env): Transition {
   const b = new TransitionBuilder(state, env);
   switch (command.type) {
+    case 'RouterDecided':
+    case 'RouterFinished':
+    case 'RouterDelivered':
+      routerCommand(b, command);
+      break;
     case 'Receive':
       receive(b, command);
       break;

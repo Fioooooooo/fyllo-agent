@@ -11,7 +11,7 @@ import { admitAndRoute, dispose } from './receive.js';
  * not its work. The Input is marked handed back (consumed, and it no longer counts as a person
  * answering). If this Ticket owned the Trigger, it passes to the next Ticket that owns one of
  * its Threads and hasn't handed it back; with none left, it goes through Gate → Match → route,
- * as if no Ticket owned it. Until the router exists, "route" means it waits on its Thread.
+ * as if no Ticket owned it.
  */
 export function handedBack(b: TransitionBuilder, cmd: CommandOf<'HandedBack'>): void {
   const problem = handbackProblem(b, cmd);

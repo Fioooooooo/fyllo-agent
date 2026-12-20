@@ -20,7 +20,7 @@ The current SQLite deployment has one active engine per Store. A standby can tak
 
 | Symptom | Check |
 |---|---|
-| An event did not start work | [`fyllo.disposition(id)`](reference/core.md#diagnosing-a-trigger): an existing owner, Gate refusal, `would_accept` or pending routing |
+| An event did not start work | [`fyllo.disposition(id)`](reference/core.md#diagnosing-a-trigger): an existing owner, Gate refusal, `would_accept`, pending `routing` or a Router failure (`unavailable`) |
 | A reply did not arrive | Inspect `ticket.messages`, `effectFailures` and `store.transaction(tx => tx.effects.parked(20))`. Permanent failures are parked, not automatically retried. |
 | A Worker did not relaunch after a restart | An idle Worker waits for the next Input unless there is already unread work. A Worker interrupted mid-turn relaunches immediately. See [recovery](reference/core.md#recovery-on-start). |
 | A tool call was interrupted | Check the external system before repeating it. The ledger cannot tell whether the action took effect. For a missing checkout, see [Git recovery](reference/workspace-git.md#checkout-recovery). |

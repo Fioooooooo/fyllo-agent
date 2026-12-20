@@ -160,7 +160,12 @@ describe('Receive: gate, match and mode', () => {
     expect(disposition(result)?.routing).toEqual({ thread: 'chat:general', candidates });
     expect(result.changes.threads[0]?.batch).toEqual([t.id]);
     expect(result.effects).toEqual([
-      { kind: 'router_relay', key: 'chat:general', payload: { thread: 'chat:general' } },
+      {
+        kind: 'router_relay',
+        orderKey: 'router',
+        key: 'chat:general',
+        payload: { thread: 'chat:general' },
+      },
     ]);
   });
 

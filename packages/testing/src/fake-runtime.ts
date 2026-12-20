@@ -8,13 +8,13 @@ import type {
   SessionSpec,
 } from '@fyllo-agent/core/spi';
 
-/** One thing the scripted worker does in a turn. */
+/** One thing a scripted Router or Worker does in a turn. */
 export type Step =
   /** Call a tool. The guard runs first. */
   | { tool: string; args: unknown }
   /** Assistant text. The last one becomes the turn's `lastText`. */
   | { text: string }
-  /** Pause the turn until the promise settles (e.g. to crash the engine mid-turn). */
+  /** Pause until the promise settles or the turn is interrupted. */
   | { until: Promise<unknown> }
   /**
    * The turn fails: the runtime emits `error` (transient unless `transient: false`) and the
@@ -33,7 +33,7 @@ export interface TurnView {
   history: TurnRecord[];
 }
 
-/** A scripted turn: fixed steps, or a function that decides from what the worker received. */
+/** A scripted turn: fixed steps, or a function that decides from what the session received. */
 export type Turn = Step[] | ((view: TurnView) => Step[] | Promise<Step[]>);
 
 export interface ToolCallRecord {
@@ -68,7 +68,7 @@ export interface FakeSession {
 }
 
 export interface FakeRuntimeOptions {
-  /** Scripts in session-open order: the first worker session opened plays `scripts[0]`, … */
+  /** Scripts in session-open order: the first Router or Worker opened plays `scripts[0]`, … */
   scripts?: Turn[][];
   /** Override capabilities. Default: steer and inputConsumed on, everything else off. */
   capabilities?: Partial<RuntimeCapabilities>;
@@ -102,6 +102,7 @@ interface Live extends FakeSession {
   seen: Set<string>;
   inTurn: boolean;
   scheduled: boolean;
+  interrupt?: () => void;
 }
 
 /**
@@ -158,6 +159,12 @@ export function fakeRuntime(options: FakeRuntimeOptions = {}): FakeRuntime {
   async function play(session: Live): Promise<void> {
     if (session.closed || session.inbox.length === 0) return;
     session.inTurn = true;
+    const interrupted = new Promise<void>((resolve) => {
+      session.interrupt = () => {
+        session.interrupt = undefined;
+        resolve();
+      };
+    });
     const messages = session.inbox.splice(0);
     const record: TurnRecord = { messages, calls: [], contexts: [] };
     session.turns.push(record);
@@ -185,8 +192,9 @@ export function fakeRuntime(options: FakeRuntimeOptions = {}): FakeRuntime {
 
     for (const step of steps) {
       if (killed) return;
+      if (!session.interrupt) break;
       if ('until' in step) {
-        await step.until;
+        await Promise.race([step.until, interrupted]);
         continue;
       }
       if ('error' in step) {
@@ -214,6 +222,7 @@ export function fakeRuntime(options: FakeRuntimeOptions = {}): FakeRuntime {
 
   /** Ends the turn with its last event, and plays the next one when messages wait. */
   function endTurn(session: Live, event: RuntimeEvent): void {
+    session.interrupt = undefined;
     session.inTurn = false;
     emit(event);
     if (session.inbox.length > 0) schedule(session);
@@ -291,8 +300,8 @@ export function fakeRuntime(options: FakeRuntimeOptions = {}): FakeRuntime {
       schedule(session);
     },
 
-    async interrupt() {
-      // Scripted turns are short; nothing to interrupt.
+    async interrupt(handle) {
+      find(handle.key)?.interrupt?.();
     },
 
     async close(handle) {

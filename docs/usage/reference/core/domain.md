@@ -18,7 +18,7 @@
 | `Trigger` | A stored `TriggerInput` plus `source` and `receivedAt` |
 | `Thread` | `{ id, triggers, subscriptions, batch }` |
 | `Subscription` | `{ ticket, kind: 'owner' \| 'context' }` |
-| `Ticket` | One unit of work: `shortName`, `mandate`, `status` (`'open' \| 'ended'`), `outcome`, `stage`, `threads`, `channels`, `assignments`, `inputs`, `reports`, `evidence`, `messages`, `effectFailures`, `toolCalls` (the tool call ledger), `workspace?` (`TicketWorkspace`: `{ kind, id?, cwd?, preparedAt?, released?: { mode, at } }`) |
+| `Ticket` | One unit of work: `shortName`, `mandate`, `routerNote?`, `status` (`'open' \| 'ended'`), `outcome`, `stage`, `threads`, `channels`, `assignments`, `inputs`, `reports`, `evidence`, `messages`, `effectFailures`, `toolCalls` (the tool call ledger), `workspace?` (`TicketWorkspace`: `{ kind, id?, cwd?, preparedAt?, released?: { mode, at } }`) |
 | `TicketMessage` | An entry in the ticket's message ledger: `{ id, to, text, status: 'queued' \| 'sent' \| 'failed', queuedAt, sentAt?, sourceMessageId?, ackOf? }`. Every message to people is recorded when it is queued. `ackOf`: the message acknowledges that Trigger |
 | `EffectFailure` | `{ kind, key, error, permanent, at, resolvedAt? }`: an effect of the ticket that was parked (`permanent`) or failed 3 times in a row |
 | `TicketInfo` | Read-only view for your code: `{ id, title, shortName, playbook, playbookVersion, stage, status, outcome?, data }`. `ticketInfo(ticket)` builds one. `shortName` is `<playbook>-<up to 4 title words>-<last 6 chars of the id>`, lowercase ASCII, at most 48 characters, safe for branches and directories; `shortNameFor(playbook, title, id)` computes it. |
@@ -27,7 +27,7 @@
 | `Input` | Something delivered to a worker: `kind` is `trigger` (a Trigger on its thread); approval results and notes come later. `handedBack?: { reason, at }` when the worker handed it back |
 | `ReportInput` | Arguments of the `report` tool: `{ state, stage?, evidence?, summary, message?, question? }` |
 | `Report`, `Evidence`, `EvidenceInput` | Accepted reports and attached evidence |
-| `Decision` | The current engine records `accept`, `ignore` or `would_accept`. `DecisionKind` also reserves `attach`, `stop` and `unavailable`. A Trigger awaiting routing has no Decision |
+| `Decision` | The current engine records `accept`, `ignore`, `would_accept` or `unavailable`. `DecisionKind` also reserves `attach` and `stop`. A Trigger awaiting routing has no Decision |
 | `DomainEvent` | Events given to observers: `trigger.disposed`, `ticket.created`, `ticket.stage`, `ticket.ended`, `tool.called` (`{ ticket, n, tool, risk?, outcome, durationMs? }`, for every ended or interrupted host tool call), and `health` (`{ component, status: 'ok' \| 'degraded' \| 'error', detail? }`, e.g. component `effect:send_message`) |
 | `ToolCallEntry`, `ToolCall`, `ToolCallOutcome` | The tool call ledger: an entry per call on the ticket, `{ n, tool, risk?, outcome, at, durationMs?, chars? }`; the full record in `Tx.toolCalls`, `{ id: '<ticketId>/<n>', ticket, n, tool, args, issues?, text?, data? }`; outcomes `running`, `ok`, `error`, `failed`, `invalid`, `denied`, `unavailable`, `interrupted`. Results over 4,000 characters are cut for the model; the record keeps up to 1,000,000. |
 | `Disposition` | What happened to a Trigger: `deliveredTo`, `ownedBy`, `handedBackBy`, `admission`, `decision`, `routing` |
@@ -50,6 +50,6 @@ interface TriggerInput {
 }
 ```
 
-**`title`** names a ticket the Trigger starts: the ticket's `title`, and from it `shortName` (and so the git branch and directory names), is `title` when it is set and not blank, otherwise the first line of `text`. Secrets are redacted before the 80-character cut; the stored Trigger stays intact. Set it when the event belongs to a named object whose name isn't the text's first line: an issue's title on a label event or a comment, an alert's name. Leave it out for a chat message.
+A nonblank Router title takes precedence. Otherwise **`title`** names a ticket the Trigger starts: the ticket's `title`, and from it `shortName` (and so the git branch and directory names), is `title` when it is set and not blank, otherwise the first line of `text`. Secrets are redacted before the 80-character cut; the stored Trigger stays intact. Set it when the event belongs to a named object whose name isn't the text's first line: an issue's title on a label event or a comment, an alert's name. Leave it out for a chat message.
 
 A Trigger must be JSON values plus `Date`s (no `Map`, `Set`, class instances, functions, `NaN`, or `undefined` inside arrays), because every store saves it as a JSON document. Nothing checks this: anything else is stored as `JSON.stringify` makes it (a `Set` becomes `{}`).

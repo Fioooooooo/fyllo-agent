@@ -7,7 +7,7 @@ import { type Decision, type Input, type Ticket, ticketInfo } from '../domain/ti
 import type { Trigger } from '../domain/trigger.js';
 import type { TransitionBuilder } from './builder.js';
 import type { CommandOf } from './commands.js';
-import { titleFrom } from './text.js';
+import { titleFrom, truncateWords } from './text.js';
 import { addAssignment, deliverInput, queueLaunch, wakeIfWaiting } from './worker.js';
 import { queuePrepare } from './workspace.js';
 
@@ -118,6 +118,7 @@ function startTicket(
   admission: Exclude<Admission, { strength: 'none' }>,
   playbook: Playbook,
   disposition: Disposition,
+  route?: CommandOf<'RouterDecided'> & { kind: 'accept' },
 ): void {
   if (admission.strength === 'inferred' && playbook.mode !== 'auto') {
     if (playbook.mode === 'off') {
@@ -136,7 +137,7 @@ function startTicket(
   }
 
   const id = b.env.newId();
-  const raw = trigger.title?.trim() ? trigger.title : trigger.text;
+  const raw = route?.title?.trim() || (trigger.title?.trim() ? trigger.title : trigger.text);
   const title = titleFrom(b.scan(raw).text);
   const primary = trigger.threads[0] as Trigger['threads'][number];
   const ticket: Ticket = {
@@ -149,7 +150,7 @@ function startTicket(
       strength: admission.strength,
       actor: trigger.actor,
       source: trigger.source,
-      matchedBy: 'playbook',
+      matchedBy: route ? 'router' : 'playbook',
       scope: title,
     },
     status: 'open',
@@ -168,6 +169,7 @@ function startTicket(
     createdAt: b.env.now,
   };
   if (playbook.workspace) ticket.workspace = { kind: playbook.workspace };
+  if (route?.note) ticket.routerNote = b.scan(route.note).text;
   b.addTicket(ticket);
   const assignment = addAssignment(b, ticket);
   b.thread(primary).subscriptions.push({ ticket: id, kind: 'owner' });
@@ -175,10 +177,12 @@ function startTicket(
   const decision = b.decide({
     kind: 'accept',
     triggers: [trigger.id],
-    by: 'engine',
+    by: route ? 'router' : 'engine',
     playbook: playbook.id,
     ticket: id,
-    reason: `playbook '${playbook.id}' matched (${admission.strength})`,
+    reason: route
+      ? b.scan(route.reason).text
+      : `playbook '${playbook.id}' matched (${admission.strength})`,
   });
   disposition.decision = dispositionDecision(decision);
 
@@ -208,7 +212,7 @@ function queueForRouter(
   const wasEmpty = thread.batch.length === 0;
   thread.batch.push(trigger.id);
   if (wasEmpty) {
-    b.effect({ kind: 'router_relay', key: primary, payload: { thread: primary } });
+    relay(b, primary);
   }
   disposition.routing = { thread: primary, candidates: candidates.map((p) => p.id) };
 }
@@ -237,4 +241,76 @@ function dispositionDecision(decision: Decision): NonNullable<Disposition['decis
 export function dispose(b: TransitionBuilder, trigger: Trigger, disposition: Disposition): void {
   b.disposition({ id: trigger.id, at: trigger.receivedAt, ...structuredClone(disposition) });
   b.event({ type: 'trigger.disposed', trigger: trigger.id, disposition });
+}
+
+/** One relay at a time. Keep its row until the turn finishes, even after a successful tool call. */
+function relay(
+  b: TransitionBuilder,
+  thread: Trigger['threads'][number],
+  delivery?: { trigger: Trigger['id']; attempt: number },
+) {
+  b.effect({
+    kind: 'router_relay',
+    key: thread,
+    orderKey: 'router',
+    payload: { thread, ...(delivery ? { delivery } : {}) },
+    ...(delivery ? { notBefore: new Date(b.env.now.getTime() + 120_000) } : {}),
+  });
+}
+
+export function routerCommand(
+  b: TransitionBuilder,
+  cmd: CommandOf<'RouterDecided' | 'RouterDelivered' | 'RouterFinished'>,
+) {
+  const trigger = b.state.triggers.get(cmd.trigger);
+  const record = b.state.dispositions.get(cmd.trigger);
+  if (!trigger || !record) return;
+  const { id, at, routing, ...rest } = record;
+  // A turn may finish without a call, or after it already committed a Decision.
+  if (cmd.type === 'RouterFinished') {
+    const ref = trigger.threads[0] as Trigger['threads'][number];
+    if (b.thread(ref).batch[0] !== id) return;
+    b.thread(ref).batch.shift();
+    relay(b, ref);
+  }
+  const admission = record.admission;
+  if (
+    !routing ||
+    record.decision ||
+    !admission ||
+    admission.strength === 'none' ||
+    b.state.threads.get(routing.thread)?.batch[0] !== id
+  ) {
+    b.reply = { type: 'ignored', reason: 'not a pending candidate' };
+    return;
+  }
+  if (cmd.type === 'RouterDelivered') {
+    relay(b, routing.thread, { trigger: id, attempt: cmd.attempt });
+    return;
+  }
+  const disposition: Disposition = structuredClone(rest);
+  if (cmd.type === 'RouterDecided' && cmd.kind === 'accept') {
+    const playbook = b.state.config.playbooks.get(cmd.playbook);
+    if (!playbook || !routing.candidates.includes(cmd.playbook)) {
+      b.reply = { type: 'ignored', reason: 'choose a candidate playbook' };
+      return;
+    }
+    if (cmd.note && truncateWords(cmd.note, 30) !== cmd.note) {
+      b.reply = { type: 'ignored', reason: 'note exceeds 30 words' };
+      return;
+    }
+    startTicket(b, trigger, admission, playbook, disposition, cmd);
+  } else {
+    const failed = cmd.type === 'RouterFinished';
+    disposition.decision = dispositionDecision(
+      b.decide({
+        kind: failed ? 'unavailable' : 'ignore',
+        triggers: [id],
+        by: failed ? 'engine' : 'router',
+        reason: b.scan(cmd.reason).text,
+      }),
+    );
+  }
+
+  dispose(b, trigger, disposition);
 }

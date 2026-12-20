@@ -19,7 +19,7 @@ The engine supplies the prompt and protocol tools. A [runtime](runtime.md) deliv
 
 Write `prompt.team` as Markdown that starts with its own heading, for example `# Team`. Keep it short and stable: changing it invalidates the prompt cache of every new session.
 
-After a restart or retry, the first assignment card includes `recovery` (a preview of `Assignment.recovery`, capped at 2,000 characters). The note is not a separate Input.
+The assignment card includes `note` when the Router supplied one. After a restart or retry, the first assignment card includes `recovery` (a preview of `Assignment.recovery`, capped at 2,000 characters). The note is not a separate Input.
 
 Cards and Inputs cut Trigger text longer than 2,000 characters and add a `read` pointer to the whole text (`trigger/<id>`). The card always has pointers for the ticket (`ticket/<id>`), each thread (`thread/<ref>`) and each piece of evidence (`ticket/<id>/evidence/<name>`, previewed in 200 characters). A thread whose Source implements `read` also gets a `source` pointer (`source/<sourceId>/<key>`, where `<key>` is the thread ref without `<sourceId>:`): the thread's object as the Source holds it now.
 
@@ -45,7 +45,7 @@ Each request is acknowledged at most once (the ack template counts), only reques
 
 - The Input is marked `handedBack` and consumed. The original ticket's activity ignores it.
 - If another open ticket owns one of the message's threads and hasn't handed it back, the message now belongs to that ticket (it was already delivered there).
-- Otherwise the message goes through the Gate and Match as if no ticket owned it: one `start` creates a new ticket (which also owns the thread), candidates wait for the router, and anything else is ignored.
+- Otherwise the message goes through the Gate and Match as if no ticket owned it: one `start` creates a new ticket (which also owns the thread), candidates go to the [Router](engine.md#routing) with the handback reason, and anything else is ignored.
 - The disposition record gets `handedBackBy`, and the worker's tool result says where the message went.
 
 A worker can't hand back its ticket's origin (it reports `dropped` instead), an Input it already handed back, or one with an empty reason. Handing back a message the ticket never owned (a bot's message on its thread, say) is only recorded.
@@ -62,5 +62,3 @@ A worker can't hand back its ticket's origin (it reports `dropped` instead), an 
 | `source/<sourceId>/<ref>` | What the Source's `read` returns for `<ref>`, a text page or an items page as above. Only refs whose `threadOf` is one of the ticket's threads; the Source isn't asked about any other ref. A Source that throws gives `{ error: 'unavailable', message }`. See [`Source`](source.md). |
 
 Text comes in pages of `limit` characters (default 8,000, at most 20,000) as `{ resource, offset, total, text, next? }`, and threads in pages of `limit` messages (default 20, at most 50). Pass `next` as the next `offset`. Anything outside the ticket's world returns `{ error: 'not_found' }`, the same as something that doesn't exist, so a worker can't probe for other tickets. An unknown resource or bad arguments return `{ error: 'invalid', message }`.
-
-> **Current limits:** no router yet (Triggers that need one wait on their Thread, and the parked `router_relay` effect reports `health: error`).

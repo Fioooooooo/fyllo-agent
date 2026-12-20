@@ -25,7 +25,7 @@ export interface State {
   triggers: ReadonlyMap<TriggerId, Trigger>;
   threads: ReadonlyMap<ThreadRef, Thread>;
   tickets: ReadonlyMap<TicketId, Ticket>;
-  /** Disposition log entries; loaded only for commands that update one (`HandedBack`). */
+  /** Disposition log entries; loaded only for handbacks and Router commands. */
   dispositions: ReadonlyMap<TriggerId, DispositionRecord>;
 }
 

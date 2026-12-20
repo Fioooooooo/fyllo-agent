@@ -1,6 +1,6 @@
 # Choosing a model
 
-Fyllo talks to models through a `ModelClient`. `@fyllo-agent/runtime-ai-sdk` provides one for every [AI SDK](https://ai-sdk.dev) provider, and `loopRuntime` from `@fyllo-agent/core` turns it into the runtime that runs your workers. This guide sets it up for an OpenAI-compatible endpoint, such as an internal company gateway, and shows how to test it.
+Fyllo talks to models through a `ModelClient`. `@fyllo-agent/runtime-ai-sdk` provides one for every [AI SDK](https://ai-sdk.dev) provider, and `loopRuntime` from `@fyllo-agent/core` turns it into the runtime that runs the Router and Workers. This guide sets it up for an OpenAI-compatible endpoint, such as an internal company gateway, and shows how to test it.
 
 ## 1. Install
 
@@ -23,7 +23,7 @@ export function createRuntime() {
     apiKey: required('MODEL_API_KEY'),
   });
   return loopRuntime(aiSdkClient({ providers: { gateway } }), {
-    model: { provider: 'gateway', id: required('MODEL_ID') },   // the default for every worker
+    model: { provider: 'gateway', id: required('MODEL_ID') },   // the default for both roles
     maxSteps: 50,                                                // model requests per turn
   });
 }
@@ -39,12 +39,15 @@ Pass the runtime to `createFramework({ runtime: createRuntime(), … })`.
 
 ## 3. Pick the model per role
 
-The worker's model is `roles.worker.model` in `createFramework` if set, else the `model` given to `loopRuntime`. (A per-playbook `model` that overrides both is planned.) Each is a `ModelRef`: `{ provider, id, effort? }`, where `provider` is a key of `aiSdkClient({ providers })`.
+Set `roles.router.model` and `roles.worker.model` independently in `createFramework`. Each role defaults to the `model` given to `loopRuntime`. Each is a `ModelRef`: `{ provider, id, effort? }`, where `provider` is a key of `aiSdkClient({ providers })`.
 
 ```ts
 createFramework({
   runtime: createRuntime(),
-  roles: { worker: { model: { provider: 'gateway', id: 'big-model', effort: 'medium' } } },
+  roles: {
+    router: { model: { provider: 'gateway', id: 'small-model' } },
+    worker: { model: { provider: 'gateway', id: 'big-model', effort: 'medium' } },
+  },
   // …
 });
 ```
@@ -75,6 +78,8 @@ aiSdkClient({
 Usage events from the runtime report `cacheReadTokens` when the API returns them.
 
 ## 5. When the model API fails
+
+A Router failure records `unavailable` without starting a Ticket. For Workers:
 
 | What happens | What Fyllo does |
 |---|---|

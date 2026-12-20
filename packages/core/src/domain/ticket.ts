@@ -188,6 +188,8 @@ export interface Ticket {
   /** Where messages to people go. */
   channels: ChannelAddress[];
   assignments: Assignment[];
+  /** Short handoff from the Router, included in the assignment card. */
+  routerNote?: string;
   inputs: Input[];
   reports: Report[];
   evidence: Evidence[];

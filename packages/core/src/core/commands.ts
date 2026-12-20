@@ -7,6 +7,12 @@ import type { WorkspaceReleaseMode } from '../spi/workspace.js';
 
 /** Everything that can change the engine's state. Processed one at a time. */
 export type Command =
+  | ({ type: 'RouterDecided'; trigger: TriggerId; reason: string } & (
+      | { kind: 'accept'; playbook: string; title?: string; note?: string }
+      | { kind: 'ignore' }
+    ))
+  | { type: 'RouterFinished'; trigger: TriggerId; reason: string }
+  | { type: 'RouterDelivered'; trigger: TriggerId; attempt: number }
   /** A Source handed over an event. */
   | { type: 'Receive'; source: SourceId; trigger: TriggerInput }
   /** The launch effect opened the worker session and sent the assignment card. */

@@ -16,7 +16,7 @@ export interface HarnessOptions {
   playbooks: Playbook[];
   /** Host tools for the playbooks' `tools` (see `createFramework`). */
   tools?: ToolDefinition[];
-  /** Scripted worker turns, in session-open order (see `fakeRuntime`). */
+  /** Scripted Router and Worker turns, in session-open order (see `fakeRuntime`). */
   scripts?: FakeRuntimeOptions['scripts'];
   capabilities?: FakeRuntimeOptions['capabilities'];
   /** Default: the CLI actor `me` is an allowlisted human. */

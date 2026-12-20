@@ -10,12 +10,12 @@ These pages ship in `@fyllo-agent/core`. Tell a coding agent: “Read `node_modu
 
 | Area | Available now | Not available yet |
 |---|---|---|
-| Intake | Deduplication, Thread subscriptions, Gate, deterministic Playbook matching | Cross-Thread correlation and the LLM Router |
+| Intake | Deduplication, Thread subscriptions, Gate, Playbook matching and Router `accept` / `ignore` | Cross-Thread correlation, Router `attach` / `stop` |
 | Work | Stages, evidence, Reports, tool policies, kits and per-Ticket Workspaces | Approvals, hooks, child Tickets and Playbook budgets |
-| Lifecycle | Terminal stages, effect retries, lease and recovery of open Tickets | `endOn`, resuming ended Tickets, pause and the panel |
+| Lifecycle | Worker slots, terminal stages, effect retries, lease and recovery of open Tickets | `endOn`, resuming ended Tickets, pause and the panel |
 | GitHub | Issue events, replies, pushing a branch and opening a PR | PR, review and CI Triggers |
 
-**Two important limits:** a Trigger that needs the Router stays in `routing` without a Decision. A tool call requiring `approve` is denied; no approval request is sent.
+**Approvals:** a tool call requiring `approve` is denied; no approval request is sent.
 
 ## Guides
 

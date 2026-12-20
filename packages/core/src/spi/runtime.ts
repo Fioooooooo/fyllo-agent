@@ -3,7 +3,7 @@ import type { ModelUsage } from './model.js';
 import type { WorkspaceHandle } from './workspace.js';
 
 /**
- * Runs agent sessions. A subset of the design: the framework calls `openSession`, `send` and
+ * Runs agent sessions. A subset of the design: the framework calls `openSession`, `send`, `interrupt` and
  * `close`, and turns `onEvent` events into engine commands.
  */
 export interface AgentRuntime {
@@ -48,7 +48,7 @@ export interface ModelRef {
 }
 
 export interface SessionSpec {
-  /** `worker:<ticketId>` (later also `router:<n>`). */
+  /** `worker:<ticketId>` or `router:<n>`. */
   key: string;
   role: 'router' | 'worker';
   /** Omitted: the runtime's default model. */

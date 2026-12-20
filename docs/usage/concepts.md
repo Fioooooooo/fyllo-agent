@@ -5,7 +5,7 @@ Fyllo's concepts come in two levels:
 1. **What you build.** Your application provides these parts and hands them to `createFramework`. Each part is an interface you implement or a definition you write, and Fyllo's packages provide ready-made ones.
 2. **What Fyllo creates.** The engine creates and keeps these records while it runs. You read them in tests, logs and queries, but you never implement them.
 
-> **Status:** the router and approvals are not available yet. A Trigger that needs the Router remains in `routing` with no Decision. A tool call that the action policy sends to `approve` is refused.
+> **Status:** approvals are not available yet. A tool call that the action policy sends to `approve` is refused.
 
 ## What you build
 
@@ -40,7 +40,7 @@ In the order an event meets them.
 | Concept | What it means for your application |
 |---|---|
 | **Match** | Your playbook's answer for a Trigger the Gate admitted: `start` (create a Ticket), `candidate` (ask the router) or `no`. |
-| **Router** | One long-lived agent session that decides the `candidate` cases. It only routes and never does the work. Not available yet. |
+| **Router** | A separate session that accepts or ignores one candidate Trigger at a time. Its only tool is `route`; only Workers do the work. |
 | **Decision** | The recorded outcome for a Trigger: `accept`, `ignore`, or `would_accept` in `observe` mode. List them with `fyllo.decisions()`. |
 | **Mandate** | What an accept grants a Ticket: the playbook and its version, the authority, who asked, and the scope. It never changes. |
 

@@ -1,6 +1,6 @@
 # 00 Overview
 
-> Target architecture. The [current engine](../usage/README.md#capabilities) runs deterministic starts without a Router.
+> Target architecture. The [current engine](../usage/README.md#capabilities) handles deterministic starts directly and sends ambiguous matches to the Router.
 
 ## Problem
 

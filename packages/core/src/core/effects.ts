@@ -1,4 +1,4 @@
-import type { ThreadRef, TicketId } from '../domain/common.js';
+import type { ThreadRef, TicketId, TriggerId } from '../domain/common.js';
 import type { OutboundMessage } from '../spi/source.js';
 import type { WorkspaceReleaseMode } from '../spi/workspace.js';
 
@@ -16,7 +16,10 @@ export type Effect =
   | EffectOf<'send_message', { message: OutboundMessage; redactions?: number }>
   | EffectOf<'close_session', { ticket: TicketId; session: string }>
   | EffectOf<'release_workspace', { ticket: TicketId; kind: string; mode: WorkspaceReleaseMode }>
-  | EffectOf<'router_relay', { thread: ThreadRef }>;
+  | EffectOf<
+      'router_relay',
+      { thread: ThreadRef; delivery?: { trigger: TriggerId; attempt: number } }
+    >;
 
 export type EffectKind = Effect['kind'];
 

@@ -156,6 +156,7 @@ export function assignmentCard(
 ): string {
   const recovery = ticket.assignments.at(-1)?.recovery;
   const card = {
+    note: ticket.routerNote,
     recovery: recovery && cut(recovery, PREVIEW_CHARS),
     ticket: {
       id: ticket.id,

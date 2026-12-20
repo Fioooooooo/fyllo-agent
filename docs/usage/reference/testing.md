@@ -14,7 +14,7 @@ Test helpers for Fyllo applications: run your Sources, playbooks and Gate end to
 const h = await createHarness({
   playbooks: [myPlaybook],          // required
   tools: [myTool],                  // optional: host tools, as in createFramework
-  scripts: [[turn1, turn2]],        // optional: worker scripts in session-open order
+  scripts: [[turn1, turn2]],        // optional: Router and Worker scripts in session-open order
   capabilities: { steer: false },   // optional: fake runtime capabilities
   allow: { humans: ['me'] },        // optional: CLI allowlist (default: 'me' is allowed)
   gate: myGate,                     // optional: replaces the allowlist entirely
@@ -96,7 +96,7 @@ const runtime = fakeRuntime({
   - `{ tool: string; args: unknown }`: guarded, then invoked through the session's tool binding;
   - `{ text: string }`: the last text becomes the turn's `lastText`;
   - `{ error: string; transient?: boolean }`: the turn fails with a runtime `error` event (transient unless `transient: false`), no `turn.ended` follows, and later steps don't run;
-  - `{ until: Promise<unknown> }`: the turn pauses until the promise settles. With a promise that never settles, the turn stays open, which is how crash tests hold a worker mid-turn.
+  - `{ until: Promise<unknown> }`: the turn pauses until the promise settles or the runtime interrupts the turn. A never-settling promise lets crash tests hold a Worker mid-turn.
 - Emits `turn.started`, `input.consumed` (when the capability is on), `tool.called` and `turn.ended`.
 
 | `FakeRuntime` member | |

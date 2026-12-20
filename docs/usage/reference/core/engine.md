@@ -19,7 +19,7 @@ const transition = decide(state, command, env);
 - `decide` is pure: no I/O, and the same `state`, `command` and `env` always give the same transition. It never mutates `state`.
 - `State` is `{ config: { gate, playbooks }, triggers, threads, tickets, dispositions }`, a snapshot holding what the command needs. A record missing from a map is treated as not existing.
 - `Env` is `{ now: Date; newId(): string }`.
-- `Command`: `Receive`, `AssignmentStarted`, `TurnStarted`, `TurnEnded`, `InputConsumed`, `WorkerReported`, `HandedBack`, `WorkerAcked`, `RuntimeError`, `Recover`, `MessageSent`, `EffectFailed`, `EffectRecovered`, `ToolCallStarted`, `ToolCallEnded`, `WorkspacePrepared`, `WorkspaceReleased`.
+- `Command`: `Receive`, `RouterDelivered`, `RouterDecided`, `RouterFinished`, `AssignmentStarted`, `TurnStarted`, `TurnEnded`, `InputConsumed`, `WorkerReported`, `HandedBack`, `WorkerAcked`, `RuntimeError`, `Recover`, `MessageSent`, `EffectFailed`, `EffectRecovered`, `ToolCallStarted`, `ToolCallEnded`, `WorkspacePrepared`, `WorkspaceReleased`.
 - `parseReportInput(args)` checks untrusted `report` arguments; `reportInputSchema` is their JSON Schema.
 - `Effect` kinds: `prepare_workspace`, `launch`, `deliver_input`, `send_message`, `close_session`, `release_workspace`, `router_relay`. Each has a `key` (idempotency, unique per kind) and an optional `orderKey` (effects with the same `orderKey` run in order). `prepare_workspace`, `launch`, `deliver_input`, `close_session` and `release_workspace` of one ticket share the `orderKey` `<ticket>:session`. An optional `notBefore` delays an effect; stores save it as `dueAt`.
 
@@ -29,8 +29,20 @@ const transition = decide(state, command, env);
 2. Stores the Trigger and appends it to its Threads.
 3. Delivers it as an Input to every open Ticket subscribed to one of its Threads. A **human** Trigger on a Thread the Ticket owns belongs to that Ticket and stops here.
 4. Runs the Gate. `none` → Decision `ignore`.
-5. Runs every Playbook's `match`. A single `start` wins even with other candidates. If routing is required, `router_relay` parks and the Trigger has no Decision. For inferred starts the engine applies `mode` (see [Writing a playbook](../../writing-a-playbook.md#matching)).
+5. Runs every Playbook's `match`. A single `start` wins even with other candidates. An ambiguous match queues `router_relay` and sets `disposition.routing`. For inferred starts the engine applies `mode` (see [Writing a playbook](../../writing-a-playbook.md#matching)).
 6. On accept: creates the Ticket (stage = `initialStage`, its `shortName`, an `owner` Subscription on the primary Thread, a pending Assignment, and `workspace: { kind }` when the playbook has one), posts the template acknowledgement if configured, and queues `prepare_workspace` (with a workspace) and `launch`.
+
+## Routing
+
+One Router session handles one Trigger per turn. Its system prompt contains the base rules, optional `prompt.team` and the Playbook catalog. A candidate card carries the Trigger preview, recent messages, candidate Playbooks, Tickets on the Thread and any handback. The only tool is `route`:
+
+```json
+{ "decisions": [{ "triggerId": "cli:line-1", "kind": "accept", "playbook": "echo", "reason": "Echo requested" }] }
+```
+
+- `RouterDelivered` records the attempt and a 120 s deadline on the relay. All relays share the `router` order key.
+- `RouterDecided` accepts one decision for the current Trigger. Both `accept` and `ignore` require a reason. Accept needs a candidate Playbook and can give a title and a note of up to 30 words. The engine enforces the original Admission and Playbook mode and updates the disposition. Rejected calls can be corrected during the turn.
+- `RouterFinished` advances the Thread's batch. A runtime failure or turn ending without a valid decision records `unavailable`. On timeout the engine retries an undecided card once in a fresh session, then records `unavailable`. A committed decision survives a restart and is not repeated.
 
 ## What the worker commands do
 

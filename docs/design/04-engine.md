@@ -1,6 +1,6 @@
 # 04 Engine
 
-> Target engine. The [current command and effect lists](../usage/reference/core/engine.md) exclude Router decisions, scheduling by priority, hooks, approvals and pause/resume controls.
+> Target engine. The [current command and effect lists](../usage/reference/core/engine.md) include single-card routing and FIFO Worker slots, but not priority scheduling, hooks, approvals or pause/resume controls.
 
 This document describes how the framework runs: the event flow, router and worker loops, protocol tools, scheduling, durability, recovery and context. It builds on [01](01-domain-model.md)–[03](03-playbooks.md).
 
@@ -60,14 +60,14 @@ interface Transition {
 - Time and ids come in through `env`, not through the command. One command can need several new ids (ticket, assignment, input, message), and the shell can't know how many in advance. `decide` stays deterministic: the same state, command and `env` always give the same transition.
 - `state` is a plain snapshot. For each command kind, the shell's loader reads what `decide` needs: for `Receive`, the trigger id (dedup), the trigger's threads and the tickets that subscribe to them; for worker commands, the ticket. A record missing from the snapshot means it does not exist, so the loader and `decide` are tested together.
 - `changes` are upserts of whole documents, matching the Store's JSON-document layout ([02](02-spi.md#store)).
-- Commands that come from a tool call (`report`, later `route`, `ack`, …) get a `reply`, which the shell returns to the agent as the tool result. A refused report is not an error: it is a reply with the reason and the allowed options.
+- Commands that come from a tool call (`report`, `route`, `ack`, …) can return a `reply`, which the shell returns to the agent as the tool result. A refused report is not an error: it is a reply with the reason and the allowed options.
 
 ### Commands
 
 | Command | From |
 |---|---|
 | `Receive(trigger)` | Source → `ctx.receive` |
-| `RouterDecided(decisions[])` | router's `route` tool |
+| `RouterDelivered`, `RouterDecided`, `RouterFinished` | Router relay, the `route` tool and the end of a Router turn |
 | `WorkerReported(report)`, `WorkerAcked`, `HandedBack`, `ThreadFollowed/Unfollowed`, `SpawnRequested` | worker protocol tools |
 | `ToolCallGuarded(call)` | the runtime guard (returns allow / deny / pending-approval) |
 | `ApprovalDecided(approvalId, decision, actor)` | an approval Trigger or the panel |
@@ -92,6 +92,12 @@ interface Transition {
 10. **End.** A terminal stage, `endOn`, `dropped`, a stop, or giving up after failure ends the Ticket: `onEnd` hook, release the workspace (destroy for `done`, `dropped`, `closed`; keep for `failed`, `stopped`; never under a running turn, [02](02-spi.md#workspace)), close the session when the current turn ends (immediately if no turn is running; there is no grace period). Subscriptions are kept for resume, and expire after a configurable window (default 14 days).
 
 ## The router
+
+**Current implementation.** One session handles one Trigger at a time. Its only tool is `route` with a single `accept` or `ignore`. The card includes the Trigger preview, recent Thread messages, candidate Playbooks, Tickets on that Thread and any handback. The engine checks the Trigger id and candidate list and enforces the original Admission and Playbook mode. Accept uses the same transaction as a deterministic start.
+
+All relays share the `router` order key. A relay stays in the Store with its delivery attempt and 120 s deadline until the turn finishes. A committed Decision is never repeated; without one, the first timeout starts a new session and sends the card again. A second timeout, a runtime failure or a turn ending without a valid Decision records `unavailable`. The next card waits for the previous turn to finish, not just the tool result.
+
+### Target protocol
 
 **Role:** route only. It reads candidate cards, picks `accept` (with a playbook), `attach` (to an existing ticket), `ignore` or `stop`, and replies to people only when routing itself needs a reply ("I can't help with that", "which repository?").
 
@@ -156,7 +162,7 @@ One session per Ticket (`worker:<ticketId>`), opened on the first launch and reu
 
 **`ack` rules.** A worker may acknowledge the ticket's origin only when the playbook's `communication.ack` is `worker`, and any later Trigger from a person delivered to the ticket, whatever the setting. At most once per Trigger: the ledger entry records `ackOf`, and the ack template sets it too. Only Triggers from people, only on an open ticket. The text goes to the ticket's channels, cut to `maxWords`, under report rule 6 (the same text is not posted twice). `ack` is a command (`WorkerAcked`) with a reply, like `report`.
 
-**`handback` before the router.** The Input is marked handed back and consumed; it no longer counts as a person answering. The Trigger's disposition gets `handedBackBy`. If this ticket owned it, ownership passes to the next open ticket that owns one of its Threads, got it, and hasn't handed it back (subscription order, the same order that picked the first owner). With none left, it goes through Gate → Match → route as if unowned: one `start` creates a ticket, candidates wait in the Thread's batch for the router (parked `router_relay` until the router is built), anything else is ignored. A Trigger the ticket never owned is only recorded. The origin can't be handed back; a worker reports `dropped` instead. A ticket started this way also owns the Thread, so a Thread can have several owners; a human Trigger there is delivered to all of them and owned by the first, who can hand it on.
+**`handback` and routing.** The Input is marked handed back and consumed; it no longer counts as a person answering. The Trigger's disposition gets `handedBackBy`. If this ticket owned it, ownership passes to the next open ticket that owns one of its Threads, got it, and hasn't handed it back (subscription order, the same order that picked the first owner). With none left, it goes through Gate → Match → route as if unowned: one `start` creates a ticket, candidates join the Thread's batch for the router, anything else is ignored. A Trigger the ticket never owned is only recorded. The origin can't be handed back; a worker reports `dropped` instead. A ticket started this way also owns the Thread, so a Thread can have several owners; a human Trigger there is delivered to all of them and owned by the first, who can hand it on.
 
 **What a worker may `read`.** Only its own ticket's world: its ticket (`ticket/<id>`; parent and children once they exist), its evidence (`ticket/<id>/evidence/<name>`), the origin Trigger, Triggers delivered to it and Triggers on its threads (`trigger/<id>`), and the threads it is subscribed to (`thread/<ref>`). Anything else returns `not_found`, the same as a missing item, so a worker can't learn what exists elsewhere. Text pages by characters (default 8,000, at most 20,000), threads by Trigger (default 20, at most 50; without `offset`, the latest page). Through a Source: `source/<sourceId>/<ref>` for refs that belong to one of those threads, by the Source's `threadOf` ([02](02-spi.md#source)); a Source that fails makes the answer `unavailable`. `read` is a query: it runs in the shell and changes nothing.
 
@@ -185,6 +191,8 @@ Runtimes that support mid-conversation system messages may deliver 6–7 as such
 **Cards and Inputs preview, `read` fetches.** Text over 2,000 characters is cut in the assignment card and in Inputs, with a `read` pointer to the whole: `trigger/<id>`. The card always carries pointers for the ticket (`ticket/<id>`), its threads (`thread/<ref>`) and each piece of evidence (`ticket/<id>/evidence/<name>`, with a 200-character preview).
 
 ## Scheduling
+
+**Current implementation.** `scheduler.slots` limits Worker concurrency; omission leaves it uncapped. Due launches and idle wakes wait in effect insertion order. Workspace preparation reserves the launch slot. A steer uses the existing slot. Turn end, runtime failure or failed startup frees it. Waiting Workers do not block the Router, outbox or retry timers. Reserved slots and priority ordering below are targets.
 
 - `slots`: the maximum number of concurrently **running** workers (a turn in progress, or launching).
 - `reserved.human`: slots usable only to wake a ticket for a human's message. New work can never stop a person from continuing an existing ticket.
@@ -219,7 +227,7 @@ Dispatcher rules (from DeepSeek's `effects.ts`):
 - A parked row **releases its `order_key`**: later effects with the same key still run. One undeliverable message must not silence a ticket on its channel; the failure itself is visible as Attention (below).
 - When an effect that belongs to a ticket is parked, or fails 3 times in a row, the dispatcher submits `EffectFailed`. The ticket records the failure and shows `needs_person/blocked` until the effect succeeds (`EffectRecovered`), a person's Input arrives, or the ticket ends. Each such failure also emits a `health` event (`degraded` after 3 transient failures, `error` when parked; `ok` on recovery).
 - Per-kind concurrency limits. `order_key` makes effects run head-of-line: messages to one channel for one ticket (`<ticket>:<source>:<target>`), router relays, and a worker session's effects (`<ticket>:session`: `prepare_workspace`, `launch`, `deliver_input`, `close_session` and `release_workspace` share it, so the workspace is ready before the worker starts and an Input never reaches a worker before its assignment card).
-- The dispatcher wakes itself at the earliest `due_at` in the table, and whenever a commit enqueues effects.
+- The dispatcher wakes at the next future deadline among order-key heads, when a slot frees up and whenever a commit enqueues effects. A due row waiting for a slot must not hide a later deadline.
 - An effect may carry `notBefore` (e.g. a relaunch after backoff); it is stored as its `due_at`.
 
 ### The outbox

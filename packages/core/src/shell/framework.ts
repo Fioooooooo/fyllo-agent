@@ -13,10 +13,12 @@ import { errorMessage, Later, PermanentError, TransientError } from '../spi/erro
 import { type Logger, silentLogger } from '../spi/logger.js';
 import type { Observer } from '../spi/observer.js';
 import type {
+  AgentMessage,
   AgentRuntime,
   ModelRef,
   PromptSection,
   RuntimeEvent,
+  SessionHandle,
   SessionSpec,
   ToolBinding,
   ToolGuard,
@@ -33,10 +35,13 @@ import { assignmentCard, inputMessage, workerContext, workerSystem } from './pro
 import { ackTool, handbackTool, reportTool } from './protocol.js';
 import { type ReadRequest, readTool, resolveSourceRead, type SourceReadScope } from './read.js';
 import { createRedactor, type Redactor, secretsFor } from './redact.js';
+import { candidateCard, routerSystem, routeTool } from './router.js';
 import { bindTool, launchTools, resolveTools, type ToolLedger } from './tools.js';
 
 export interface FrameworkOptions {
   store: Store;
+  /** Limit concurrent Workers, from workspace preparation through turn end. Default: unlimited. */
+  scheduler?: { slots: number };
   runtime: AgentRuntime;
   sources: Source[];
   gate: Gate;
@@ -60,12 +65,12 @@ export interface FrameworkOptions {
    */
   secrets?: Record<string, string>;
   /** Model per role. Omitted: the runtime's default. */
-  roles?: { worker?: { model?: ModelRef } };
+  roles?: { router?: { model?: ModelRef }; worker?: { model?: ModelRef } };
   /** Application parts of the agents' system prompts (design 04, "Prompt assembly"). */
   prompt?: {
     /**
-     * The team section: Markdown, shown to every worker after the framework's base section and
-     * before the playbook. Communication style, scope, delivery requirements.
+     * The team section: Markdown, shown after the framework's base section and before the
+     * Router's catalog or Worker's playbook. Communication style, scope, delivery requirements.
      */
     team?: string;
   };
@@ -119,7 +124,7 @@ export interface Framework {
   /** A stored Trigger, or `undefined` for an id that never arrived. */
   trigger(id: TriggerId): Promise<Trigger | undefined>;
   /**
-   * Resolves once no command is queued and no effect is due. Runtime turns that are still
+   * Resolves once no command is queued and no effect can run now. Runtime turns that are still
    * running can submit more commands afterwards; see `@fyllo-agent/testing` for a harness
    * that waits for both.
    */
@@ -129,7 +134,7 @@ export interface Framework {
 /**
  * Assembles a Fyllo engine: one active engine per store (the lease); one command queue;
  * effects run after commit, concurrently per `orderKey`, with retries and backoff; open
- * tickets recover on start. Not yet: the router.
+ * tickets recover on start.
  */
 export function createFramework(options: FrameworkOptions): Framework {
   const hostTools = resolveTools({
@@ -167,6 +172,19 @@ export function createFramework(options: FrameworkOptions): Framework {
   };
   /** Worker sessions in a turn in this process, from runtime events. */
   const inTurn = new Set<string>();
+  let routerKey = 'router:1';
+  let routing: TriggerId | undefined;
+  let routerState: 'open' | 'failed' | 'closed' = 'closed';
+  async function closeRouter() {
+    routing = undefined;
+    if (routerState === 'closed') return;
+    const key = routerKey;
+    const active = routerState === 'open';
+    routerState = 'closed';
+    routerKey = `router:${newId()}`;
+    if (active) await runtime.interrupt({ key });
+    await runtime.close({ key });
+  }
   // Without input.consumed, only successful sends belong to the turn that ends.
   const deliveries = new Map<string, { ids: string[]; ended: boolean }>();
   /** Aborts workspace preparation when the engine stops. */
@@ -274,6 +292,23 @@ export function createFramework(options: FrameworkOptions): Framework {
     ]);
   }
 
+  async function sendWorker(
+    ticket: TicketId,
+    session: SessionHandle,
+    message: AgentMessage,
+    mode: 'steer' | 'queue',
+  ) {
+    // A synchronous turn.ended may release this slot before send resolves.
+    const acquired = dispatcher?.hold(ticket);
+    try {
+      await runtime.send(session, message, mode);
+    } catch (error) {
+      // A failed steer must not release the current turn's slot.
+      if (acquired) dispatcher?.release(ticket);
+      throw error;
+    }
+  }
+
   type Handler<K extends EffectKind> = (e: Extract<StoredEffect, { kind: K }>) => Promise<void>;
   const effectHandlers: { [K in EffectKind]: Handler<K> } = {
     async launch({ payload }) {
@@ -292,7 +327,7 @@ export function createFramework(options: FrameworkOptions): Framework {
       };
       // A failed card send leaves the session open and the Assignment running.
       if (assignment.status === 'running') {
-        await runtime.send({ key: assignment.session }, card, 'queue');
+        await sendWorker(ticket.id, { key: assignment.session }, card, 'queue');
         return;
       }
       const playbook = config.playbooks.get(ticket.mandate.playbook);
@@ -393,13 +428,14 @@ export function createFramework(options: FrameworkOptions): Framework {
         ticket: ticket.id,
         assignment: assignment.id,
       });
-      if (reply?.type !== 'ignored') await runtime.send(session, card, 'queue');
+      if (reply?.type !== 'ignored') await sendWorker(ticket.id, session, card, 'queue');
     },
 
     async prepare_workspace({ payload }) {
       const ticket = await store.transaction((tx) => tx.tickets.get(payload.ticket));
       if (ticket?.status !== 'open' || !ticket.workspace) return;
       await prepareWorkspace(ticket);
+      dispatcher?.hold(ticket.id);
     },
 
     async release_workspace({ payload }) {
@@ -426,7 +462,8 @@ export function createFramework(options: FrameworkOptions): Framework {
       if (ticket?.status !== 'open' || !input || assignment?.status !== 'running') return;
       const turn = deliveries.get(assignment.session) ?? { ids: [], ended: false };
       if (!runtime.capabilities.inputConsumed) deliveries.set(assignment.session, turn);
-      await runtime.send(
+      await sendWorker(
+        ticket.id,
         { key: assignment.session },
         {
           id: input.id,
@@ -472,9 +509,65 @@ export function createFramework(options: FrameworkOptions): Framework {
       await runtime.close({ key: payload.session });
     },
 
-    async router_relay() {
-      // Parked (and reported as health 'error') until the router exists.
-      throw new PermanentError('the router is not available yet');
+    async router_relay({ payload: { thread, delivery } }) {
+      if (delivery || routerState === 'failed') await closeRouter();
+      if (delivery) {
+        if (
+          delivery.attempt >= 2 ||
+          !(await store.transaction((tx) => tx.dispositions.get(delivery.trigger)))?.routing
+        ) {
+          await submit({
+            type: 'RouterFinished',
+            trigger: delivery.trigger,
+            reason: 'router timed out',
+          });
+          return;
+        }
+      }
+      const card = await store.transaction((tx) =>
+        candidateCard(tx, thread, config.playbooks, redactor),
+      );
+      if (!card) return;
+      const key = routerKey;
+      const attempt = (delivery?.attempt ?? 0) + 1;
+      try {
+        if (routerState === 'closed') {
+          const tool = routeTool(
+            () => (key === routerKey ? routing : undefined),
+            async (cmd) => {
+              const { reply } = await submit(cmd);
+              return reply?.type === 'ignored'
+                ? { isError: true, text: reply.reason }
+                : { text: 'Decision recorded.' };
+            },
+          );
+          const model = options.roles?.router?.model;
+          await runtime.openSession({
+            key,
+            role: 'router',
+            ...(model ? { model } : {}),
+            system: redactSections(routerSystem(options.playbooks, options.prompt?.team), redactor),
+            context: async () => [],
+            tools: [redactedBinding(tool, redactor)],
+            guard: allowOnly(['route']),
+          });
+          routerState = 'open';
+        }
+        routing = card.id;
+        await submit({ type: 'RouterDelivered', trigger: card.id, attempt });
+        await runtime.send(
+          { key },
+          { id: `candidate:${card.id}:${attempt}`, text: card.text },
+          'queue',
+        );
+      } catch (error) {
+        await closeRouter();
+        await submit({
+          type: 'RouterFinished',
+          trigger: card.id,
+          reason: `router failed: ${errorMessage(error)}`,
+        });
+      }
     },
   };
 
@@ -542,6 +635,7 @@ export function createFramework(options: FrameworkOptions): Framework {
     }
     await dispatcher?.stop();
     await runtimeSubscription?.dispose();
+    await closeRouter();
     resolveLost();
   }
 
@@ -549,15 +643,30 @@ export function createFramework(options: FrameworkOptions): Framework {
 
   function onRuntimeEvent(event: RuntimeEvent): void {
     const ticket = ticketOfSession(event.session);
-    if (!ticket) return;
+    if (!ticket && event.session !== routerKey) return;
+    if (!ticket) {
+      if (routing && (event.type === 'turn.ended' || event.type === 'error')) {
+        const trigger = routing;
+        routing = undefined;
+        if (event.type === 'error') routerState = 'failed';
+        submitEvent({
+          type: 'RouterFinished',
+          trigger,
+          reason: event.type === 'error' ? event.message : 'router ended without a decision',
+        });
+      }
+      return;
+    }
     let command: Command | undefined;
     switch (event.type) {
       case 'turn.started':
         inTurn.add(event.session);
+        dispatcher?.hold(ticket);
         command = { type: 'TurnStarted', ticket };
         break;
       case 'turn.ended': {
         inTurn.delete(event.session);
+        dispatcher?.release(ticket);
         const turn = deliveries.get(event.session);
         if (turn) {
           deliveries.delete(event.session);
@@ -576,6 +685,7 @@ export function createFramework(options: FrameworkOptions): Framework {
       case 'error':
         deliveries.delete(event.session);
         inTurn.delete(event.session);
+        dispatcher?.release(ticket);
         log.warn('runtime error', { session: event.session, message: event.message });
         command = {
           type: 'RuntimeError',
@@ -629,6 +739,7 @@ export function createFramework(options: FrameworkOptions): Framework {
       dispatcher = createDispatcher({
         store,
         clock,
+        ...options.scheduler,
         handlers: effectHandlers as Record<EffectKind, (e: StoredEffect) => Promise<void>>,
         onOutcome,
         log,
@@ -661,6 +772,7 @@ export function createFramework(options: FrameworkOptions): Framework {
       stopping.abort(new Error('the engine is stopping'));
       await dispatcher?.stop();
       await runtimeSubscription?.dispose();
+      await closeRouter();
       started = false;
       await lease?.dispose();
       lease = undefined;

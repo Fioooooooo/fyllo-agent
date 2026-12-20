@@ -35,13 +35,22 @@ export async function loadState(tx: Tx, config: CoreConfig, command: Command): P
     } else {
       await addThreads(command.trigger.threads);
     }
-  } else if (command.type === 'HandedBack') {
+  } else if (
+    command.type === 'HandedBack' ||
+    command.type === 'RouterDecided' ||
+    command.type === 'RouterFinished' ||
+    command.type === 'RouterDelivered'
+  ) {
     // The Trigger, its Threads and their tickets (the next owner), and its disposition.
-    await addTicket(command.ticket);
+    if (command.type === 'HandedBack') await addTicket(command.ticket);
     const trigger = await tx.triggers.get(command.trigger);
     if (trigger) {
       triggers.set(trigger.id, trigger);
-      await addThreads(trigger.threads);
+      if (command.type === 'HandedBack') await addThreads(trigger.threads);
+      else {
+        const thread = await tx.threads.get(trigger.threads[0] as ThreadRef);
+        if (thread) threads.set(thread.id, thread);
+      }
       const record = await tx.dispositions.get(trigger.id);
       if (record) dispositions.set(record.id, record);
     }
