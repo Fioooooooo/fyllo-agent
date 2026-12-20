@@ -154,9 +154,13 @@ async function verify(
   }
 }
 
+function recorded(record: TicketRecord, name: string) {
+  return Object.hasOwn(record.checkouts, name) ? record.checkouts[name] : undefined;
+}
+
 function info(record: TicketRecord, repository: string): GitCheckoutInfo | undefined {
-  const entry = record.checkouts[repository];
-  if (!Object.hasOwn(record.checkouts, repository) || !entry) return;
+  const entry = recorded(record, repository);
+  if (!entry) return;
   const { url, base, baseCommit, startedFrom, state } = entry;
   return {
     repository,
@@ -316,7 +320,7 @@ export function gitWorkspace(options: GitWorkspaceOptions): GitWorkspace {
     file: string,
     signal: AbortSignal,
   ) {
-    const existing = Object.hasOwn(record.checkouts, name) ? record.checkouts[name] : undefined;
+    const existing = recorded(record, name);
     const repository = repositories[name] as GitRepository;
     const url = existing?.url ?? repository.url;
     return lock(`mirror:${url}`, async () => {
@@ -416,15 +420,7 @@ export function gitWorkspace(options: GitWorkspaceOptions): GitWorkspace {
 
   async function inspect(record: TicketRecord, names: string[], ctx: Context) {
     const statuses = new Map<string, Status>();
-    for (const name of names)
-      statuses.set(
-        name,
-        await verify(
-          name,
-          Object.hasOwn(record.checkouts, name) ? record.checkouts[name] : undefined,
-          ctx,
-        ),
-      );
+    for (const name of names) statuses.set(name, await verify(name, recorded(record, name), ctx));
     return statuses;
   }
 
@@ -434,8 +430,8 @@ export function gitWorkspace(options: GitWorkspaceOptions): GitWorkspace {
     const missing: LossRecord['repositories'] = [];
     let changed = false;
     for (const [name, status] of statuses) {
-      const entry = record.checkouts[name];
-      if (!Object.hasOwn(record.checkouts, name) || !entry) continue;
+      const entry = recorded(record, name);
+      if (!entry) continue;
       if (status === 'present' && entry.state !== 'ready') {
         if (entry.state === 'acquiring') entry.acquiredAt = new Date().toISOString();
         entry.state = 'ready';
@@ -464,11 +460,7 @@ export function gitWorkspace(options: GitWorkspaceOptions): GitWorkspace {
     );
 
     for (const [name, status] of statuses) {
-      const entry = record.checkouts[name];
-      if (entry)
-        lines.push(
-          `${name}/: ${status}, state: ${entry.state}, branch: ${record.branch}, start: ${entry.startCommit}`,
-        );
+      const entry = recorded(record, name);
       if (status === 'present' && entry?.state === 'ready')
         lines.push(`\`${name}/\` is ready. This checkout started at \`${entry.startCommit}\`.`);
       if (status === 'foreign')
@@ -540,7 +532,11 @@ export function gitWorkspace(options: GitWorkspaceOptions): GitWorkspace {
   async function listTool(ticket: Ticket, ctx: Context) {
     const record = await load(ticket);
     const statuses = await inspect(record, Object.keys(record.checkouts), ctx);
-    return [...allowed, ...report(record, statuses)].join('\n');
+    const details = Object.entries(record.checkouts).map(
+      ([name, entry]) =>
+        `${name}/: ${statuses.get(name)}, state: ${entry.state}, branch: ${record.branch}, start: ${entry.startCommit}`,
+    );
+    return [...allowed, ...details, ...report(record, statuses)].join('\n');
   }
   async function checkout(ticket: Ticket, name: string) {
     return info(await load(ticket), name);

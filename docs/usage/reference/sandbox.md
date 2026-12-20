@@ -69,23 +69,7 @@ export const SANDBOX_OUTPUT_MAX = 200_000;
 ```
 
 
-```ts
-export function withSandbox(backend, workspace, { kind }): WorkspaceProvider {
-  return {
-    kind,
-    ...(workspace.tools ? { tools: workspace.tools } : {}),
-    async prepare(ticket, signal) {
-      const sandbox = await backend.acquire(ticket, signal);
-      const handle = await workspace.prepare(ticket, { sandbox, signal });
-      return { ...handle, sandbox };
-    },
-    async release(ticket, mode) {
-      await workspace.release(ticket, mode);
-      await backend.release(ticket, mode);
-    },
-  };
-}
-```
+## Composition
 
 - **Order:** acquire before the inner `prepare`; the inner `release` before the backend's.
 - **Errors propagate unchanged.** A `PermanentError` parks the effect; anything else retries (dispatcher rules).
@@ -118,4 +102,3 @@ export function withSandbox(backend, workspace, { kind }): WorkspaceProvider {
 - **Files:** `node:fs/promises` on `<work>/<path>` after the path check.
 - **`release('destroy')`:** remove `<root>/<shortName>/`. **`release('keep')`:** nothing; no process outlives a call.
 - **No isolation:** commands run as the engine's user and can read and reach whatever that user can.
-

@@ -1,14 +1,11 @@
 # @fyllo-agent/workspace-git
 
-A `WorkspaceProvider` (kind `git`).
-Each ticket gets its own checkout of a repository, on its own branch, cloned from a mirror on the host.
-Workers get tools to read, search and edit files and to run commands.
+A `SandboxedWorkspace`. Wrap it with `withSandbox(backend, git, { kind: 'git' })` from `@fyllo-agent/sandbox`. Workers can acquire repositories from an allowlist and work on their Ticket branch.
 
 ## Rules
 
-- No third-party dependencies. It runs the `git` and `grep` programs on the host.
-- Commands run on the host, as the engine's user. There is no container.
-- Credentials stay on the host. Workers never see them.
+- Host-side Git mirrors use credentials. Sandbox checkouts receive bundles, not credentials.
+- File, search and command tools run in the Sandbox. `localSandbox` runs commands as the engine user without isolation.
 
 ## Design
 
@@ -19,11 +16,10 @@ Workers get tools to read, search and edit files and to run commands.
 
 ```
 src/
-  git-workspace.ts  gitWorkspace(): prepare and release a ticket's checkout
-  tools.ts          workspace_read_file, workspace_search, workspace_write_file, workspace_edit_file, workspace_exec
+  git-workspace.ts  allowlist, checkout records, bundle transfer, recovery and release
+  tools.ts          repository, file, search and command tools
   push.ts           push a ticket's branch from the host
   git.ts            run git, with credentials passed through an askpass helper
-  exec.ts           run a command on the host
   input.ts          tool input parsing
   index.ts          the public API
 ```

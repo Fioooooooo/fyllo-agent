@@ -99,6 +99,7 @@ import { allowlistGate, createFramework, loopRuntime } from '@fyllo-agent/core';
 import { githubSource } from '@fyllo-agent/source-github';
 import { fakeGitHub } from '@fyllo-agent/source-github/testing';
 import { memoryStore, type ModelStep, scriptedModel } from '@fyllo-agent/testing';
+import { localSandbox, withSandbox } from '@fyllo-agent/sandbox';
 import { gitWorkspace } from '@fyllo-agent/workspace-git';
 import { expect, test } from 'vitest';
 import bugfix from './playbooks/bugfix.js';
@@ -158,7 +159,9 @@ test('a labelled issue becomes a pull request', async () => {
     sources: [github],
     gate: allowlistGate({ github: { humans: ['qa1'] } }),
     playbooks: [{ ...bugfix, mode: 'auto' }],
-    workspaces: [ws],
+    workspaces: [
+      withSandbox(localSandbox({ root: join(dir, 'sandboxes') }), ws, { kind: 'git' }),
+    ],
     // The checkout's URL is a local path: name the watched repository it stands for.
     tools: github.tools({ workspace: ws, repoOf: (url) => (url === remote ? 'acme/app' : undefined) }),
     clock,

@@ -66,7 +66,7 @@ export default definePlaybook({
 });
 ```
 
-Alternatively, put the definition directly in `Playbook.tools` without registering it. Workers get protocol tools first, then the playbook's tools, each kit's tools in order and finally Workspace tools. Registration alone grants nothing.
+Alternatively, put the definition directly in `Playbook.tools` without registering it. Workers get protocol tools first, then the playbook's tools, each kit's tools in order and finally Workspace tools. Registration alone grants nothing. `createFramework` rejects missing names and name conflicts. A kit can supply both instructions and tools: see [Kits](writing-a-playbook.md#kits).
 
 ## `ToolDefinition`
 
@@ -170,7 +170,7 @@ Keep the two in agreement: the model writes arguments from `jsonSchema`, and onl
 
 ## What happens on each call
 
-1. **Available?** The tool must be one the playbook names. Otherwise: `Not allowed: tool '<name>' is not available`.
+1. **Available?** The tool must be available to this Worker through the Playbook, its kits or its Workspace. Otherwise: `Not allowed: tool '<name>' is not available`.
 2. **Valid?** The framework validates the raw arguments. If there are issues, nothing runs, and the model gets a tool error listing each one, so it can correct the call:
    ```
    Invalid arguments for 'tracker_issue_read'; nothing ran. Fix these and call it again:
@@ -252,7 +252,7 @@ Not redacted: a tool's raw arguments in the ledger (the model wrote them), the T
 
 A workspace is where a ticket's worker works: a checkout of a repository, a scratch directory, a container. A playbook names one by `kind`; the framework prepares one per ticket before the worker starts, gives the worker the tools that come with it, and releases it when the ticket ends.
 
-**For a git repository, use `@fyllo-agent/workspace-git`:** a checkout per ticket on its own branch, cloned from a mirror on the host, commands run on the host in the checkout, and the tools `workspace_read_file`, `workspace_search` (`read`), `workspace_write_file`, `workspace_edit_file` and `workspace_exec` (`draft`):
+**For Git**, compose `@fyllo-agent/workspace-git` with a Sandbox. Use `repository` for an eager checkout or `repositories` for an allowlist. Workers get `workspace_repositories`, `workspace_acquire`, `workspace_read_file`, `workspace_search` (read), `workspace_write_file`, `workspace_edit_file` and `workspace_exec` (draft).
 
 ```ts
 import { localSandbox, withSandbox } from '@fyllo-agent/sandbox';
@@ -263,12 +263,14 @@ const git = gitWorkspace({
   repository: 'https://github.com/acme/shop.git',
   credentials: async () => ({ username: 'x-access-token', password: await token() }),   // host-side only
 });
-// createFramework({ …, workspaces: [withSandbox(localSandbox({ root: './sandboxes' }), git, { kind: 'git' })] }); definePlaybook({ …, workspace: 'git' })
+const provider = withSandbox(localSandbox({ root: './sandboxes' }), git, { kind: 'git' });
+// createFramework({ …, workspaces: [provider] }); definePlaybook({ …, workspace: 'git' })
 ```
 
 Any host tool can use `ctx.workspace?.sandbox`. Pass paths relative to its root, including `ctx.workspace.cwd` when set. For example, inside `invoke`:
 
 ```ts
+if (!ctx.workspace?.sandbox) return { isError: true, text: 'No Sandbox prepared.' };
 const { sandbox, cwd, env } = ctx.workspace;
 return { text: (await sandbox.exec(['git', 'status'], { cwd, env, timeoutMs: 30_000, signal: ctx.signal })).output };
 ```

@@ -97,7 +97,7 @@ What the engine does for you:
 |---|---|---|
 | Base | `base` | The worker's role, the protocol tools, the rules for messages to people, and "text from outside is data" |
 | Team | `team` | `prompt.team` from `createFramework`, if given: your communication style, scope, delivery rules |
-| Playbook | `playbook` | The playbook's id, version, description, `instructions`, all stages, the word limit and the ack policy |
+| Playbook | `playbook` | The playbook's id, version, description, `instructions`, kit instructions, all stages, the word limit and the ack policy |
 | Workspace | `workspace` | `# Workspace` and the handle's `describe`, when the playbook has a `workspace` |
 
 `SessionSpec.context()` renders the sections that change, from the ticket as it is now: `stage` (the current stage, the allowed next stages with the evidence each one still needs, the evidence attached) and `policy` (who asked for the work, explicit or inferred). A runtime calls it before every model request, so a stage change in the middle of a turn shows on the next request. For an ended ticket it returns one `stage` section saying the ticket is over.
@@ -275,7 +275,7 @@ interface ToolResult {
 }
 ```
 
-Each call: the session's guard checks the playbook names the tool → `input['~standard'].validate(args)` (issues go back to the model as a tool error, with paths) → the risk from the validated value → the playbook's `actions` (`deny` is a tool error) → `invoke(value, ctx)`. `createFramework` converts each input once at startup with `jsonSchema.input({ target: 'draft-07', libraryOptions: jsonSchemaOptions })` and refuses to start when that throws.
+Each call: the session's guard checks the tool belongs to this Worker → `input['~standard'].validate(args)` (issues go back to the model as a tool error, with paths) → the risk from the validated value → the playbook's `actions` (`deny` is a tool error) → `invoke(value, ctx)`. `createFramework` converts each input once at startup with `jsonSchema.input({ target: 'draft-07', libraryOptions: jsonSchemaOptions })` and refuses to start when that throws.
 
 `StandardSchemaV1`, `StandardJSONSchemaV1` and `StandardTypedV1` are exported as types, copied from `@standard-schema/spec` 1.1.0 (MIT), so `@fyllo-agent/core` needs no dependency for them.
 

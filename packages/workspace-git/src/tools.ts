@@ -58,7 +58,7 @@ export function workspaceTools(git: {
   }> = {
     name: 'workspace_search',
     description:
-      "Search the Workspace's text files for a pattern (an extended regular expression, as grep -E takes it). Returns path:line:text. Skips .git and node_modules.",
+      "Search the Workspace's text files for a pattern (an extended regular expression, as grep -E takes it). Returns path:line:text. Skips .git, .fyllo and node_modules.",
     input: objectInput({
       pattern: {
         type: 'string',
@@ -207,6 +207,14 @@ export function workspaceTools(git: {
     },
   };
 
+  async function repositoryResult(result: Promise<string>): Promise<ToolResult> {
+    try {
+      return { text: await result };
+    } catch (error) {
+      return fail((error as Error).message);
+    }
+  }
+
   const acquire: ToolDefinition<{ repository?: string }> = {
     name: 'workspace_acquire',
     risk: 'read',
@@ -219,13 +227,9 @@ export function workspaceTools(git: {
       },
     }),
     async invoke({ repository }, ctx) {
-      return {
-        text: await git.acquire(
-          ctx.ticket,
-          { sandbox: handle(ctx).sandbox, signal: ctx.signal },
-          repository,
-        ),
-      };
+      return repositoryResult(
+        git.acquire(ctx.ticket, { sandbox: handle(ctx).sandbox, signal: ctx.signal }, repository),
+      );
     },
   };
   const list: ToolDefinition = {
@@ -234,9 +238,9 @@ export function workspaceTools(git: {
     description: 'List allowed repositories, current checkouts and recorded losses.',
     input: objectInput({}),
     async invoke(_, ctx) {
-      return {
-        text: await git.list(ctx.ticket, { sandbox: handle(ctx).sandbox, signal: ctx.signal }),
-      };
+      return repositoryResult(
+        git.list(ctx.ticket, { sandbox: handle(ctx).sandbox, signal: ctx.signal }),
+      );
     },
   };
   return [readFileTool, search, writeFileTool, editFile, exec, acquire, list].map(
@@ -244,11 +248,7 @@ export function workspaceTools(git: {
       ...tool,
       async invoke(args, ctx) {
         if (!ctx.workspace?.sandbox) return fail('no git workspace is prepared for this ticket');
-        try {
-          return await tool.invoke(args, ctx);
-        } catch (error) {
-          return fail((error as Error).message);
-        }
+        return tool.invoke(args, ctx);
       },
     }),
   );
