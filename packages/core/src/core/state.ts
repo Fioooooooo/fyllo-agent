@@ -10,6 +10,8 @@ import type { Effect } from './effects.js';
 /** Application configuration that decisions depend on. */
 export interface CoreConfig {
   gate: Gate;
+  /** Pure secret scan before deriving titles, messages and recovery previews. */
+  scan?: (text: string) => { text: string; matches: number };
   /** Enabled playbooks by id. */
   playbooks: ReadonlyMap<string, Playbook>;
 }

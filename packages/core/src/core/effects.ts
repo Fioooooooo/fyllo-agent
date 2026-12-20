@@ -13,7 +13,7 @@ export type Effect =
       'deliver_input',
       { ticket: TicketId; assignment: string; input: string; mode: 'steer' | 'queue' }
     >
-  | EffectOf<'send_message', { message: OutboundMessage }>
+  | EffectOf<'send_message', { message: OutboundMessage; redactions?: number }>
   | EffectOf<'close_session', { ticket: TicketId; session: string }>
   | EffectOf<'release_workspace', { ticket: TicketId; kind: string; mode: WorkspaceReleaseMode }>
   | EffectOf<'router_relay', { thread: ThreadRef }>;

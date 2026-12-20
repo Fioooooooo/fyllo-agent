@@ -108,6 +108,80 @@ describe('createFramework', () => {
     expect(store.snapshot().tickets[0]?.inputs[0]?.consumed).toBe(true);
   });
 
+  test('a failed card retries on the same session before queued Inputs', async () => {
+    let opened = 0;
+    const { framework, src, rt, store, advance } = setup({
+      onOpen: async () => {
+        opened++;
+      },
+    });
+    const send = rt.runtime.send;
+    const attempts: string[] = [];
+    rt.runtime.send = async (session, msg, mode) => {
+      attempts.push(msg.id);
+      if (attempts.length === 1) throw new Error('offline');
+      await send(session, msg, mode);
+    };
+    await framework.start();
+    await src.say('!echo hi');
+    await framework.settle();
+    await src.say('waiting');
+    await framework.settle();
+    expect(rt.sent).toEqual([]);
+    advance(1000);
+    await framework.settle();
+    expect(opened).toBe(1);
+    expect(attempts).toEqual([
+      'card:id-2',
+      'card:id-2',
+      store.snapshot().tickets[0]?.inputs[0]?.id,
+    ]);
+    expect(rt.sent).toHaveLength(2);
+    await framework.stop();
+  });
+
+  test('turn end counts successful sends only, even inside send', async () => {
+    const { framework, src, rt, store, advance } = setup();
+    await framework.start();
+    await src.say('!echo hi');
+    await framework.settle();
+    await src.say('delivered');
+    await framework.settle();
+    let failed = false;
+    rt.runtime.send = async ({ key: session }) => {
+      if (failed) rt.emit({ type: 'turn.started', session });
+      rt.emit({ type: 'turn.ended', session });
+      if (!failed) {
+        failed = true;
+        throw new Error('offline');
+      }
+    };
+    await src.say('retry me');
+    await src.say('queued');
+    await framework.settle();
+    const consumed = () => store.snapshot().tickets[0]?.inputs.map((i) => i.consumed);
+    expect(consumed()).toEqual([true, false, false]);
+    advance(1000);
+    await framework.settle();
+    expect(consumed()).toEqual([true, true, true]);
+    await framework.stop();
+  });
+
+  test('an idle worker with unread input relaunches without another trigger', async () => {
+    const { framework, src, rt } = setup({ inputConsumed: true });
+    await framework.start();
+    await src.say('!echo hi');
+    await framework.settle();
+    await src.say('unread');
+    await framework.settle();
+    rt.emit({ type: 'turn.ended', session: 'worker:id-1' });
+    await framework.stop();
+    await framework.start();
+    await framework.settle();
+    expect(rt.sent.slice(2).at(-1)?.text).toContain('unread');
+    await framework.stop();
+  });
+
   test('a candidate parks its router_relay until the router exists', async () => {
     const { framework, src, store } = setup();
     await framework.start();

@@ -50,6 +50,6 @@ interface TriggerInput {
 }
 ```
 
-**`title`** names a ticket the Trigger starts: the ticket's `title`, and from it `shortName` (and so the git branch and directory names), is `title` when it is set and not blank, otherwise the first line of `text`, cut at 80 characters. Set it when the event belongs to a named object whose name isn't the text's first line: an issue's title on a label event or a comment, an alert's name. Leave it out for a chat message.
+**`title`** names a ticket the Trigger starts: the ticket's `title`, and from it `shortName` (and so the git branch and directory names), is `title` when it is set and not blank, otherwise the first line of `text`. Secrets are redacted before the 80-character cut; the stored Trigger stays intact. Set it when the event belongs to a named object whose name isn't the text's first line: an issue's title on a label event or a comment, an alert's name. Leave it out for a chat message.
 
 A Trigger must be JSON values plus `Date`s (no `Map`, `Set`, class instances, functions, `NaN`, or `undefined` inside arrays), because every store saves it as a JSON document. Nothing checks this: anything else is stored as `JSON.stringify` makes it (a `Set` becomes `{}`).

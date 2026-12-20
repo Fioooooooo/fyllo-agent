@@ -30,6 +30,8 @@ export class TransitionBuilder {
     this.env = env;
   }
 
+  scan = (text: string) => this.state.config.scan?.(text) ?? { text, matches: 0 };
+
   addTrigger(trigger: Trigger): void {
     this.triggers.push(trigger);
   }
@@ -97,7 +99,7 @@ export class TransitionBuilder {
    */
   sendToTicket(
     ticket: Ticket,
-    text: string,
+    { text, matches }: { text: string; matches: number },
     maxWords: number,
     channels: ChannelAddress[] = ticket.channels,
     ackOf?: TriggerId,
@@ -118,7 +120,10 @@ export class TransitionBuilder {
         kind: 'send_message',
         key: id,
         orderKey: `${ticket.id}:${to.source}:${to.target}`,
-        payload: { message: { id, to, text: capped, ticket: ticket.id } },
+        payload: {
+          message: { id, to, text: capped, ticket: ticket.id },
+          ...(matches ? { redactions: matches } : {}),
+        },
       });
     }
   }

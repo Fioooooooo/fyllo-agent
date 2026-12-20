@@ -141,6 +141,7 @@ export function createFramework(options: FrameworkOptions): Framework {
   const { store, runtime } = options;
   const config: CoreConfig = {
     gate: options.gate,
+    scan: (text) => redactor.scan(text),
     playbooks: new Map(options.playbooks.map((p) => [p.id, p])),
   };
   const sources = new Map<SourceId, Source>(options.sources.map((s) => [s.id, s]));
@@ -166,6 +167,8 @@ export function createFramework(options: FrameworkOptions): Framework {
   };
   /** Worker sessions in a turn in this process, from runtime events. */
   const inTurn = new Set<string>();
+  // Without input.consumed, only successful sends belong to the turn that ends.
+  const deliveries = new Map<string, { ids: string[]; ended: boolean }>();
   /** Aborts workspace preparation when the engine stops. */
   let stopping = new AbortController();
   const observers = options.observers ?? [];
@@ -280,7 +283,18 @@ export function createFramework(options: FrameworkOptions): Framework {
         return { ticket, origin };
       });
       const assignment = ticket?.assignments.find((a) => a.id === payload.assignment);
-      if (ticket?.status !== 'open' || assignment?.status !== 'pending') return;
+      if (ticket?.status !== 'open' || !assignment || assignment.status === 'ended') return;
+      const card = {
+        id: `card:${assignment.id}`,
+        text: redactor.text(
+          assignmentCard(redactor.deep(ticket), redactor.deep(origin), sourcePointer),
+        ),
+      };
+      // A failed card send leaves the session open and the Assignment running.
+      if (assignment.status === 'running') {
+        await runtime.send({ key: assignment.session }, card, 'queue');
+        return;
+      }
       const playbook = config.playbooks.get(ticket.mandate.playbook);
       if (!playbook)
         throw new PermanentError(`playbook '${ticket.mandate.playbook}' is not configured`);
@@ -374,18 +388,12 @@ export function createFramework(options: FrameworkOptions): Framework {
       if (workerModel) spec.model = workerModel;
       const session = await runtime.openSession(spec);
       // Record the start before the card goes out, so the turn's events find a running assignment.
-      await submit({ type: 'AssignmentStarted', ticket: ticket.id, assignment: assignment.id });
-      await runtime.send(
-        session,
-        {
-          id: `card:${assignment.id}`,
-          // The documents before the card cuts their text, then the card as a backstop.
-          text: redactor.text(
-            assignmentCard(redactor.deep(ticket), redactor.deep(origin), sourcePointer),
-          ),
-        },
-        'queue',
-      );
+      const { reply } = await submit({
+        type: 'AssignmentStarted',
+        ticket: ticket.id,
+        assignment: assignment.id,
+      });
+      if (reply?.type !== 'ignored') await runtime.send(session, card, 'queue');
     },
 
     async prepare_workspace({ payload }) {
@@ -416,6 +424,8 @@ export function createFramework(options: FrameworkOptions): Framework {
       const assignment = ticket?.assignments.find((a) => a.id === payload.assignment);
       // Stale: the ticket ended or the assignment changed since the effect was queued.
       if (ticket?.status !== 'open' || !input || assignment?.status !== 'running') return;
+      const turn = deliveries.get(assignment.session) ?? { ids: [], ended: false };
+      if (!runtime.capabilities.inputConsumed) deliveries.set(assignment.session, turn);
       await runtime.send(
         { key: assignment.session },
         {
@@ -424,17 +434,22 @@ export function createFramework(options: FrameworkOptions): Framework {
         },
         payload.mode,
       );
+      if (!runtime.capabilities.inputConsumed) {
+        // A synchronous turn.ended can precede send resolving (or rejecting).
+        if (turn.ended) await submit({ type: 'InputConsumed', ticket: ticket.id, input: input.id });
+        else turn.ids.push(input.id);
+      }
     },
 
-    async send_message({ payload: { message } }) {
+    async send_message({ payload: { message, redactions = 0 } }) {
       const source = sources.get(message.to.source);
       if (!source) throw new PermanentError(`no source '${message.to.source}'`);
       const { text, matches } = redactor.scan(message.text);
-      if (matches > 0) {
+      if (matches + redactions > 0) {
         log.warn('secrets redacted from an outgoing message', {
           message: message.id,
           ticket: message.ticket,
-          matches,
+          matches: matches + redactions,
         });
       }
       const result = await source.send({ ...message, text });
@@ -541,21 +556,25 @@ export function createFramework(options: FrameworkOptions): Framework {
         inTurn.add(event.session);
         command = { type: 'TurnStarted', ticket };
         break;
-      case 'turn.ended':
+      case 'turn.ended': {
         inTurn.delete(event.session);
-        command = {
-          type: 'TurnEnded',
-          ticket,
-          consumeDelivered: !runtime.capabilities.inputConsumed,
-        };
+        const turn = deliveries.get(event.session);
+        if (turn) {
+          deliveries.delete(event.session);
+          turn.ended = true;
+          for (const input of turn.ids) submitEvent({ type: 'InputConsumed', ticket, input });
+        }
+        command = { type: 'TurnEnded', ticket, consumeDelivered: false };
         if (event.lastText !== undefined) command.lastText = event.lastText;
         break;
+      }
       case 'input.consumed':
         if (!event.messageId.startsWith('card:')) {
           command = { type: 'InputConsumed', ticket, input: event.messageId };
         }
         break;
       case 'error':
+        deliveries.delete(event.session);
         inTurn.delete(event.session);
         log.warn('runtime error', { session: event.session, message: event.message });
         command = {
@@ -566,11 +585,13 @@ export function createFramework(options: FrameworkOptions): Framework {
         };
         break;
     }
-    if (command) {
-      submit(command).catch((error) =>
-        log.error('command failed', { command: command.type, error: String(error) }),
-      );
-    }
+    if (command) submitEvent(command);
+  }
+
+  function submitEvent(command: Command): void {
+    submit(command).catch((error) =>
+      log.error('command failed', { command: command.type, error: String(error) }),
+    );
   }
 
   // ── Lifecycle ────────────────────────────────────────────────────────────────
@@ -614,6 +635,7 @@ export function createFramework(options: FrameworkOptions): Framework {
         ...options.effects,
       });
       runtimeSubscription = runtime.onEvent(onRuntimeEvent);
+      deliveries.clear();
       await recoverTickets();
       for (const source of sources.values()) {
         await source.start({

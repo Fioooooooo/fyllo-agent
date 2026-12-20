@@ -28,9 +28,10 @@ export function sendOnce(
   maxWords: number,
   ackOf?: TriggerId,
 ): boolean {
-  const channels = channelsWithout(ticket, text, maxWords);
+  const scanned = b.scan(text);
+  const channels = channelsWithout(ticket, scanned.text, maxWords);
   if (channels.length === 0) return false;
-  b.sendToTicket(ticket, text, maxWords, channels, ackOf);
+  b.sendToTicket(ticket, scanned, maxWords, channels, ackOf);
   return true;
 }
 

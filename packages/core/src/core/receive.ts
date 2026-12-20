@@ -136,7 +136,8 @@ function startTicket(
   }
 
   const id = b.env.newId();
-  const title = titleFrom(trigger.title?.trim() ? trigger.title : trigger.text);
+  const raw = trigger.title?.trim() ? trigger.title : trigger.text;
+  const title = titleFrom(b.scan(raw).text);
   const primary = trigger.threads[0] as Trigger['threads'][number];
   const ticket: Ticket = {
     id,
@@ -185,7 +186,7 @@ function startTicket(
   if (communication.ack === 'template' && communication.ackTemplate) {
     b.sendToTicket(
       ticket,
-      communication.ackTemplate(ticketInfo(ticket)),
+      b.scan(communication.ackTemplate(ticketInfo(ticket))),
       communication.maxWords,
       ticket.channels,
       trigger.id,

@@ -2,7 +2,7 @@
 
 [Core reference](../core.md) · `@fyllo-agent/core`
 
-`decide` returns a `Transition`: `Changes`, effects, events and an optional `Reply`. `CoreConfig` supplies the Gate and Playbooks. `CommandType` and `EffectKind` name the command and effect variants.
+`decide` returns a `Transition`: `Changes`, effects, events and an optional `Reply`. `CoreConfig` supplies the Gate and Playbooks. Its optional pure `scan(text) → { text, matches }` redacts secrets before the engine cuts titles, outgoing messages and recovery summaries. The framework sets it automatically; a `send_message` payload can include the `redactions` count for logging at send time. `CommandType` and `EffectKind` name the command and effect variants.
 
 You don't call these to build an application: `createFramework` runs them. They are exported for store adapters, replay tools and tests.
 
@@ -38,7 +38,7 @@ const transition = decide(state, command, env);
 |---|---|
 | `AssignmentStarted` | Pending Assignment → running, in its first turn; Inputs that arrived meanwhile are delivered, recovery notes first |
 | `RuntimeError` | The turn failed. Transient: the Assignment ends with `retry` (and `error`), the session is closed, and a new Assignment launches in a fresh session after 10 s (20 s for the second retry in a row) with a recovery note. A third transient error in a row, or a permanent one: the Ticket ends `failed` and people get a short failure message |
-| `Recover` | The running Assignment ends with `host_restart`; a new one gets a recovery note and launches now (worker was mid-turn) or when the next Input arrives (worker was idle). Tool calls still `running` become `interrupted`, and the note names them |
+| `Recover` | The running Assignment ends with `host_restart`; a new one gets a recovery note and launches now (worker was mid-turn or has unread non-recovery Inputs) or when the next Input arrives (worker was idle). Tool calls still `running` become `interrupted`, and the note names them |
 | `ToolCallStarted` / `ToolCallEnded` | `{ ticket, tool, args, risk? }` numbers a host tool call in `toolCalls` as `running` and writes its record (reply `{ type: 'tool_call', n }`); `{ ticket, n, outcome, risk?, args, issues?, text?, data? }` sets the outcome, duration and length and writes the full record, the text cut at 1,000,000 characters. Ended tickets record calls too |
 | `TurnStarted` / `TurnEnded` | Track whether a turn is in progress. `TurnEnded` stores the worker's last text, and closes the session if the Ticket ended during the turn |
 | `InputConsumed` | Marks one Input consumed (`TurnEnded` with `consumeDelivered: true` marks all delivered ones, for runtimes that can't report it) |

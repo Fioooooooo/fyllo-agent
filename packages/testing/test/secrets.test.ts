@@ -1,6 +1,8 @@
 // Constraint tests for secrets (design 05, "Credentials"): a secret never reaches the model or
 // a message. The real loop with a scripted model; no tokens.
 import {
+  allowlistGate,
+  createFramework,
   type FrameworkOptions,
   type Playbook,
   REDACTED,
@@ -8,8 +10,10 @@ import {
   toolInput,
 } from '@fyllo-agent/core';
 import type { ModelMessage } from '@fyllo-agent/core/spi';
-import { describe, expect, test } from 'vitest';
+import { assert, describe, expect, test } from 'vitest';
+import { memoryStore } from '../src/memory-store.js';
 import type { ModelStep, RecordedRequest } from '../src/scripted-model.js';
+import { playbook, recordingSource, stubRuntime } from './helpers/framework-fixtures.js';
 import { triage as baseTriage, report, runLoop, toolResults } from './helpers/run-fixtures.js';
 
 // Built at runtime, so the repository holds no token-shaped string.
@@ -117,7 +121,7 @@ describe('constraint: a secret never reaches the model or a message', () => {
   });
 
   test('a token a person pasted into the Trigger: redacted in the card and in read', async () => {
-    const { model, ticket } = await run(
+    const { model, ticket, store } = await run(
       [
         (request) => ({
           toolCalls: [{ name: 'read', args: { resource: `trigger/${card(request).trigger.id}` } }],
@@ -126,10 +130,58 @@ describe('constraint: a secret never reaches the model or a message', () => {
       ],
       `!triage it fails with my token ${GITHUB_TOKEN}`,
     );
-    expect(ticket.title).toBe(`!triage it fails with my token ${GITHUB_TOKEN}`);
+    expect(store.snapshot().triggers[0]?.text).toBe(
+      `!triage it fails with my token ${GITHUB_TOKEN}`,
+    );
+    expect(ticket.title).toBe(`!triage it fails with my token ${REDACTED}`);
     expect(model.requests[0]?.messages[0]?.text).toContain(`my token ${REDACTED}`);
     expect(toolResults(model.requests[1]?.messages)[0]?.text).toContain(`my token ${REDACTED}`);
     expect(handedToModel(model.requests)).not.toContain(GITHUB_TOKEN);
+  });
+
+  test('titles, acknowledgements, outgoing messages and recovery previews redact before cutting', async () => {
+    const key = 'alphaBeta-BRAVODEMO';
+    const title = 'x'.repeat(70) + key;
+    const store = memoryStore();
+    const rt = stubRuntime();
+    const src = recordingSource();
+    const framework = createFramework({
+      store,
+      runtime: rt.runtime,
+      sources: [src.source],
+      gate: allowlistGate({ cli: { humans: ['alice'] } }),
+      playbooks: [
+        {
+          ...playbook,
+          communication: { ...playbook.communication, ackTemplate: (t) => t.title, maxWords: 3 },
+        },
+      ],
+      secrets: { key },
+    });
+    await framework.start();
+    await src.say('!echo', { title });
+    await framework.settle();
+    const [spec] = rt.sessions.values();
+    assert.isDefined(spec);
+    const post = () =>
+      spec.tools[0]?.invoke({
+        state: 'blocked',
+        summary: 's'.repeat(591) + key,
+        message: `here is ${key}`,
+      });
+    await post();
+    await post();
+    await framework.settle();
+    rt.emit({ type: 'error', session: spec.key, message: 'e'.repeat(191) + key, transient: true });
+    await framework.stop();
+    const [ticket] = store.snapshot().tickets;
+    assert.isDefined(ticket);
+    expect(store.snapshot().triggers[0]?.title).toBe(title);
+    expect(ticket.title).toBe('x'.repeat(70) + REDACTED);
+    expect(ticket.mandate.scope).toBe(ticket.title);
+    expect(src.sent.map((m) => m.text)).toEqual([ticket.title, `here is ${REDACTED}`]);
+    expect(ticket.inputs[0]?.text).toContain('Your previous session failed');
+    expect(JSON.stringify([rt.sent, ticket.inputs, ticket.shortName])).not.toMatch(/alphabeta/i);
   });
 
   test('a token where text is cut is redacted before the cut, so no part of it shows', async () => {

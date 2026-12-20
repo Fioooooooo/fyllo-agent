@@ -226,7 +226,7 @@ Dispatcher rules (from DeepSeek's `effects.ts`):
 `send_message` effects are the outbox. Each message has a framework-generated id that stays the same across retries, and Sources are idempotent on it ([02](02-spi.md#source)). The dispatcher can still call `send` twice for one message, after a crash between `send` returning and the row being deleted; the Source's idempotency makes that harmless.
 
 - Every message a ticket queues is recorded in the ticket's **message ledger** (id, channel, text, status `queued`). When `send` succeeds, the dispatcher submits `MessageSent` and the entry becomes `sent`; a parked message becomes `failed`. The ledger feeds the recovery note, the panel and the attention metrics ([Observability](#observability)).
-- The dispatcher redacts secrets from a message right before `Source.send` ([05](05-safety.md#credentials)); the ledger keeps the text as queued.
+- The engine redacts before the `maxWords` cut and duplicate check. The dispatcher scans again right before `Source.send` ([05](05-safety.md#credentials)); the ledger keeps the text as queued.
 - A report's message identical to a `queued` or `sent` ledger entry for the same channel is not posted again ([03](03-playbooks.md#stages-evidence-and-reports), rule 6).
 
 ## Recovery
@@ -235,7 +235,7 @@ On start, after taking the lease ([02](02-spi.md#store)):
 
 1. Effects resume from the table.
 2. Assignments that were `running` end with `host_restart`. A new Assignment gets a **recovery note** (an Input of kind `recovery`): "The host restarted during your turn. Check your workspace, git state and the external systems before repeating any outside action." Workers are told about their last report and the messages already sent to people (from the ledger); Inputs the old session never consumed are delivered again, after the note. `pending` Assignments keep their queued `launch` effect. Tool calls still `running` in the ledger become `interrupted`, and the note names them: they may or may not have taken effect, so the worker checks before calling them again.
-   - Only a worker that was **mid-turn** is relaunched at once. A worker that was **idle** (between turns, e.g. waiting for a review) gets a new Assignment that **waits for its next Input** (`waitsForInput`) and launches then, with the note first. Relaunching every idle ticket on each restart would cost a model turn per ticket and could post messages nobody asked for. The ticket's activity stays `idle`.
+   - A worker that was **mid-turn** or has unread non-recovery Inputs relaunches at once. A worker that was **idle** with no unread work (between turns, e.g. waiting for a review) gets a new Assignment that **waits for its next Input** (`waitsForInput`) and launches then, with the note first. Relaunching every idle ticket on each restart would cost a model turn per ticket and could post messages nobody asked for. The ticket's activity stays `idle`.
 3. Approved-but-not-executed actions are executed only if the tool has an `idempotencyKey`. Otherwise they become Attention ("approved action may or may not have run; confirm").
 4. Evaluations in progress requeue.
 5. Sources restart from their stored cursors. Reconcile polls catch missed webhooks.
@@ -291,4 +291,4 @@ Attention items go to the panel and, optionally, an ops channel.
 
 ### Preparing a Workspace again
 
-Acceptance prepares the Workspace and each Assignment launch prepares it again. After a host restart, a mid-turn Worker relaunches immediately, an idle one on its next Input. A transient runtime failure relaunches after a delay. A reply delivered to an existing blocked Assignment does not relaunch it or run prepare.
+Acceptance prepares the Workspace and each Assignment launch prepares it again. After a host restart, a Worker mid-turn or with unread work relaunches immediately, otherwise on its next Input. A transient runtime failure relaunches after a delay. A reply delivered to an existing blocked Assignment does not relaunch it or run prepare.

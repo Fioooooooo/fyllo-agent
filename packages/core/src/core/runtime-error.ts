@@ -35,7 +35,7 @@ export function runtimeError(b: TransitionBuilder, cmd: CommandOf<'RuntimeError'
       b,
       ticket,
       old,
-      recoveryNote(ticket, { error: cmd.message }),
+      recoveryNote(ticket, { error: cmd.message }, [], b.scan),
       true,
       new Date(b.env.now.getTime() + delay),
     );
@@ -43,7 +43,7 @@ export function runtimeError(b: TransitionBuilder, cmd: CommandOf<'RuntimeError'
   }
 
   const playbook = b.state.config.playbooks.get(ticket.mandate.playbook);
-  b.sendToTicket(ticket, RUNTIME_FAILURE_MESSAGE, playbook?.communication.maxWords ?? 100);
+  b.sendToTicket(ticket, b.scan(RUNTIME_FAILURE_MESSAGE), playbook?.communication.maxWords ?? 100);
   endTicket(b, ticket, 'failed');
 }
 

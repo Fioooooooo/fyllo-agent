@@ -8,8 +8,8 @@ import { addAssignment, endAssignment, queueLaunch, runningAssignment } from './
 /**
  * Recovery on start (design 04, "Recovery"): the host stopped while the ticket's Assignment
  * was running, so its session is gone. End it with `host_restart` and start a new one with a
- * recovery note. A worker that was mid-turn is relaunched now; an idle one launches when its
- * next Input arrives. Unconsumed Inputs are delivered again to the new Assignment. Tool calls
+ * recovery note. A worker that was mid-turn or has unread work relaunches now. Others wait
+ * for the next Input. Unconsumed Inputs are delivered again to the new Assignment. Tool calls
  * still running become `interrupted`, and the note names them.
  */
 export function recover(b: TransitionBuilder, cmd: CommandOf<'Recover'>): void {
@@ -20,8 +20,9 @@ export function recover(b: TransitionBuilder, cmd: CommandOf<'Recover'>): void {
   endAssignment(old, 'host_restart', b.env.now);
   old.inTurn = false;
   const interrupted = interruptToolCalls(b, ticket);
-  const note = recoveryNote(ticket, wasInTurn ? 'turn' : 'idle', interrupted);
-  restart(b, ticket, old, note, wasInTurn);
+  const note = recoveryNote(ticket, wasInTurn ? 'turn' : 'idle', interrupted, b.scan);
+  const unread = ticket.inputs.some((i) => i.kind !== 'recovery' && !i.consumed);
+  restart(b, ticket, old, note, wasInTurn || unread);
 }
 
 /**
@@ -66,13 +67,14 @@ export function recoveryNote(
   ticket: Ticket,
   cause: 'turn' | 'idle' | { error: string },
   interrupted: readonly ToolCallEntry[] = [],
+  scan: (text: string) => { text: string } = (text) => ({ text }),
 ): string {
   const what =
     cause === 'turn'
       ? 'The host restarted during your turn.'
       : cause === 'idle'
         ? 'The host restarted while you were waiting.'
-        : `Your previous session failed: ${cap(cause.error, MESSAGE_CAP)}`;
+        : `Your previous session failed: ${cap(scan(cause.error).text, MESSAGE_CAP)}`;
   const lines = [
     `${what} This is a new session; your earlier conversation is gone.`,
     'Check your workspace, git state and the external systems before repeating any outside action.',
@@ -92,7 +94,7 @@ export function recoveryNote(
   if (last) {
     lines.push(
       '',
-      `Your last report: state ${last.state}, stage ${ticket.stage}. Summary: ${cap(last.summary, SUMMARY_CAP)}`,
+      `Your last report: state ${last.state}, stage ${ticket.stage}. Summary: ${cap(scan(last.summary).text, SUMMARY_CAP)}`,
     );
   } else {
     lines.push('', `You have not reported yet. The ticket is in stage ${ticket.stage}.`);
@@ -102,7 +104,9 @@ export function recoveryNote(
   if (told.length > 0) {
     lines.push('', 'People have already been sent these messages. Do not send them again:');
     for (const m of told) {
-      lines.push(`- to ${m.to.source}:${m.to.target}: ${JSON.stringify(cap(m.text, MESSAGE_CAP))}`);
+      lines.push(
+        `- to ${m.to.source}:${m.to.target}: ${JSON.stringify(cap(scan(m.text).text, MESSAGE_CAP))}`,
+      );
     }
   }
 
