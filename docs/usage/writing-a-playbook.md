@@ -176,3 +176,7 @@ So `instructions` doesn't need to repeat the stage map or the evidence rules. Us
 ## Versioning
 
 Bump `version` on every change. Each ticket records the version it was accepted under in its Mandate.
+
+## Kits
+
+Set `kits: [{ instructions: '## Project notes…', tools: [trackerIssueRead] }]` on the playbook. Both fields are optional. Await any kit setup before calling `createFramework`; the application closes resources it opens. Bump the playbook version for rule or tool grant changes, not knowledge edits alone.

@@ -108,6 +108,38 @@ describe('resolveTools', () => {
       "createFramework: two different tools are named 'issue_lookup' in tools",
     );
   });
+  test('kit and workspace tools keep the first occurrence by identity', () => {
+    const second = { ...tool, name: 'second' };
+    const third = { ...tool, name: 'third' };
+    const resolveKits = (tools: ToolDefinition[]) =>
+      resolveTools({
+        tools: [tool],
+        playbooks: [
+          echoPlaybook({
+            tools: [tool.name],
+            kits: [{ tools: [second, tool] }, { tools: [tool, ...tools] }],
+            workspace: 'git',
+          }),
+        ],
+        workspaces: [
+          {
+            kind: 'git',
+            tools: [third, third],
+            async prepare() {
+              throw new Error();
+            },
+            async release() {},
+          },
+        ],
+      });
+    expect(
+      resolveKits([third])
+        .playbookTools.get('echo')
+        ?.tools.map((t) => t.definition.name),
+    ).toEqual([tool.name, 'second', 'third']);
+    expect(() => resolveKits([other])).toThrow('(tools[0], kits[1].tools[1])');
+    expect(() => resolveKits([{ ...third }])).toThrow("(kits[1].tools[1], workspace 'git')");
+  });
   test('names are local to a Worker', () => {
     const { playbookTools } = resolveTools({
       tools: [tool],

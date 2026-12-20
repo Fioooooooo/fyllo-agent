@@ -174,3 +174,73 @@ test('after a restart, the workspace is prepared again before the worker relaunc
     { op: 'release', ticket: id, mode: 'destroy' },
   ]);
 });
+
+test('a Worker sees only its Playbook, kit and Workspace tools, in order', async () => {
+  const ws = fakeWorkspace();
+  const [read] = ws.tools ?? [];
+  if (!read) throw new Error('missing fixture');
+  const playbook = {
+    ...fixer,
+    tools: [{ ...read, name: 'direct' }],
+    kits: [{ instructions: 'key: secret-for-kit', tools: [{ ...read, name: 'kit' }] }],
+  };
+  const other = {
+    ...fixer,
+    id: 'other',
+    match: () => 'no' as const,
+    tools: [{ ...read, name: 'private' }],
+  };
+  const { engine, cli, settle, store } = restartable({
+    playbooks: [playbook, other],
+    workspaces: [ws],
+    secrets: { KEY: 'secret-for-kit' },
+  });
+  const rt = fakeRuntime({ scripts: [[[{ tool: 'private', args: {} }]]] });
+  const f = engine(rt);
+  await f.start();
+  await cli.say('!fix this');
+  await settle(f, rt);
+  await f.stop();
+  expect(rt.sessions[0]?.spec.tools.map((t) => t.name)).toEqual([
+    'report',
+    'ack',
+    'handback',
+    'read',
+    'direct',
+    'kit',
+    'workspace_read_file',
+    'workspace_write_file',
+  ]);
+  expect(JSON.stringify(rt.sessions[0]?.spec.system)).not.toContain('secret-for-kit');
+  expect(store.snapshot().tickets[0]?.toolCalls).toMatchObject([
+    { tool: 'private', outcome: 'unavailable' },
+  ]);
+});
+
+test('relaunch checks the recorded Workspace kind for conflicts', async () => {
+  const ws = fakeWorkspace();
+  const playbooks = [fixer];
+  const { engine, cli, settle, store } = restartable({ playbooks, workspaces: [ws] });
+  const rt = fakeRuntime({
+    scripts: [[[{ tool: 'report', args: { state: 'ready', summary: 'check' } }]]],
+  });
+  const first = engine(rt);
+  await first.start();
+  await cli.say('!fix this');
+  await settle(first, rt);
+  await first.stop();
+  playbooks[0] = { ...fixer, workspace: undefined, tools: ws.tools?.map((t) => ({ ...t })) };
+  const next = fakeRuntime();
+  const second = engine(next);
+  await second.start();
+  await cli.say('continue');
+  await settle(second, next);
+  await second.stop();
+  expect(store.snapshot().tickets[0]?.effectFailures).toMatchObject([
+    {
+      kind: 'launch',
+      permanent: true,
+      error: expect.stringContaining("tools[0], workspace 'fake'"),
+    },
+  ]);
+});

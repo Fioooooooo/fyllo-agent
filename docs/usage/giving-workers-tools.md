@@ -66,7 +66,7 @@ export default definePlaybook({
 });
 ```
 
-Alternatively, put the definition directly in `Playbook.tools` without registering it. Workers get protocol tools first, then the playbook's tools and finally Workspace tools. Registration alone grants nothing.
+Alternatively, put the definition directly in `Playbook.tools` without registering it. Workers get protocol tools first, then the playbook's tools, each kit's tools in order and finally Workspace tools. Registration alone grants nothing.
 
 ## `ToolDefinition`
 

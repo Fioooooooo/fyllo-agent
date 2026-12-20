@@ -41,6 +41,7 @@ interface Playbook {
   // ── What the worker gets ───────────────────────────────────────
   instructions: string;                // natural language; becomes part of the worker's system prompt
   workspace?: string;                  // WorkspaceProvider kind; its tools come with it
+  kits?: WorkerKit[];
   tools?: (string | ToolDefinition)[]; // registry names or definitions
   model?: { provider: string; id: string; effort?: string };   // override the worker default
 
@@ -218,13 +219,17 @@ spawn_ticket({ playbook: 'bugfix', title: string, brief: string, threads?: Threa
 | Role | Sees |
 |---|---|
 | Router | The catalog: `id`, `description`, `priority` for candidate playbooks (all playbooks when nothing matched) |
-| Worker | Framework base prompt → team sections → playbook `instructions` and stages → current stage with its description and allowed next stages and required evidence → workspace `describe` → environment. Tools: protocol tools + the playbook's `tools` + its workspace's `tools`. |
+| Worker | Framework base prompt → team sections → playbook `instructions`, kit instructions and stages → current stage with its description and allowed next stages and required evidence → workspace `describe` → environment. Tools: protocol tools + the playbook's `tools` + kit tools + its workspace's `tools`. |
 
 Stage information is re-rendered on every model request, so it is always current (see [04](04-engine.md), prompt assembly).
 
+## Kits
+
+A `WorkerKit` is a plain value with optional Markdown `instructions` and optional `tools: ToolDefinition[]`. Core owns no kit lifecycle. Only Workers see kit instructions. Bump the Playbook version for changes to behavior or tool grants, not for knowledge content alone.
+
 ## No validation at startup
 
-One exception: `createFramework` resolves tool names from the registry, takes inline definitions as given, then appends Workspace tools. It rejects missing references, name conflicts and schema conversion errors (see [02](02-spi.md)). Launch uses the Ticket's recorded Workspace kind; if it changed, the list is recomposed and a conflict is a permanent launch error. Stage rules, name syntax and Workspace kinds are not checked at startup.
+One exception: `createFramework` resolves tool names from the registry, takes inline definitions as given, then appends kit tools in order and Workspace tools. It rejects missing references, name conflicts and schema conversion errors (see [02](02-spi.md)). Launch uses the Ticket's recorded Workspace kind; if it changed, the list is recomposed and a conflict is a permanent launch error. Stage rules, name syntax and Workspace kinds are not checked at startup.
 
 ## Versioning
 

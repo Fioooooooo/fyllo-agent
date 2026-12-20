@@ -28,6 +28,7 @@ export type {
   PlaybookMode,
   Priority,
   StageSpec,
+  WorkerKit,
 } from './domain/playbook.js';
 export { shortNameFor } from './domain/short-name.js';
 export type {

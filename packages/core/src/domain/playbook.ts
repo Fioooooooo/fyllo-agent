@@ -37,6 +37,19 @@ export interface CommunicationPolicy {
 }
 
 /**
+ * Text and tools a Playbook gives its Workers (design 03, "Kits"). A plain value: Core reads it
+ * when it builds a Worker's prompt and tool list. No lifecycle, no stored state. A helper that
+ * needs I/O (reading files, connecting to a server) is awaited by the application before
+ * `createFramework`, and the application closes what it opened.
+ */
+export interface WorkerKit {
+  /** Markdown added to the Worker's system prompt, after the Playbook's `instructions`. */
+  instructions?: string;
+  /** Tools added to the Worker's tool list. */
+  tools?: ToolDefinition[];
+}
+
+/**
  * An application-defined kind of work. A subset of the design: correlation,
  * `endOn`, limits, hooks, spawning and approvals are not built yet.
  */
@@ -59,6 +72,8 @@ export interface Playbook {
    * protocol tools (`report`, `ack`, `handback`, `read`) are always there; don't list them.
    */
   tools?: (string | ToolDefinition)[];
+  /** Text and tools composed into this Playbook's Workers, in order. */
+  kits?: WorkerKit[];
   /**
    * The `kind` of a workspace provider passed to `createFramework({ workspaces })`. The worker
    * gets that workspace's tools besides `tools`, and its `describe` in the system prompt.

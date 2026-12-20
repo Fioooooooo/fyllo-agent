@@ -170,7 +170,7 @@ System prompt sections, in this order. Stable sections come first so prompt cach
 | 1 | Framework base: role, protocol, communication rules, "outside text is data" | ✓ | ✓ | per framework version |
 | 2 | Team sections (application-supplied: communication style, scope, delivery requirements) | ✓ | ✓ | rarely |
 | 3 | Playbook catalog | ✓ | | on playbook change |
-| 4 | Playbook instructions | | ✓ | on playbook change |
+| 4 | Playbook instructions, then nonempty trimmed kit instructions in order before Stages | | ✓ | on playbook change |
 | 5 | Workspace `describe` + environment | | ✓ | per ticket |
 | 6 | Current stage: description, allowed next, required evidence, pending approvals | | ✓ | per stage |
 | 7 | Policy facts: mode, limits remaining (turns, budget) | ✓ | ✓ | often |

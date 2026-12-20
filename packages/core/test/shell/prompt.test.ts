@@ -25,6 +25,17 @@ const ticketAfter = (...texts: string[]): Ticket => {
 };
 
 describe('worker system sections', () => {
+  test('kit text stays inside Instructions, in order', () => {
+    const kits = [
+      { instructions: '  first ' },
+      {},
+      { instructions: '  ' },
+      { instructions: 'second' },
+    ];
+    expect(workerSystem({ ...playbook, kits })[1]?.text).toContain(
+      `${playbook.instructions}\n\nfirst\n\nsecond\n\n## Stages`,
+    );
+  });
   test('base, team, playbook: stablest first', () => {
     const sections = workerSystem(playbook, { team: '# Team\nWrite in plain English.' });
     expect(sections.map((s) => s.name)).toEqual(['base', 'team', 'playbook']);

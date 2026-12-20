@@ -50,6 +50,10 @@ function assemble(
   playbook.tools?.forEach((entry, i) => {
     add(resolve(entry), `tools[${i}]`);
   });
+  for (const [i, kit] of (playbook.kits ?? []).entries()) {
+    for (const [j, tool] of (kit.tools ?? []).entries())
+      add(resolve(tool), `kits[${i}].tools[${j}]`);
+  }
   if (kind !== undefined) {
     for (const tool of workspaceTools.get(kind) ?? []) add(tool, `workspace '${kind}'`);
   }

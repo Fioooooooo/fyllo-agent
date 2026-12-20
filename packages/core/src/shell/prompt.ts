@@ -81,6 +81,10 @@ function playbookSection(playbook: Playbook): string {
     '',
     '## Instructions',
     playbook.instructions,
+    ...(playbook.kits ?? []).flatMap((kit) => {
+      const text = kit.instructions?.trim();
+      return text ? ['', text] : [];
+    }),
     '',
     '## Stages',
     ...stages,
