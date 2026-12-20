@@ -255,6 +255,7 @@ A workspace is where a ticket's worker works: a checkout of a repository, a scra
 **For a git repository, use `@fyllo-agent/workspace-git`:** a checkout per ticket on its own branch, cloned from a mirror on the host, commands run on the host in the checkout, and the tools `workspace_read_file`, `workspace_search` (`read`), `workspace_write_file`, `workspace_edit_file` and `workspace_exec` (`draft`):
 
 ```ts
+import { localSandbox, withSandbox } from '@fyllo-agent/sandbox';
 import { gitWorkspace } from '@fyllo-agent/workspace-git';
 
 const git = gitWorkspace({
@@ -262,7 +263,14 @@ const git = gitWorkspace({
   repository: 'https://github.com/acme/shop.git',
   credentials: async () => ({ username: 'x-access-token', password: await token() }),   // host-side only
 });
-// createFramework({ …, workspaces: [git] }); definePlaybook({ …, workspace: 'git' })
+// createFramework({ …, workspaces: [withSandbox(localSandbox({ root: './sandboxes' }), git, { kind: 'git' })] }); definePlaybook({ …, workspace: 'git' })
+```
+
+Any host tool can use `ctx.workspace?.sandbox`. Pass paths relative to its root, including `ctx.workspace.cwd` when set. For example, inside `invoke`:
+
+```ts
+const { sandbox, cwd, env } = ctx.workspace;
+return { text: (await sandbox.exec(['git', 'status'], { cwd, env, timeoutMs: 30_000, signal: ctx.signal })).output };
 ```
 
 Its options, what `prepare` and `release` do, each tool, and why the engine should run as a dedicated user on a machine of its own: [the `@fyllo-agent/workspace-git` reference](reference/workspace-git.md).

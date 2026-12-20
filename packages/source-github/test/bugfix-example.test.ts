@@ -41,6 +41,7 @@ test('the example playbook on GitHub Triggers: labelled issues in observe mode, 
     workspaces: [fakeWorkspace({ kind: 'git' })],
     tools: github.tools({
       workspace: {
+        repositoryName: () => 'app',
         checkout: async () => undefined,
         push: async () => {
           throw new Error('not in observe mode');

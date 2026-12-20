@@ -16,6 +16,7 @@ import {
   toolInput,
 } from '@fyllo-agent/core';
 import type { ModelMessage } from '@fyllo-agent/core/spi';
+import { localSandbox, withSandbox } from '@fyllo-agent/sandbox';
 import { cliSource, type ModelStep, memoryStore, scriptedModel } from '@fyllo-agent/testing';
 import { afterEach, describe, expect, test } from 'vitest';
 import { gitWorkspace } from '../src/git-workspace.js';
@@ -83,7 +84,11 @@ describe('constraint: a workspace holds no secrets', () => {
         input: toolInput({ jsonSchema: { type: 'object' }, validate: () => ({ value: {} }) }),
         risk: 'draft',
         async invoke(_args, ctx) {
-          const pushed = await ws.push(ctx.ticket, { signal: ctx.signal });
+          const pushed = await ws.push(ctx.ticket, {
+            repository: 'remote',
+            sandbox: ctx.workspace?.sandbox as import('@fyllo-agent/core/spi').Sandbox,
+            signal: ctx.signal,
+          });
           return { text: `pushed ${pushed.commit}` };
         },
       };
@@ -112,7 +117,9 @@ describe('constraint: a workspace holds no secrets', () => {
         sources: [cli],
         gate: allowlistGate({ cli: { humans: ['me'] } }),
         playbooks: [fixer],
-        workspaces: [ws],
+        workspaces: [
+          withSandbox(localSandbox({ root: join(dir, 'root', 'sandboxes') }), ws, { kind: 'git' }),
+        ],
         tools: [testPush],
         secrets: { GIT_PASSWORD: PASSWORD, API_KEY },
       });

@@ -27,6 +27,7 @@ export class GitPushError extends Error {
 
 /** What `push` did. */
 export interface GitPushResult {
+  repository: string;
   /** The repository pushed to. */
   url: string;
   branch: string;

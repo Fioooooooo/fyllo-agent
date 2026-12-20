@@ -27,6 +27,7 @@ import { allowlistGate, createFramework, loopRuntime } from '@fyllo-agent/core';
 import { aiSdkClient } from '@fyllo-agent/runtime-ai-sdk';
 import { githubSource } from '@fyllo-agent/source-github';
 import { sqliteStore } from '@fyllo-agent/store-sqlite';
+import { localSandbox, withSandbox } from '@fyllo-agent/sandbox';
 import { gitWorkspace } from '@fyllo-agent/workspace-git';
 import { createOpenAICompatible } from '@ai-sdk/openai-compatible';
 import bugfix from './playbooks/bugfix.js';
@@ -52,7 +53,7 @@ const fyllo = createFramework({
   gate: allowlistGate({ github: { humans: ['alice'] } }),         // Gate
   playbooks: [bugfix],                                            // Playbook
   tools: github.tools({ workspace: git }),                        // Tool
-  workspaces: [git],                                              // Workspace
+  workspaces: [withSandbox(localSandbox({ root: './sandboxes' }), git, { kind: 'git' })],                                              // Workspace
   runtime: loopRuntime(client, { model: { provider: 'gateway', id: 'some-model' } }),   // Runtime
   store: sqliteStore({ path: 'data/fyllo.db' }),                  // Store
 });

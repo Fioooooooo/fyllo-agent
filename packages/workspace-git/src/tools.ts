@@ -1,21 +1,10 @@
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
+import { posix } from 'node:path';
 import type { ToolContext, ToolDefinition, ToolResult } from '@fyllo-agent/core';
-import { type ExecResult, type ExecRun, execOnHost } from './exec.js';
+import type { Sandbox, WorkspaceHandle } from '@fyllo-agent/core/spi';
 import { objectInput } from './input.js';
 
-/** A ticket's checkout and the home directory its commands get. */
-export interface Checkout {
-  repo: string;
-  home: string;
-  shortName: string;
-}
-
-interface ToolsEnv {
-  /** The checkout of the calling ticket, from `ctx.workspace`; throws when there is none. */
-  checkout(ctx: ToolContext): Checkout;
-}
-
+type Prepared = WorkspaceHandle & { sandbox: Sandbox };
+const handle = (ctx: ToolContext) => ctx.workspace as Prepared;
 const SEARCH_TIMEOUT_MS = 30_000;
 export const EXEC_DEFAULT_TIMEOUT_S = 120;
 export const EXEC_MAX_TIMEOUT_S = 600;
@@ -30,9 +19,14 @@ const PATH_FIELD = {
 } as const;
 
 /** The tools `gitWorkspace` brings; each acts on the calling ticket's checkout. */
-export function workspaceTools(env: ToolsEnv): ToolDefinition[] {
-  const fileIn = (ctx: ToolContext, path: string) => join(env.checkout(ctx).repo, path);
-
+export function workspaceTools(): ToolDefinition[] {
+  const fileIn = (ctx: ToolContext, path: string) => posix.join(handle(ctx).cwd ?? '.', path);
+  const read = async (ctx: ToolContext, path: string) =>
+    Buffer.from(
+      await handle(ctx).sandbox.readFile(fileIn(ctx, path), { signal: ctx.signal }),
+    ).toString();
+  const write = (ctx: ToolContext, path: string, text: string) =>
+    handle(ctx).sandbox.writeFile(fileIn(ctx, path), Buffer.from(text), { signal: ctx.signal });
   const readFileTool: ToolDefinition<{ path: string }> = {
     name: 'workspace_read_file',
     description: 'Read a text file of the checkout.',
@@ -41,7 +35,7 @@ export function workspaceTools(env: ToolsEnv): ToolDefinition[] {
     }),
     risk: 'read',
     async invoke({ path }, ctx) {
-      const text = await readFile(fileIn(ctx, path), 'utf8');
+      const text = await read(ctx, path);
       return { text: text === '' ? '(empty file)' : text };
     },
   };
@@ -70,11 +64,20 @@ export function workspaceTools(env: ToolsEnv): ToolDefinition[] {
     }),
     risk: 'read',
     async invoke({ pattern, dir, glob, ignoreCase }, ctx) {
-      const args = ['-rnIE', '--color=never', '--exclude-dir=.git', '--exclude-dir=node_modules'];
+      const args = [
+        '-rnIE',
+        '--color=never',
+        '--exclude-dir=.git',
+        '--exclude-dir=node_modules',
+        '--exclude-dir=.fyllo',
+      ];
       if (ignoreCase) args.push('-i');
       if (glob) args.push(`--include=${glob}`);
       args.push('-e', pattern, '--', dir ?? '.');
-      const r = await runIn(env.checkout(ctx), `grep ${args.map(quote).join(' ')} 2>&1`, {
+      const { sandbox, cwd, env } = handle(ctx);
+      const r = await sandbox.exec(['grep', ...args], {
+        cwd,
+        env,
         timeoutMs: SEARCH_TIMEOUT_MS,
         signal: ctx.signal,
       });
@@ -94,9 +97,7 @@ export function workspaceTools(env: ToolsEnv): ToolDefinition[] {
     }),
     risk: 'draft',
     async invoke({ path, content }, ctx) {
-      const file = fileIn(ctx, path);
-      await mkdir(dirname(file), { recursive: true });
-      await writeFile(file, content);
+      await write(ctx, path, content);
       return { text: `Wrote ${path} (${content.length} chars).` };
     },
   };
@@ -122,8 +123,7 @@ export function workspaceTools(env: ToolsEnv): ToolDefinition[] {
     }),
     risk: 'draft',
     async invoke({ path, oldText, newText, all }, ctx) {
-      const file = fileIn(ctx, path);
-      const parts = (await readFile(file, 'utf8')).split(oldText);
+      const parts = (await read(ctx, path)).split(oldText);
       const count = parts.length - 1;
       if (count === 0) {
         return fail(
@@ -135,12 +135,12 @@ export function workspaceTools(env: ToolsEnv): ToolDefinition[] {
           `oldText occurs ${count} times in ${path}. Include more surrounding text to make it unique, or set all.`,
         );
       }
-      await writeFile(file, parts.join(newText));
+      await write(ctx, path, parts.join(newText));
       return { text: `Edited ${path}: replaced ${count} occurrence${count === 1 ? '' : 's'}.` };
     },
   };
 
-  const exec: ToolDefinition<{ command: string; timeoutSeconds?: number }> = {
+  const exec: ToolDefinition<{ command: string; cwd?: string; timeoutSeconds?: number }> = {
     name: 'workspace_exec',
     description:
       `Run a shell command (sh -c) in the checkout: build, test, run scripts, git (commit, diff, log). ` +
@@ -152,13 +152,22 @@ export function workspaceTools(env: ToolsEnv): ToolDefinition[] {
         description: 'The command line, e.g. npm test -- login.',
         required: true,
       },
+      cwd: {
+        type: 'string',
+        description: 'Working directory relative to the Workspace working directory.',
+      },
       timeoutSeconds: { type: 'integer', description: 'The time limit in seconds.' },
     }),
     risk: 'draft',
-    async invoke({ command, timeoutSeconds }, ctx) {
-      const checkout = env.checkout(ctx);
+    async invoke({ command, timeoutSeconds, cwd }, ctx) {
+      const workspace = handle(ctx);
       const limit = Math.min(timeoutSeconds ?? EXEC_DEFAULT_TIMEOUT_S, EXEC_MAX_TIMEOUT_S);
-      const r = await runIn(checkout, command, { timeoutMs: limit * 1000, signal: ctx.signal });
+      const r = await workspace.sandbox.exec(['/bin/sh', '-c', command], {
+        cwd: cwd === undefined ? workspace.cwd : fileIn(ctx, cwd),
+        env: workspace.env,
+        timeoutMs: limit * 1000,
+        signal: ctx.signal,
+      });
       const status =
         r.stopped === 'timeout'
           ? `Stopped at the time limit of ${limit} s.`
@@ -187,23 +196,13 @@ export function workspaceTools(env: ToolsEnv): ToolDefinition[] {
     },
   };
 
-  return [readFileTool, search, writeFileTool, editFile, exec];
-}
-
-/**
- * Runs `sh -c command` in the checkout, with an environment of its own: never this process's
- * (it holds the secrets).
- */
-function runIn(checkout: Checkout, command: string, run: ExecRun): Promise<ExecResult> {
-  const env = {
-    PATH: process.env.PATH ?? '/usr/local/bin:/usr/bin:/bin',
-    LANG: 'C.UTF-8',
-    TERM: 'dumb',
-    HOME: checkout.home,
-    GIT_TERMINAL_PROMPT: '0',
-    GIT_CONFIG_NOSYSTEM: '1',
-  };
-  return execOnHost(command, { cwd: checkout.repo, env }, run);
+  return [readFileTool, search, writeFileTool, editFile, exec].map((tool: ToolDefinition) => ({
+    ...tool,
+    async invoke(args, ctx) {
+      if (!ctx.workspace?.sandbox) return fail('no git workspace is prepared for this ticket');
+      return tool.invoke(args, ctx);
+    },
+  }));
 }
 
 function fail(text: string): ToolResult {
@@ -212,9 +211,4 @@ function fail(text: string): ToolResult {
 
 function seconds(ms: number): string {
   return `${(ms / 1000).toFixed(1)} s`;
-}
-
-/** A word for `sh`, quoted so nothing in it is special. */
-export function quote(word: string): string {
-  return `'${word.replace(/'/g, `'\\''`)}'`;
 }

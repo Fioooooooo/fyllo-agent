@@ -29,7 +29,8 @@
     "node": ">=22.13"
   },
   "dependencies": {
-    "@fyllo-agent/core": "workspace:*"
+    "@fyllo-agent/core": "workspace:*",
+    "@fyllo-agent/sandbox": "workspace:*"
   },
   "devDependencies": {
     "@fyllo-agent/testing": "workspace:*"

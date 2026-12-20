@@ -222,6 +222,9 @@ importers:
       '@fyllo-agent/runtime-ai-sdk':
         specifier: workspace:*
         version: link:../runtime-ai-sdk
+      '@fyllo-agent/sandbox':
+        specifier: workspace:*
+        version: link:../sandbox
       '@fyllo-agent/testing':
         specifier: workspace:*
         version: link:../testing
@@ -256,6 +259,9 @@ importers:
       '@fyllo-agent/core':
         specifier: workspace:*
         version: link:../core
+      '@fyllo-agent/sandbox':
+        specifier: workspace:*
+        version: link:../sandbox
     devDependencies:
       '@fyllo-agent/testing':
         specifier: workspace:*

@@ -9,8 +9,12 @@ import {
 } from 'node:fs';
 import { join } from 'node:path';
 import { PermanentError } from '@fyllo-agent/core';
+import { localSandbox } from '@fyllo-agent/sandbox';
+import { sandboxedWorkspaceContract } from '@fyllo-agent/sandbox/contract';
 import { afterEach, describe, expect, test } from 'vitest';
-import { type GitWorkspaceOptions, gitWorkspace } from '../src/git-workspace.js';
+import type { GitWorkspaceOptions } from '../src/git-workspace.js';
+import { gitWorkspace } from '../src/git-workspace.js';
+import { localGit } from './helpers/local.js';
 import { httpRemote, makeRemote, pushBranch, sh, tempDir, ticket } from './helpers/repos.js';
 
 const signal = () => new AbortController().signal;
@@ -27,7 +31,7 @@ function setup(options: Partial<GitWorkspaceOptions> = {}, branch = 'trunk') {
   dirs.push(dir);
   const remote = makeRemote(dir, FILES, branch);
   const root = join(dir, 'root');
-  const ws = gitWorkspace({ root, repository: remote, ...options });
+  const ws = localGit({ root, repository: remote, ...options });
   return { dir, remote, root, ws };
 }
 
@@ -35,14 +39,14 @@ const git = (cwd: string, ...args: string[]) => sh('git', args, cwd).trim();
 
 describe('prepare', () => {
   test("a clone on the ticket's branch, from the default branch, origin set to the repository", async () => {
-    const { ws, remote, root } = setup();
+    const { ws, remote } = setup();
     const t = ticket('a');
     const handle = await ws.prepare(t, signal());
 
     expect(handle.id).toBe(`git-${t.shortName}`);
-    expect(handle.cwd).toBe(join(root, 'tickets', t.shortName, 'repo'));
-    expect(handle.env).toEqual({});
-    const repo = handle.cwd as string;
+    expect(handle.cwd).toBe('remote');
+    expect(handle.env).toMatchObject({ GIT_AUTHOR_NAME: 'Fyllo', GIT_TERMINAL_PROMPT: '0' });
+    const repo = ws.path(t);
     expect(readFileSync(join(repo, 'src/app.js'), 'utf8')).toBe(FILES['src/app.js']);
     expect(git(repo, 'rev-parse', '--abbrev-ref', 'HEAD')).toBe(`fyllo/${t.shortName}`);
     expect(git(repo, 'remote', 'get-url', 'origin')).toBe(remote);
@@ -52,7 +56,7 @@ describe('prepare', () => {
     expect(git(repo, 'rev-parse', 'origin/trunk')).toBe(git(repo, 'rev-parse', 'HEAD'));
     expect(handle.describe).toContain(`on the branch \`fyllo/${t.shortName}\``);
     expect(handle.describe).toContain('It started from `trunk` at');
-    expect(ws.checkoutPath(t)).toBe(repo);
+    expect(git(repo, 'diff', 'origin/trunk')).toBe('');
     expect(ws.branchName(t)).toBe(`fyllo/${t.shortName}`);
   });
 
@@ -60,7 +64,7 @@ describe('prepare', () => {
     const { ws, root } = setup();
     const a = await ws.prepare(ticket('a'), signal());
     const b = await ws.prepare(ticket('b'), signal());
-    expect(a.cwd).not.toBe(b.cwd);
+    expect(a.id).not.toBe(b.id);
     expect(readdirSync(join(root, 'mirrors'))).toHaveLength(1);
   });
 
@@ -69,7 +73,7 @@ describe('prepare', () => {
     const t = ticket('a');
     pushBranch(remote, `fyllo/${t.shortName}`, { 'src/app.js': 'pushed before\n' });
     const handle = await ws.prepare(t, signal());
-    expect(readFileSync(join(handle.cwd as string, 'src/app.js'), 'utf8')).toBe('pushed before\n');
+    expect(readFileSync(join(ws.path(t), 'src/app.js'), 'utf8')).toBe('pushed before\n');
     expect(handle.describe).toContain('It continues the branch as the repository had it');
   });
 
@@ -77,32 +81,28 @@ describe('prepare', () => {
     const { ws, remote } = setup();
     const t = ticket('a');
     const first = await ws.prepare(t, signal());
-    writeFileSync(join(first.cwd as string, 'work.txt'), 'in progress');
+    writeFileSync(join(ws.path(t), 'work.txt'), 'in progress');
     rmSync(remote, { recursive: true, force: true }); // a fetch would fail now
     const again = await ws.prepare(t, signal());
-    expect(again).toEqual(first);
-    expect(readFileSync(join(again.cwd as string, 'work.txt'), 'utf8')).toBe('in progress');
+    expect(again.id).toEqual(first.id);
+    expect(readFileSync(join(ws.path(t), 'work.txt'), 'utf8')).toBe('in progress');
   });
 
   test('a half-made checkout from a crash is removed and made again', async () => {
     const { ws, root } = setup();
     const t = ticket('a');
-    await ws.prepare(ticket('setup'), signal()); // creates the layout
-    const leftover = join(root, 'tickets', `.tmp-${t.shortName}-dead`);
-    mkdirSync(join(leftover, 'repo'), { recursive: true });
-    const unfinished = join(root, 'tickets', t.shortName);
-    mkdirSync(unfinished, { recursive: true });
-    writeFileSync(join(unfinished, 'junk'), 'x');
-
-    const handle = await ws.prepare(t, signal());
+    const leftover = join(root, 'sandboxes', t.shortName, 'work', '.fyllo', 'tmp-remote');
+    mkdirSync(leftover, { recursive: true });
+    writeFileSync(join(leftover, 'junk'), 'x');
+    await ws.prepare(t, signal());
     expect(existsSync(leftover)).toBe(false);
-    expect(existsSync(join(unfinished, 'junk'))).toBe(false);
-    expect(existsSync(join(handle.cwd as string, 'src/app.js'))).toBe(true);
+    expect(existsSync(join(ws.path(t), 'junk'))).toBe(false);
+    expect(existsSync(join(ws.path(t), 'src/app.js'))).toBe(true);
   });
 
   test('a base the repository lacks is permanent', async () => {
     const { dir, remote } = setup();
-    const noBase = gitWorkspace({
+    const noBase = localGit({
       root: join(dir, 'root-nobase'),
       repository: { url: remote, base: 'nope' },
     });
@@ -118,20 +118,20 @@ describe('release', () => {
     const t = ticket('a');
     await ws.prepare(t, signal());
     await ws.release(t, 'destroy');
-    expect(existsSync(join(root, 'tickets', t.shortName))).toBe(false);
+    expect(existsSync(join(root, 'sandboxes', t.shortName))).toBe(false);
     expect(readdirSync(join(root, 'mirrors'))).toHaveLength(1);
   });
 
   test('keep keeps the work, commits included, for a person to look at', async () => {
     const { ws } = setup();
     const t = ticket('a');
-    const handle = await ws.prepare(t, signal());
-    const repo = handle.cwd as string;
+    await ws.prepare(t, signal());
+    const repo = ws.path(t);
     writeFileSync(join(repo, 'src/app.js'), 'fixed\n');
     sh('git', ['commit', '--quiet', '-am', 'fix'], repo);
     await ws.release(t, 'keep');
     expect(git(repo, 'log', '-1', '--format=%s')).toBe('fix');
-    expect((await ws.prepare(t, signal())).cwd).toBe(repo);
+    expect((await ws.prepare(t, signal())).cwd).toBe('remote');
   });
 
   test('of a workspace that was never prepared succeeds', async () => {
@@ -171,7 +171,7 @@ describe('credentials', () => {
     try {
       const url = server.url('remote.git');
       const asked: string[] = [];
-      const ws = gitWorkspace({
+      const ws = localGit({
         root: join(dir, 'root'),
         repository: url,
         credentials: (u) => {
@@ -180,7 +180,8 @@ describe('credentials', () => {
         },
       });
       const t = ticket('a');
-      const repo = (await ws.prepare(t, signal())).cwd as string;
+      await ws.prepare(t, signal());
+      const repo = ws.path(t);
       expect(readFileSync(join(repo, 'src/app.js'), 'utf8')).toBe(FILES['src/app.js']);
       expect(git(repo, 'remote', 'get-url', 'origin')).toBe(url);
 
@@ -203,13 +204,13 @@ describe('credentials', () => {
     makeRemote(dir, FILES);
     const server = await httpRemote(dir, USER, PASSWORD);
     try {
-      const wrong = gitWorkspace({
+      const wrong = localGit({
         root: join(dir, 'root1'),
         repository: server.url('remote.git'),
         credentials: () => ({ username: USER, password: 'wrong-password' }),
       });
       await expect(wrong.prepare(ticket('a'), signal())).rejects.toThrow(/git fetch failed/);
-      const none = gitWorkspace({
+      const none = localGit({
         root: join(dir, 'root2'),
         repository: server.url('remote.git'),
       });
@@ -218,4 +219,30 @@ describe('credentials', () => {
       await server.close();
     }
   });
+});
+
+test.each(['tag', 'commit'])(
+  'checkout with a %s base carries only the selected base ref',
+  async (kind) => {
+    const { remote, root } = setup();
+    const commit = git(remote, 'rev-parse', 'HEAD');
+    git(remote, 'tag', 'v1');
+    const ws = localGit({
+      root,
+      repository: { url: remote, base: kind === 'tag' ? 'v1' : commit },
+    });
+    const t = ticket(kind);
+    await ws.prepare(t, signal());
+    expect(
+      git(ws.path(t), 'for-each-ref', '--format=%(refname)', 'refs/tags', 'refs/remotes'),
+    ).toBe(kind === 'tag' ? 'refs/tags/v1' : '');
+  },
+);
+
+sandboxedWorkspaceContract('Git workspace', async () => {
+  const { remote, root } = setup();
+  return {
+    backend: localSandbox({ root: join(root, 'sandboxes') }),
+    workspace: gitWorkspace({ root, repository: remote }),
+  };
 });

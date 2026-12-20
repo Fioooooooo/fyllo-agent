@@ -30,10 +30,16 @@ interface GitHubToolsOptions {
   workspace: GitHubToolsWorkspace;     // gitWorkspace(…) fits
   repoOf?(url: string): string | undefined;   // default: the watched repository an HTTPS URL on github.com names
 }
-interface GitHubToolsWorkspace {
-  checkout(ticket: Pick<TicketInfo, 'shortName'>): Promise<{ url: string; base: string; branch: string } | undefined>;
-  push(ticket: Pick<TicketInfo, 'id' | 'shortName'>, options: { signal: AbortSignal }):
-    Promise<{ url: string; branch: string; commit: string; created: boolean; upToDate: boolean }>;
+export interface GitHubToolsWorkspace {
+  repositoryName(name: string | undefined): string;   // throws an error named 'GitRepositoryError'
+  checkout(
+    ticket: Pick<TicketInfo, 'shortName'>,
+    repository: string,
+  ): Promise<{ url: string; base: string; branch: string; state: 'acquiring' | 'ready' | 'lost' } | undefined>;
+  push(
+    ticket: Pick<TicketInfo, 'id' | 'shortName'>,
+    options: { repository: string; sandbox: Sandbox; signal: AbortSignal },
+  ): Promise<{ url: string; branch: string; commit: string; created: boolean; upToDate: boolean }>;
 }
 ```
 
@@ -59,11 +65,11 @@ GitHub records a `labeled` event also for labels chosen when an issue is created
 
 **`gitCredentials(url)`.** Pass it as `gitWorkspace({ credentials: github.gitCredentials })`. For an HTTPS clone URL of a watched repository on github.com (`https://github.com/owner/repo`, with or without `.git`, case aside), it returns `{ username: 'x-access-token', password }` with the token. Any other URL gets `undefined`: another repository or host, `http:`, SSH, a URL with a user name or a query. Pushing needs `contents: write` on the repository.
 
-**`tools({ workspace, repoOf? })`.** Two tools on the Source's client (its request queue, the agent's identity). Each call first resolves the ticket's target: `workspace.checkout(ctx.ticket)` (no checkout → tool error) and `repoOf(checkout.url)` (`undefined` → tool error, before any request). Arguments are checked, and unknown ones are invalid.
+**`tools({ workspace, repoOf? })`.** Two tools on the Source's client (its request queue, the agent's identity). Each call first resolves the ticket's target: `workspace.checkout(ctx.ticket, repository)` (no checkout → tool error) and `repoOf(checkout.url)` (`undefined` → tool error, before any request). Arguments are checked, and unknown ones are invalid.
 
 | Tool | Risk | Arguments | Requests and results |
 |---|---|---|---|
-| `github_push_branch` | `draft` | `{}` | `workspace.push(ctx.ticket, { signal })`. Text: `Pushed <branch> at <short commit> to <repo> (new branch).` or `<branch> is already at <short commit> on GitHub; nothing new to push.`, then `Compare: https://github.com/<repo>/compare/<base>...<branch>`. `data`: `{ repo, url, branch, commit, created, upToDate }`. An error named `GitPushError` → tool error `Not pushed: <message>`; anything else throws. |
+| `github_push_branch` | `draft` | `{}` | `workspace.push(ctx.ticket, { repository, sandbox, signal })`. Text: `Pushed <branch> at <short commit> to <repo> (new branch).` or `<branch> is already at <short commit> on GitHub; nothing new to push.`, then `Compare: https://github.com/<repo>/compare/<base>...<branch>`. `data`: `{ repo, url, branch, commit, created, upToDate }`. An error named `GitPushError` → tool error `Not pushed: <message>`; anything else throws. |
 | `github_open_pr` | `draft` | `title` (1–256), `body` (≤ 60 000), `base?`, `draft?` | `GET /repos/<repo>/pulls?head=<owner>:<branch>&state=open`; if one is open, returns it (`data.existing: true`). Otherwise `POST /repos/<repo>/pulls` with `ctx.redact(title)`, `ctx.redact(body)`, `head: <branch>`, `base` (default the checkout's `base`), `draft` (default `false`). `data`: `{ number, url, existing }`. A `422` → tool error `No pull request opened. GitHub 422: Validation Failed: <GitHub's messages>`. |
 
 Other GitHub failures throw a `GitHubError`, and the model sees `The tool failed: <message>`.

@@ -1,26 +1,18 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
-import { basename, dirname, join, resolve } from 'node:path';
+import { basename, join, resolve } from 'node:path';
 import {
   type Logger,
   PermanentError,
   silentLogger,
   type TicketInfo,
-  type ToolContext,
   type ToolDefinition,
 } from '@fyllo-agent/core';
-import type { WorkspaceHandle, WorkspaceProvider } from '@fyllo-agent/core/spi';
+import type { Sandbox, SandboxExecResult } from '@fyllo-agent/core/spi';
+import type { SandboxedWorkspace } from '@fyllo-agent/sandbox';
 import { type GitCredentials, GitError, git, writeAskpass } from './git.js';
 import { GitPushError, type GitPushResult, porcelainOutcome } from './push.js';
-import { type Checkout, workspaceTools } from './tools.js';
-
-/** What a playbook's `workspace` names. */
-const KIND = 'git';
-/** The ticket's branch is `fyllo/<ticket short name>`. */
-const BRANCH_PREFIX = 'fyllo/';
-/** The git identity of the worker's commits. */
-const COMMITTER = { name: 'Fyllo', email: 'fyllo@localhost' };
-
+import { workspaceTools } from './tools.js';
 /** The repository a ticket works on. */
 export interface GitRepository {
   /** Clone URL, without credentials: `https://github.com/acme/shop.git`, or a local path. */
@@ -30,7 +22,7 @@ export interface GitRepository {
 }
 
 export interface GitWorkspaceOptions {
-  /** A directory on the host for the mirrors and the tickets' checkouts. Created when missing. */
+  /** A directory on the host for the mirrors, records and temporary bundles. Created when missing. */
   root: string;
   /** The repository every ticket works on. */
   repository: string | GitRepository;
@@ -42,252 +34,473 @@ export interface GitWorkspaceOptions {
   log?: Logger;
 }
 
-/** A `WorkspaceProvider` that also tells where its files are, for host-side tools and tests. */
-export interface GitWorkspace extends WorkspaceProvider {
-  readonly kind: string;
+export interface GitWorkspace extends SandboxedWorkspace {
   readonly tools: ToolDefinition[];
-  /** The ticket's checkout directory (it may not exist). */
-  checkoutPath(ticket: Pick<TicketInfo, 'shortName'>): string;
-  /** The ticket's branch name. */
+  /** The normalized allowlist. */
+  readonly repositories: Readonly<Record<string, Readonly<GitRepository>>>;
   branchName(ticket: Pick<TicketInfo, 'shortName'>): string;
-  /** What the ticket's checkout was made from; `undefined` when it has none. */
-  checkout(ticket: Pick<TicketInfo, 'shortName'>): Promise<GitCheckoutInfo | undefined>;
   /**
-   * Host-side: pushes the ticket's branch to the repository, fast-forward only, with
-   * `credentials`. Throws `GitPushError` for what the worker can fix.
+   * The allowlist name a tool means: `name` when it is in the allowlist; with `name` omitted,
+   * the only entry. Throws `GitRepositoryError`: `unknown_repository`, or `repository_required`
+   * when `name` is omitted and the allowlist has more than one entry.
    */
+  repositoryName(name: string | undefined): string;
+  /** A checkout's record, or `undefined` when the Ticket has none for `repository`. No Sandbox access. */
+  checkout(
+    ticket: Pick<TicketInfo, 'shortName'>,
+    repository: string,
+  ): Promise<GitCheckoutInfo | undefined>;
+  /** Every recorded checkout of the Ticket, by name. No Sandbox access. */
+  checkouts(ticket: Pick<TicketInfo, 'shortName'>): Promise<Record<string, GitCheckoutInfo>>;
+  /** Host-side push of the Ticket's branch in one checkout (4.7). Throws `GitPushError`. */
   push(
     ticket: Pick<TicketInfo, 'id' | 'shortName'>,
-    options: { signal: AbortSignal },
+    options: { repository: string; sandbox: Sandbox; signal: AbortSignal },
   ): Promise<GitPushResult>;
 }
 
-/** What a ticket's checkout was made from. */
 export interface GitCheckoutInfo {
+  repository: string;
+  /** In the Sandbox, relative to its root: `<name>`. */
+  path: string;
   url: string;
-  /** The branch, tag or commit the work started from. */
   base: string;
   baseCommit: string;
-  /** The ticket's branch. */
   branch: string;
-  /** `branch`: the repository already had the ticket's branch, and the checkout continued it. */
   startedFrom: 'base' | 'branch';
+  state: 'acquiring' | 'ready' | 'lost';
 }
 
-/** What `prepare` records next to a checkout, so later calls need no network. */
-interface Made extends GitCheckoutInfo {
-  createdAt: string;
+interface TicketRecord {
+  version: 1;
+  /** `fyllo/<shortName>`. */
+  branch: string;
+  checkouts: Record<string, CheckoutRecord>; // by allowlist name
+  /** Every recorded loss, oldest first. Never cleared while the Ticket lives. */
+  losses: LossRecord[];
 }
 
-/**
- * A git checkout per ticket (design 02, "Workspace"): a bare mirror per repository on the
- * host, fetched with `credentials`; per ticket a local clone of it on `fyllo/<short name>`, a
- * home directory for its commands, and the `workspace_*` tools. Commands run on the host, in the
- * checkout, as the engine's user: there is no container.
- *
- * Layout under `root`: `mirrors/<repository>.git`, `tickets/<short name>/{repo,home}`.
- */
+interface CheckoutRecord {
+  url: string;
+  base: string; // resolved branch, tag or commit name
+  baseKind: 'branch' | 'tag' | 'commit'; // decides which base ref the checkout gets
+  baseCommit: string; // what `base` was at the first checkout; kept across rebuilds
+  startedFrom: 'base' | 'branch';
+  startCommit: string; // the commit the current checkout was made from
+  acquisition: string; // random id, also in the ownership marker
+  /**
+   * `acquiring`: the intent is saved; the checkout may or may not be in place yet.
+   * `ready`: in place and recorded. `lost`: was ready, then found missing; a rebuild is due.
+   */
+  state: 'acquiring' | 'ready' | 'lost';
+  acquiredAt?: string; // ISO time, set when it becomes ready
+}
+
+interface LossRecord {
+  at: string; // ISO time
+  repositories: { name: string; lastKnownCommit: string }[];
+}
+
+type Context = { sandbox: Sandbox; signal: AbortSignal };
+type Ticket = Pick<TicketInfo, 'shortName'>;
+type Status = 'present' | 'foreign' | 'missing';
+const env = {
+  GIT_AUTHOR_NAME: 'Fyllo',
+  GIT_AUTHOR_EMAIL: 'fyllo@localhost',
+  GIT_COMMITTER_NAME: 'Fyllo',
+  GIT_COMMITTER_EMAIL: 'fyllo@localhost',
+  GIT_TERMINAL_PROMPT: '0',
+  GIT_CONFIG_NOSYSTEM: '1',
+};
+const nonce = () => randomBytes(12).toString('hex');
+const marker = (name: string) => `${name}/.git/fyllo-checkout.json`;
+const failure = (command: string, result: SandboxExecResult) =>
+  new Error(
+    `${command} failed (${result.stopped ?? result.exitCode}): ${result.output.slice(-500)}`,
+  );
+
+async function verify(
+  name: string,
+  entry: CheckoutRecord | undefined,
+  { sandbox, signal }: Context,
+): Promise<Status> {
+  let bytes: Uint8Array;
+  try {
+    bytes = await sandbox.readFile(marker(name), { signal });
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    const probe = await sandbox.exec(['test', '-e', name], { signal, timeoutMs: 10000 });
+    if (!probe.stopped && probe.exitCode === 0) return 'foreign';
+    if (!probe.stopped && probe.exitCode === 1) return 'missing';
+    throw failure('test', probe);
+  }
+  try {
+    return entry && JSON.parse(Buffer.from(bytes).toString()).acquisition === entry.acquisition
+      ? 'present'
+      : 'foreign';
+  } catch {
+    return 'foreign';
+  }
+}
+
+function info(record: TicketRecord, repository: string): GitCheckoutInfo | undefined {
+  const entry = record.checkouts[repository];
+  if (!Object.hasOwn(record.checkouts, repository) || !entry) return;
+  const { url, base, baseCommit, startedFrom, state } = entry;
+  return {
+    repository,
+    path: repository,
+    branch: record.branch,
+    url,
+    base,
+    baseCommit,
+    startedFrom,
+    state,
+  };
+}
+
 export function gitWorkspace(options: GitWorkspaceOptions): GitWorkspace {
+  const repo =
+    typeof options.repository === 'string' ? { url: options.repository } : options.repository;
+  const only =
+    basename(repo.url, '.git')
+      .toLowerCase()
+      .replace(/[^a-z0-9._-]/g, '-')
+      .replace(/^[^a-z0-9]+/, '') || 'repo';
+  const repositories: Record<string, GitRepository> = { [only]: repo };
+  const eager = [only];
+  const repositoryName = (name?: string) => name ?? only;
   const log = options.log ?? silentLogger;
   const root = resolve(options.root);
   const mirrors = join(root, 'mirrors');
-  const tickets = join(root, 'tickets');
+
+  const records = join(root, 'records');
+  const tmp = join(root, 'tmp');
   const lock = keyedLock();
   let askpass: Promise<string> | undefined;
-
-  const ticketDir = (t: Pick<TicketInfo, 'shortName'>) => join(tickets, t.shortName);
-  const branchName = (t: Pick<TicketInfo, 'shortName'>) => `${BRANCH_PREFIX}${t.shortName}`;
-  const checkoutPath = (t: Pick<TicketInfo, 'shortName'>) => join(ticketDir(t), 'repo');
+  const branchName = (t: Ticket) => `fyllo/${t.shortName}`;
+  const recordPath = (t: Ticket) => join(records, `${t.shortName}.json`);
+  const bundlePath = (t: Ticket, name: string) =>
+    join(tmp, `${t.shortName}-${name}-${nonce()}.bundle`);
   const mirrorPath = (url: string) => join(mirrors, `${mirrorKey(url)}.git`);
   const credentialsFor = async (url: string) => (await options.credentials?.(url)) ?? undefined;
 
   const setup = async () => {
     askpass ??= (async () => {
       await mkdir(mirrors, { recursive: true });
-      await mkdir(tickets, { recursive: true });
+      await mkdir(records, { recursive: true });
+      await mkdir(tmp, { recursive: true });
       return writeAskpass(root);
     })();
     return askpass;
   };
 
-  const repository: GitRepository =
-    typeof options.repository === 'string' ? { url: options.repository } : options.repository;
+  async function load(ticket: Ticket): Promise<TicketRecord> {
+    try {
+      return JSON.parse(await readFile(recordPath(ticket), 'utf8'));
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+      return { version: 1, branch: branchName(ticket), checkouts: {}, losses: [] };
+    }
+  }
+  async function save(ticket: Ticket, record: TicketRecord) {
+    const path = recordPath(ticket);
+    const pending = `${path}.tmp-${nonce()}`;
+    await writeFile(pending, JSON.stringify(record));
+    await rename(pending, path);
+  }
 
-  /** Creates the repository's mirror when missing, fetches it, and resolves `base`. */
-  const fetchMirror = (url: string, base: string | undefined, signal: AbortSignal) =>
-    lock(`mirror:${url}`, async () => {
-      const ap = await setup();
-      const mirror = mirrorPath(url);
-      if (!(await exists(join(mirror, 'HEAD')))) {
-        const tmp = `${mirror}.tmp-${randomBytes(4).toString('hex')}`;
-        await git(['init', '--bare', '--quiet', tmp], { signal });
-        await git(['config', 'remote.origin.url', url], { cwd: tmp });
-        await git(['config', 'remote.origin.fetch', '+refs/heads/*:refs/heads/*'], { cwd: tmp });
-        await git(['config', '--add', 'remote.origin.fetch', '+refs/tags/*:refs/tags/*'], {
-          cwd: tmp,
-        });
-        await rm(mirror, { recursive: true, force: true });
-        await rename(tmp, mirror);
-      }
-      const credentials = await credentialsFor(url);
-      const remote = { cwd: mirror, signal, credentials, askpass: ap };
-      await git(['fetch', '--prune', '--quiet', 'origin'], remote);
-      let resolvedBase = base;
-      if (resolvedBase === undefined) {
-        const out = await git(['ls-remote', '--symref', 'origin', 'HEAD'], remote);
-        const m = /^ref: refs\/heads\/(\S+)\tHEAD$/m.exec(out);
-        if (!m?.[1]) {
-          throw new PermanentError(
-            `gitWorkspace: can't tell the default branch of ${url}; set the repository's base`,
-          );
-        }
-        resolvedBase = m[1];
-      }
-      const baseCommit = await commitOf(mirror, resolvedBase);
-      if (!baseCommit) {
+  async function fetchMirror(
+    { url, base }: GitRepository,
+    existing: CheckoutRecord | undefined,
+    signal: AbortSignal,
+  ) {
+    const ap = await setup();
+    const mirror = mirrorPath(url);
+    if (!(await exists(join(mirror, 'HEAD')))) {
+      const tmp = `${mirror}.tmp-${randomBytes(4).toString('hex')}`;
+      await git(['init', '--bare', '--quiet', tmp], { signal });
+      await git(['config', 'remote.origin.url', url], { cwd: tmp });
+      await git(['config', 'remote.origin.fetch', '+refs/heads/*:refs/heads/*'], { cwd: tmp });
+      await git(['config', '--add', 'remote.origin.fetch', '+refs/tags/*:refs/tags/*'], {
+        cwd: tmp,
+      });
+      await rm(mirror, { recursive: true, force: true });
+      await rename(tmp, mirror);
+    }
+    const credentials = await credentialsFor(url);
+    const remote = { cwd: mirror, signal, credentials, askpass: ap };
+    await git(['fetch', '--prune', '--quiet', 'origin'], remote);
+
+    if (existing) {
+      const { base, baseCommit, baseKind } = existing;
+      return { mirror, base, baseCommit, baseKind };
+    }
+    let resolvedBase = base;
+    if (resolvedBase === undefined) {
+      const out = await git(['ls-remote', '--symref', 'origin', 'HEAD'], remote);
+      const m = /^ref: refs\/heads\/(\S+)\tHEAD$/m.exec(out);
+      if (!m?.[1]) {
         throw new PermanentError(
-          `gitWorkspace: ${url} has no branch, tag or commit '${resolvedBase}'`,
+          `gitWorkspace: can't tell the default branch of ${url}; set the repository's base`,
         );
       }
-      return { mirror, base: resolvedBase, baseCommit };
-    });
+      resolvedBase = m[1];
+    }
+    const baseCommit = await commitOf(mirror, resolvedBase);
+    if (!baseCommit) {
+      throw new PermanentError(
+        `gitWorkspace: ${url} has no branch, tag or commit '${resolvedBase}'`,
+      );
+    }
 
-  const handleOf = (ticket: TicketInfo, made: Made): WorkspaceHandle => {
+    const baseKind: CheckoutRecord['baseKind'] = (await commitOf(
+      mirror,
+      `refs/heads/${resolvedBase}`,
+    ))
+      ? 'branch'
+      : (await commitOf(mirror, `refs/tags/${resolvedBase}`))
+        ? 'tag'
+        : 'commit';
+    return { mirror, base: resolvedBase, baseCommit, baseKind };
+  }
+
+  // Persist the intent before any checkout can appear under its final name.
+  async function bundle(
+    ticket: Ticket,
+    record: TicketRecord,
+    name: string,
+    file: string,
+    signal: AbortSignal,
+  ) {
+    const existing = Object.hasOwn(record.checkouts, name) ? record.checkouts[name] : undefined;
+    const repository = repositories[name] as GitRepository;
+    const url = existing?.url ?? repository.url;
+    return lock(`mirror:${url}`, async () => {
+      const { mirror, base, baseKind, baseCommit } = await fetchMirror(
+        { url, base: repository.base },
+        existing,
+        signal,
+      );
+      const branchTip = await commitOf(mirror, `refs/heads/${record.branch}`);
+      const entry: CheckoutRecord = {
+        url,
+        base,
+        baseKind,
+        baseCommit,
+        startedFrom: branchTip ? 'branch' : 'base',
+        startCommit: branchTip ?? baseCommit,
+        acquisition: existing?.state === 'acquiring' ? existing.acquisition : nonce(),
+        state: 'acquiring',
+      };
+      record.checkouts[name] = entry;
+      await save(ticket, record);
+      const start = `refs/fyllo/start/${ticket.shortName}`;
+      const refs = [start];
+      const specs = [`${start}:refs/fyllo/start`];
+      if (baseKind === 'branch') {
+        refs.push(`refs/heads/${base}`);
+        specs.push(`refs/heads/${base}:refs/remotes/origin/${base}`);
+      } else if (baseKind === 'tag') {
+        refs.push(`refs/tags/${base}`);
+        specs.push(`refs/tags/${base}:refs/tags/${base}`);
+      }
+      await git(['update-ref', start, entry.startCommit], { cwd: mirror, signal });
+      try {
+        await git(['bundle', 'create', file, ...refs], { cwd: mirror, signal });
+      } finally {
+        await git(['update-ref', '-d', start], { cwd: mirror });
+      }
+      return { entry, specs };
+    });
+  }
+
+  async function acquire(
+    ticket: Ticket,
+    record: TicketRecord,
+    name: string,
+    ctx: Context,
+  ): Promise<Status> {
+    const { sandbox, signal } = ctx;
+    const file = bundlePath(ticket, name);
+    const dir = `.fyllo/tmp-${name}`;
+    const transfer = `.fyllo/${name}.bundle`;
+    const run = { signal, env, timeoutMs: 120000 };
+    async function command(args: string[], cwd?: string) {
+      const result = await sandbox.exec(args, { ...run, cwd });
+      if (result.exitCode !== 0 || result.stopped) throw failure(args.join(' '), result);
+    }
+    try {
+      const { entry, specs } = await bundle(ticket, record, name, file, signal);
+      await command(['rm', '-rf', dir]);
+      await sandbox.writeFile(transfer, await readFile(file), { signal });
+      await command(['git', 'init', '--quiet', dir]);
+      await command(['git', 'fetch', '--quiet', `../${name}.bundle`, ...specs], dir);
+      await command(['git', 'checkout', '--quiet', '-B', record.branch, 'refs/fyllo/start'], dir);
+      await command(['git', 'update-ref', '-d', 'refs/fyllo/start'], dir);
+      await command(['git', 'remote', 'add', 'origin', entry.url], dir);
+      await sandbox.writeFile(
+        marker(dir),
+        Buffer.from(
+          JSON.stringify({
+            repository: name,
+            ticket: ticket.shortName,
+            acquisition: entry.acquisition,
+          }),
+        ),
+        { signal },
+      );
+      await command(['rm', '-f', transfer]);
+      let status = await verify(name, entry, ctx);
+      if (status === 'missing') {
+        const moved = await sandbox.exec(['mv', dir, name], run);
+        status = await verify(name, entry, ctx);
+        if (status === 'missing') {
+          if (moved.exitCode !== 0 || moved.stopped) throw failure('mv', moved);
+          throw new Error(`Moved checkout ${name}/ could not be found`);
+        }
+      }
+      if (status === 'present') {
+        entry.state = 'ready';
+        entry.acquiredAt = new Date().toISOString();
+        await save(ticket, record);
+      }
+      return status;
+    } finally {
+      await rm(file, { force: true });
+    }
+  }
+
+  async function inspect(record: TicketRecord, names: string[], ctx: Context) {
+    const statuses = new Map<string, Status>();
+    for (const name of names)
+      statuses.set(
+        name,
+        await verify(
+          name,
+          Object.hasOwn(record.checkouts, name) ? record.checkouts[name] : undefined,
+          ctx,
+        ),
+      );
+    return statuses;
+  }
+
+  function describe(record: TicketRecord, statuses: Map<string, Status>) {
+    const made = info(record, only);
+    if (!made || statuses.get(only) === 'foreign')
+      return `${only}/ exists but is not this Ticket's checkout. Nothing in it was changed. Pushing from it is refused.`;
     const start =
       made.startedFrom === 'branch'
         ? `It continues the branch as the repository had it (the work started from \`${made.base}\`).`
         : `It started from \`${made.base}\` at ${made.baseCommit.slice(0, 7)}.`;
-    const describe = [
+    return [
       `A git checkout of ${made.url} on the branch \`${made.branch}\`. ${start} Paths in the workspace tools are relative to the checkout.`,
       '',
       '- Read with workspace_read_file and workspace_search; change files with workspace_write_file and workspace_edit_file.',
       '- workspace_exec runs a shell command, with a time limit, in the checkout. Anything it starts in the background stops when the command ends, so start a server and use it in the same command.',
-      '- Commit with git as usual. The workspace has no credentials: a host tool pushes the branch.',
+      `- Commit with git as usual. ${record.checkouts[only]?.baseKind === 'branch' ? `\`origin/${made.base}\` is the base branch. ` : ''}The workspace has no credentials: a host tool pushes the branch.`,
     ].join('\n');
-    return {
-      id: `${KIND}-${ticket.shortName}`,
-      cwd: checkoutPath(ticket),
-      env: {},
-      describe,
-    };
-  };
-
-  const tools = workspaceTools({
-    checkout(ctx: ToolContext): Checkout {
-      const repo = ctx.workspace?.cwd;
-      // The handle is the framework's record of what `prepare` returned; check it anyway.
-      if (!repo || dirname(dirname(repo)) !== tickets || basename(repo) !== 'repo') {
-        throw new Error('no git workspace is prepared for this ticket');
-      }
-      return { repo, home: join(dirname(repo), 'home'), shortName: basename(dirname(repo)) };
-    },
-  });
-
+  }
+  async function checkout(ticket: Ticket, name: string) {
+    return info(await load(ticket), name);
+  }
+  async function checkouts(ticket: Ticket) {
+    const record = await load(ticket);
+    return Object.fromEntries(
+      Object.keys(record.checkouts).map((name) => [name, info(record, name) as GitCheckoutInfo]),
+    );
+  }
   return {
-    kind: KIND,
-    tools,
-    checkoutPath,
+    tools: workspaceTools(),
+    repositories,
+    repositoryName,
     branchName,
-
-    async checkout(ticket) {
-      const made = await madeOf(ticket);
-      if (!made) return undefined;
-      const { url, base, baseCommit, branch, startedFrom } = made;
-      return { url, base, baseCommit, branch, startedFrom };
-    },
-
-    push(ticket, { signal }) {
-      // Under the ticket's lock: a release can't remove the checkout halfway.
+    checkout,
+    checkouts,
+    prepare(ticket, ctx) {
       return lock(`ticket:${ticket.shortName}`, async () => {
-        const made = await madeOf(ticket);
-        if (!made) {
-          throw new GitPushError('no_checkout', `ticket ${ticket.id} has no checkout to push`);
+        const record = await load(ticket);
+        const statuses = await inspect(record, Object.keys(record.checkouts), ctx);
+        for (const name of eager) {
+          const status = statuses.get(name) ?? (await verify(name, undefined, ctx));
+          statuses.set(
+            name,
+            status === 'missing' ? await acquire(ticket, record, name, ctx) : status,
+          );
         }
-        return lock(`mirror:${made.url}`, () =>
-          pushFromCheckout(made, ticket.shortName, checkoutPath(ticket), signal),
-        );
-      });
-    },
-
-    prepare(ticket, signal) {
-      return lock(`ticket:${ticket.shortName}`, async () => {
-        await setup();
-        const dir = ticketDir(ticket);
-        const record = join(dir, 'workspace.json');
-        if (await exists(record)) {
-          return handleOf(ticket, JSON.parse(await readFile(record, 'utf8')) as Made);
-        }
-        await removeLeftovers(ticket.shortName);
-        // A directory without its record isn't ours to keep: it was never completed.
-        await rm(dir, { recursive: true, force: true });
-
-        const { mirror, base, baseCommit } = await fetchMirror(
-          repository.url,
-          repository.base,
-          signal,
-        );
-        const branch = branchName(ticket);
-        const pushed = await commitOf(mirror, `refs/heads/${branch}`);
-        const made: Made = {
-          url: repository.url,
-          base,
-          baseCommit,
-          branch,
-          startedFrom: pushed ? 'branch' : 'base',
-          createdAt: new Date().toISOString(),
+        return {
+          id: `git-${ticket.shortName}`,
+          cwd: only,
+          env,
+          describe: describe(record, statuses),
         };
-
-        // Built aside and renamed when complete, so a crash leaves no half-made checkout.
-        const tmp = join(tickets, `.tmp-${ticket.shortName}-${randomBytes(4).toString('hex')}`);
-        await mkdir(join(tmp, 'home'), { recursive: true });
-        await writeFile(
-          join(tmp, 'home', '.gitconfig'),
-          `[user]\n\tname = ${COMMITTER.name}\n\temail = ${COMMITTER.email}\n`,
-        );
-        const repo = join(tmp, 'repo');
-        await git(['clone', '--no-checkout', '--quiet', mirror, repo], { signal });
-        await git(['checkout', '--quiet', '-B', branch, pushed ?? baseCommit], {
-          cwd: repo,
-          signal,
-        });
-        await git(['remote', 'set-url', 'origin', repository.url], { cwd: repo });
-        await writeFile(join(tmp, 'workspace.json'), `${JSON.stringify(made, null, 2)}\n`);
-        await rename(tmp, dir);
-        log.info('git workspace prepared', {
-          ticket: ticket.id,
-          branch,
-          base,
-          from: made.startedFrom,
-        });
-        return handleOf(ticket, made);
       });
     },
-
+    push(ticket, { repository, sandbox, signal }) {
+      return lock(`ticket:${ticket.shortName}`, async () => {
+        const record = await load(ticket);
+        const statuses = await inspect(record, [repository], { sandbox, signal });
+        const made = info(record, repository);
+        if (made?.state !== 'ready' || statuses.get(repository) !== 'present') {
+          throw new GitPushError(
+            'no_checkout',
+            statuses.get(repository) === 'foreign'
+              ? `${repository}/ is not this Ticket's checkout (its ownership marker is missing or different); nothing was pushed`
+              : `${repository}/ was not found; call workspace_acquire to check it out again`,
+          );
+        }
+        const file = bundlePath(ticket, repository);
+        const transfer = `.fyllo/push-${repository}.bundle`;
+        const run = { env, signal, timeoutMs: 120000 };
+        const result = await sandbox.exec(
+          [
+            'git',
+            '-C',
+            repository,
+            'bundle',
+            'create',
+            `../${transfer}`,
+            `refs/heads/${made.branch}`,
+          ],
+          run,
+        );
+        if (result.exitCode !== 0 || result.stopped)
+          throw new GitPushError('fetch', result.output.slice(-500));
+        try {
+          await writeFile(file, await sandbox.readFile(transfer, { signal }));
+          await sandbox.exec(['rm', '-f', transfer], run);
+          return await lock(`mirror:${made.url}`, () =>
+            pushBundle(made, ticket.shortName, file, signal),
+          );
+        } finally {
+          await rm(file, { force: true });
+        }
+      });
+    },
     release(ticket, mode) {
       return lock(`ticket:${ticket.shortName}`, async () => {
-        // Nothing runs between commands, so 'keep' has nothing to stop.
-        if (mode === 'destroy') {
-          await rm(ticketDir(ticket), { recursive: true, force: true });
-          await removeLeftovers(ticket.shortName);
+        if (mode === 'keep') return;
+        const record = await load(ticket);
+        for (const { url } of Object.values(record.checkouts)) {
+          await lock(`mirror:${url}`, () =>
+            git(['update-ref', '-d', `refs/fyllo/push/${ticket.shortName}`], {
+              cwd: mirrorPath(url),
+            }).catch(() => {}),
+          );
         }
+        await rm(recordPath(ticket), { force: true });
+        if (await exists(tmp))
+          for (const file of await readdir(tmp)) {
+            if (file.startsWith(`${ticket.shortName}-`)) await rm(join(tmp, file), { force: true });
+          }
       });
     },
   };
-
-  async function madeOf(ticket: Pick<TicketInfo, 'shortName'>): Promise<Made | undefined> {
-    try {
-      return JSON.parse(await readFile(join(ticketDir(ticket), 'workspace.json'), 'utf8')) as Made;
-    } catch (e) {
-      if ((e as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
-      throw e;
-    }
-  }
-
   /** Fetches the branch from the checkout into a private ref of the mirror, then pushes it. */
-  async function pushFromCheckout(
-    made: Made,
+  async function pushBundle(
+    made: GitCheckoutInfo,
     shortName: string,
-    checkout: string,
+    bundleFile: string,
     signal: AbortSignal,
   ): Promise<GitPushResult> {
     const ap = await setup();
@@ -300,7 +513,7 @@ export function gitWorkspace(options: GitWorkspaceOptions): GitWorkspace {
           '--quiet',
           '--no-tags',
           '--no-write-fetch-head',
-          checkout,
+          bundleFile,
           `+refs/heads/${made.branch}:${ref}`,
         ],
         { cwd: mirror, signal },
@@ -350,6 +563,7 @@ export function gitWorkspace(options: GitWorkspaceOptions): GitWorkspace {
     await git(['update-ref', `refs/heads/${made.branch}`, commit], { cwd: mirror });
     log.info('git workspace pushed', { branch: made.branch, commit, outcome: outcome?.summary });
     return {
+      repository: made.repository,
       url: made.url,
       branch: made.branch,
       commit,
@@ -357,21 +571,7 @@ export function gitWorkspace(options: GitWorkspaceOptions): GitWorkspace {
       upToDate: outcome?.flag === '=',
     };
   }
-
-  async function removeLeftovers(shortName: string) {
-    let names: string[];
-    try {
-      names = await readdir(tickets);
-    } catch {
-      return;
-    }
-    for (const n of names) {
-      if (n.startsWith(`.tmp-${shortName}-`))
-        await rm(join(tickets, n), { recursive: true, force: true });
-    }
-  }
 }
-
 /** The commit `rev` names in the mirror, or `undefined`. */
 async function commitOf(mirror: string, rev: string): Promise<string | undefined> {
   try {

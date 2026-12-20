@@ -40,6 +40,7 @@
     "@fyllo-agent/runtime-ai-sdk": "workspace:*",
     "@fyllo-agent/testing": "workspace:*",
     "@fyllo-agent/workspace-git": "workspace:*",
-    "ai": "7.0.181"
+    "ai": "7.0.181",
+    "@fyllo-agent/sandbox": "workspace:*"
   }
 }

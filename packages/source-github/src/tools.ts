@@ -9,6 +9,7 @@ import {
   type ToolResult,
   toolInput,
 } from '@fyllo-agent/core';
+import type { Sandbox } from '@fyllo-agent/core/spi';
 import { type GitHubClient, GitHubError, WEB_URL } from './client.js';
 import type { GhPull } from './types.js';
 
@@ -17,17 +18,18 @@ import type { GhPull } from './types.js';
  * `@fyllo-agent/workspace-git` has both.
  */
 export interface GitHubToolsWorkspace {
-  /** What the ticket's checkout was made from; `undefined` without one. */
+  repositoryName(name: string | undefined): string; // throws an error named 'GitRepositoryError'
   checkout(
     ticket: Pick<TicketInfo, 'shortName'>,
-  ): Promise<{ url: string; base: string; branch: string } | undefined>;
-  /** Pushes the ticket's branch; throws an error named `GitPushError` for what the worker can fix. */
+    repository: string,
+  ): Promise<
+    { url: string; base: string; branch: string; state: 'acquiring' | 'ready' | 'lost' } | undefined
+  >;
   push(
     ticket: Pick<TicketInfo, 'id' | 'shortName'>,
-    options: { signal: AbortSignal },
+    options: { repository: string; sandbox: Sandbox; signal: AbortSignal },
   ): Promise<{ url: string; branch: string; commit: string; created: boolean; upToDate: boolean }>;
 }
-
 export interface GitHubToolsOptions {
   workspace: GitHubToolsWorkspace;
   /**
@@ -54,16 +56,19 @@ export function githubTools(env: GitHubToolsEnv, options: GitHubToolsOptions): T
   /** The ticket's repository and branch, or why there are none. */
   async function target(
     ticket: TicketInfo,
-  ): Promise<{ repo: string; branch: string; base: string } | { problem: string }> {
-    const made = await workspace.checkout(ticket);
-    if (!made) return { problem: 'This ticket has no git workspace checkout.' };
+  ): Promise<
+    { repo: string; branch: string; base: string; repository: string } | { problem: string }
+  > {
+    const repository = workspace.repositoryName(undefined);
+    const made = await workspace.checkout(ticket, repository);
+    if (made?.state !== 'ready') return { problem: 'This ticket has no git workspace checkout.' };
     const repo = repoOf(made.url);
     if (!repo) {
       return {
         problem: `The workspace's repository (${made.url}) is not one this GitHub Source watches.`,
       };
     }
-    return { repo, branch: made.branch, base: made.base };
+    return { repository, repo, branch: made.branch, base: made.base };
   }
 
   const pushBranch: ToolDefinition<Record<string, never>> = {
@@ -75,9 +80,15 @@ export function githubTools(env: GitHubToolsEnv, options: GitHubToolsOptions): T
     async invoke(_args, ctx) {
       const t = await target(ctx.ticket);
       if ('problem' in t) return error(`Not pushed. ${t.problem}`);
+      const sandbox = ctx.workspace?.sandbox;
+      if (!sandbox) return error('This ticket has no git workspace checkout.');
       let pushed: Awaited<ReturnType<GitHubToolsWorkspace['push']>>;
       try {
-        pushed = await workspace.push(ctx.ticket, { signal: ctx.signal });
+        pushed = await workspace.push(ctx.ticket, {
+          repository: t.repository,
+          sandbox,
+          signal: ctx.signal,
+        });
       } catch (e) {
         if (e instanceof Error && e.name === 'GitPushError')
           return error(`Not pushed: ${e.message}`);

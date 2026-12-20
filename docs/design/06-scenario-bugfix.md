@@ -8,7 +8,7 @@ A tester opens a GitHub issue labelled `bug`. The system checks whether it is a 
 |---|---|
 | Source | `@fyllo-agent/source-github`: a poll of the REST API; see [The GitHub Source](#the-github-source). It reads issues; pull requests, reviews and checks are not built yet |
 | Gate | Allowlist: QA and dev accounts are `explicit` when they mention the agent, `inferred` otherwise; `dependabot[bot]` is `inferred`; everyone else `none` |
-| Workspace | `git` from `@fyllo-agent/workspace-git`: a checkout (a clone of a host-side mirror) on branch `fyllo/<short-name>`; commands run on the host, in the checkout. No secrets. |
+| Workspace | `withSandbox(localSandbox({ root: './sandboxes' }), gitWorkspace({ root: './git', repository, credentials: github.gitCredentials }), { kind: 'git' })`: a checkout on branch `fyllo/<short-name>`; commands run on the host, in the checkout. No secrets. |
 | Host tools | `github_push_branch` (built on `GitWorkspace.push`) and `github_open_pr`; see [The GitHub tools](#the-github-tools). People are answered with `report` and `ack`, not a comment tool. |
 | Workspace tools | `workspace_read_file`, `workspace_search`, `workspace_write_file`, `workspace_edit_file`, `workspace_exec` (in the checkout; no credentials, so it can't push) |
 
@@ -66,7 +66,7 @@ They show the issue as it is now: GitHub records no event for an edited body or 
 
 ## The GitHub tools
 
-`githubSource(…).tools({ workspace, repoOf? })` returns them; they use the Source's client (its one-request-at-a-time queue, the agent's identity). `workspace` is what the ticket's git workspace offers (`checkout(ticket)`, `push(ticket, { signal })`, as `GitWorkspace` has them, [02](02-spi.md#workspace)); the GitHub package doesn't depend on the workspace package. The repository is the workspace's, `repoOf(checkout.url)`, by default the watched repository its HTTPS URL names; a URL that names none makes the tools refuse. They act only on what the ticket's work created, its branch and the pull request whose head is that branch, so they need no list of the ticket's threads.
+`githubSource(…).tools({ workspace, repoOf? })` returns them; they use the Source's client (its one-request-at-a-time queue, the agent's identity). `workspace` is what the ticket's git workspace offers (`repositoryName(name)`, `checkout(ticket, repository)`, `push(ticket, { repository, sandbox, signal })`, as `GitWorkspace` has them, [02](02-spi.md#workspace)); the GitHub package doesn't depend on the workspace package. The repository is the workspace's, `repoOf(checkout.url)`, by default the watched repository its HTTPS URL names; a URL that names none makes the tools refuse. They act only on what the ticket's work created, its branch and the pull request whose head is that branch, so they need no list of the ticket's threads.
 
 | Tool | Risk | Arguments | Does |
 |---|---|---|---|

@@ -30,8 +30,10 @@ function setup(
   });
   const pushes: string[] = [];
   const workspace: GitHubToolsWorkspace = {
+    repositoryName: () => 'app',
     async checkout() {
       return {
+        state: 'ready',
         url: options.url ?? `https://github.com/${REPO}.git`,
         base: 'main',
         branch: BRANCH,
@@ -51,7 +53,14 @@ function setup(
 async function call(
   tool: ToolDefinition | undefined,
   args: unknown,
-  ctx: ToolContext = toolContext(),
+  ctx: ToolContext = toolContext({
+    workspace: {
+      id: 'git',
+      env: {},
+      describe: '',
+      sandbox: {} as import('@fyllo-agent/core/spi').Sandbox,
+    },
+  }),
 ): Promise<ToolResult> {
   if (!tool) throw new Error('no such tool');
   const checked = await tool.input['~standard'].validate(args);

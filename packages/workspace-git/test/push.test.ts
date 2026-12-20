@@ -4,8 +4,9 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, test } from 'vitest';
-import { type GitWorkspaceOptions, gitWorkspace } from '../src/git-workspace.js';
+import type { GitWorkspaceOptions } from '../src/git-workspace.js';
 import { GitPushError } from '../src/push.js';
+import { localGit } from './helpers/local.js';
 import { makeRemote, sh, tempDir, ticket } from './helpers/repos.js';
 
 const signal = () => new AbortController().signal;
@@ -21,7 +22,7 @@ function setup(options: Partial<GitWorkspaceOptions> = {}) {
   const dir = tempDir('push');
   dirs.push(dir);
   const remote = makeRemote(dir, { 'app.js': 'v1\n' });
-  const ws = gitWorkspace({
+  const ws = localGit({
     root: join(dir, 'root'),
     repository: remote,
     ...options,
@@ -50,11 +51,13 @@ describe('push', () => {
   test("creates the ticket's branch, then fast-forwards it; the mirror follows", async () => {
     const { ws, remote, dir } = setup();
     const t = ticket('a');
-    const repo = (await ws.prepare(t, signal())).cwd as string;
+    await ws.prepare(t, signal());
+    const repo = ws.path(t);
     const first = commit(repo, 'app.js', 'v2\n');
 
     const created = await ws.push(t, { signal: signal() });
     expect(created).toEqual({
+      repository: 'remote',
       url: remote,
       branch: `fyllo/${t.shortName}`,
       commit: first,
@@ -76,17 +79,14 @@ describe('push', () => {
     expect(git(remote, 'rev-parse', `refs/heads/fyllo/${t.shortName}`)).toBe(second);
     // Nothing is left behind in the ticket's directory.
     expect(
-      sh('ls', ['-A', join(dir, 'root', 'tickets', t.shortName)])
-        .trim()
-        .split('\n')
-        .sort(),
-    ).toEqual(['home', 'repo', 'workspace.json']);
-
+      sh('ls', ['-A', join(dir, 'root', 'sandboxes', t.shortName, 'work', '.fyllo')]).trim(),
+    ).toBe('');
     // A resumed ticket continues from what was pushed.
     await ws.release(t, 'destroy');
-    const again = (await ws.prepare(t, signal())).cwd as string;
+    await ws.prepare(t, signal());
+    const again = ws.path(t);
     expect(git(again, 'rev-parse', 'HEAD')).toBe(second);
-    expect(await ws.checkout(t)).toMatchObject({
+    expect(await ws.checkout(t, 'remote')).toMatchObject({
       startedFrom: 'branch',
       branch: `fyllo/${t.shortName}`,
     });
@@ -95,7 +95,8 @@ describe('push', () => {
   test('only the ticket branch is pushed, whatever else the checkout has', async () => {
     const { ws, remote } = setup();
     const t = ticket('b');
-    const repo = (await ws.prepare(t, signal())).cwd as string;
+    await ws.prepare(t, signal());
+    const repo = ws.path(t);
     commit(repo, 'app.js', 'mine\n');
     git(repo, 'checkout', '--quiet', '-b', 'other');
     commit(repo, 'app.js', 'other\n');
@@ -116,13 +117,14 @@ describe('push', () => {
     expect(await pushError(ws.push(ticket('never'), { signal: signal() }))).toMatchObject({
       code: 'no_checkout',
     });
-    expect(await ws.checkout(ticket('never'))).toBeUndefined();
+    expect(await ws.checkout(ticket('never'), 'remote')).toBeUndefined();
   });
 
   test('a branch that changed on the repository is not overwritten', async () => {
     const { ws, remote } = setup();
     const t = ticket('d');
-    const repo = (await ws.prepare(t, signal())).cwd as string;
+    await ws.prepare(t, signal());
+    const repo = ws.path(t);
     commit(repo, 'app.js', 'v2\n');
     await ws.push(t, { signal: signal() });
     // A person pushes to the ticket's branch.

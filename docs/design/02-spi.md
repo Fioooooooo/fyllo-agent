@@ -13,7 +13,7 @@ This document defines the contracts between the framework and the application. I
 @fyllo-agent/source-alertmanager  Alert webhook receiver
 @fyllo-agent/source-chat-*     Slack / Feishu / DingTalk adapters
 @fyllo-agent/sandbox           Sandbox composition, local backend and contract tests
-@fyllo-agent/workspace-git     a git checkout per ticket; commands run on the host
+@fyllo-agent/workspace-git     Git checkouts in a Sandbox, host-side mirrors
 @fyllo-agent/web-ui            a panel (optional; later, name not final)
 ```
 
@@ -47,7 +47,7 @@ const fyllo = createFramework({
   runtime: loopRuntime(aiSdkClient({ providers: { gateway } }), { /* … */ }),
   sources: [githubSource({ /* … */ }), alertmanagerSource({ /* … */ }), feishuSource({ /* … */ })],
   gate: allowlistGate({ /* … */ }),
-  workspaces: [gitWorkspace({ /* … */ }), observabilityWorkspace({ /* … */ })],
+  workspaces: [withSandbox(backend, gitWorkspace({ /* … */ }), { kind: 'git' }), observabilityWorkspace({ /* … */ })],
   tools: [...githubTools, ...observabilityTools, ...opsActions],
   playbooks: [bugfix, incident],       // each from its own file: export default definePlaybook({ … })
   roles: {
@@ -402,19 +402,11 @@ A workspace defines what the worker can touch without asking. It never contains 
 
 **A workspace brings its tools.** With a runtime that has no built-in tools (the AI SDK runtime), reading, editing and running code are host tools. A `WorkspaceProvider` declares them in `tools`; every worker on a playbook with that `workspace` gets them, next to the playbook's own `tools`. Their `invoke` acts on `ctx.workspace` and never sees credentials.
 
-**`@fyllo-agent/workspace-git`** (kind `git`):
+**`@fyllo-agent/workspace-git`** implements `SandboxedWorkspace`. Use `withSandbox(backend, git, { kind: 'git' })`. The host keeps a bare mirror per URL, temporary bundles and atomic `records/<shortName>.json` files. A checkout lives in `<name>/` in the Sandbox on `fyllo/<shortName>`. Its base defaults to the remote default branch. It continues a pushed Ticket branch if available. Branch bases have `origin/<base>`, tags retain their tag and commits need no extra ref.
 
-- **Which repository.** The provider's `repository` option: a URL, or `{ url, base? }`, one for every ticket. `base` is the branch the work starts from; by default the repository's default branch.
-- **On the host,** a bare mirror per repository (branches and tags only), fetched when a ticket's checkout is made, with credentials from a host-side function the application passes in (`credentials(url) → { username, password } | undefined`; `@fyllo-agent/source-github` provides one built on its token, `githubSource(…).gitCredentials`, for its watched repositories only). Credentials reach git through `GIT_ASKPASS` for that one command; they are never written into a configuration or a URL. Credentials never enter a workspace.
-- **Per ticket, a clone,** not a `git worktree`: a local clone of the mirror (objects hardlinked, so it is cheap) on the branch `fyllo/<ticket short name>` from `base`, with `origin` set to the repository URL; when the repository already has that branch (pushed before, the Ticket resumed), the clone continues it. A linked worktree's `.git` points into the mirror, so one ticket's git commands could rewrite every other ticket's branches. The clone is made in a temporary directory and renamed when complete, so a crash leaves no half-made checkout. Next to it, a per-ticket home directory (`HOME` for commands, with the git identity `Fyllo <fyllo@localhost>` for commits). `release` with `destroy` removes both; with `keep` it keeps the files.
-- **The checkout belongs to the worker.** The worker's commands control everything in it, `.git/config` and hooks included, so the host never runs git inside a checkout once it is made (see Pushing). The file tools read and write files directly, at the path joined to the checkout; they don't check it, since a command can reach any file anyway. Search runs `grep`, not `git grep`, so the checkout's git configuration runs nothing.
-- **Commands run on the host,** in the checkout, as the engine's user. There is no container: a command can read any file that user can and reach any network the host can. The usage guide says so: run the engine as a dedicated user on a machine that holds nothing the model shouldn't read. A command gets a clean environment, never the engine's (which holds secrets): `PATH`, the per-ticket `HOME`, `GIT_TERMINAL_PROMPT=0`.
-- **Stopping a command.** At the time limit or on interrupt the command's whole process group gets `SIGTERM`, then `SIGKILL` 2 s later. The group is also killed when the command ends, so nothing it started outlives it.
-- **Pushing.** `GitWorkspace.push(ticket, { signal })` pushes the ticket's branch, host-side, and `GitWorkspace.checkout(ticket)` tells what a ticket's checkout was made from (`url`, `base`, `baseCommit`, `branch`, `startedFrom`; `undefined` without one), from the record the provider keeps outside the checkout.
-  1. **In the mirror** (under its lock): a fetch of `refs/heads/<ticket branch>` from the checkout into a private ref `refs/fyllo/push/<short name>`, with no credentials. A fetch from a local repository follows its redirects (a `.git` file, `objects/info/alternates`), so the worker could make it read another repository on the host; with commands on the host the worker can read those files anyway, so this adds nothing.
-  2. `git push origin refs/fyllo/push/<short name>:refs/heads/<branch>` from the mirror, with `credentials`, **fast-forward only**: a branch that changed on the remote (a person pushed to it), or history the worker rewrote, is refused with the reason. No command with credentials runs inside the checkout, where its hooks and configuration would run. On success the mirror's `refs/heads/<branch>` follows, so a resumed ticket continues from what was pushed.
-  The result: `{ url, branch, commit, created, upToDate }`. Only the ticket's own branch is pushed, never one the worker names. Failures the worker can act on (nothing to push, refused as not a fast-forward, the branch unreadable, no checkout) are a `GitPushError` with a `code`; the hosting tool shows them as tool errors. Forcing a push, and bringing a remote change into the checkout, come with pull request reviews, which are not built yet.
-- **Its tools:** `workspace_read_file`, `workspace_search` (`read`), `workspace_write_file`, `workspace_edit_file` (`draft`; replaces a text that occurs exactly once, or every occurrence when asked) and `workspace_exec` (a command in the checkout). `workspace_exec` has a time limit (default 120 s, at most 600 s; at the limit, or when the turn is interrupted, its whole process group is killed). Its result starts with the exit code and the output's last 3,000 characters, then repeats the whole output (cut in the middle beyond 200,000 characters), so the model sees the end inline and can `read` the rest. `workspace_exec` is `draft`: the workspace holds no secrets, and the deployment keeps the engine's machine away from production. Pushing is a host tool of the git hosting's package (`github_push_branch`), built on the provider's `push` below.
+The host records acquisition intent before transferring a full Git bundle. The Workspace stages under `.fyllo/` with a matching acquisition ID in `.git/fyllo-checkout.json`. It verifies ownership before and after the move, and only marks a verified checkout ready. It never removes an unidentified directory. The handle supplies Git author and committer identity and disables interactive authentication and system Git configuration.
+
+`push(ticket, { repository, sandbox, signal })` verifies ownership and sends a full branch bundle to the host. The mirror fetches it into `refs/fyllo/push/<shortName>` and pushes only the Ticket branch, fast-forward only. Full bundles cost memory proportional to repository history. Credentials come from `credentials(url)` for each fetch and push through host-side `GIT_ASKPASS`, never the checkout. Destroy removes the record, temporary files and private push refs, leaving mirrors in place. The backend owns the Sandbox contents.
 
 ## Tools
 

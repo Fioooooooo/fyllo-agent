@@ -1,4 +1,3 @@
-export { EXEC_OUTPUT_MAX } from './exec.js';
 export type { GitCredentials } from './git.js';
 export type {
   GitCheckoutInfo,

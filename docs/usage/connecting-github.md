@@ -13,7 +13,7 @@ Create a bot account: a separate GitHub user with access to the repositories. Cr
 ## 2. Install and configure
 
 ```bash
-pnpm add @fyllo-agent/core @fyllo-agent/source-github @fyllo-agent/workspace-git
+pnpm add @fyllo-agent/core @fyllo-agent/source-github @fyllo-agent/workspace-git @fyllo-agent/sandbox
 ```
 
 ```ts
@@ -21,6 +21,7 @@ pnpm add @fyllo-agent/core @fyllo-agent/source-github @fyllo-agent/workspace-git
 import { allowlistGate, createFramework } from '@fyllo-agent/core';
 import { githubSource } from '@fyllo-agent/source-github';
 import { sqliteStore } from '@fyllo-agent/store-sqlite';
+import { localSandbox, withSandbox } from '@fyllo-agent/sandbox';
 import { gitWorkspace } from '@fyllo-agent/workspace-git';
 import bugfix from './playbooks/bugfix.js';
 
@@ -44,7 +45,7 @@ const fyllo = createFramework({
   sources: [github],
   gate: allowlistGate({ github: { humans: ['alice', 'bob'] } }),   // GitHub logins
   playbooks: [bugfix],
-  workspaces: [git],
+  workspaces: [withSandbox(localSandbox({ root: './sandboxes' }), git, { kind: 'git' })],
   tools: github.tools({ workspace: git }),
 });
 await fyllo.start();
@@ -70,6 +71,7 @@ A `gitWorkspace` from `@fyllo-agent/workspace-git` fetches the repository into a
 
 ```ts
 import { githubSource } from '@fyllo-agent/source-github';
+import { localSandbox, withSandbox } from '@fyllo-agent/sandbox';
 import { gitWorkspace } from '@fyllo-agent/workspace-git';
 
 const github = githubSource({ repos: ['acme/shop'], token: process.env.FYLLO_GITHUB_TOKEN ?? '' });
@@ -150,6 +152,7 @@ The repository is the one the ticket's checkout was cloned from, and it must be 
 // main.ts
 import { allowlistGate, createFramework, definePlaybook } from '@fyllo-agent/core';
 import { githubSource } from '@fyllo-agent/source-github';
+import { localSandbox, withSandbox } from '@fyllo-agent/sandbox';
 import { gitWorkspace } from '@fyllo-agent/workspace-git';
 
 const github = githubSource({ repos: ['acme/shop'], token: process.env.FYLLO_GITHUB_TOKEN ?? '' });
@@ -171,12 +174,12 @@ const fyllo = createFramework({
   sources: [github],
   gate: allowlistGate({ github: { humans: ['alice'] } }),
   playbooks: [fixer],
-  workspaces: [git],
+  workspaces: [withSandbox(localSandbox({ root: './sandboxes' }), git, { kind: 'git' })],
   tools: github.tools({ workspace: git }),
 });
 ```
 
-`workspace` needs `checkout(ticket)` and `push(ticket, { signal })`, which `gitWorkspace` has; `@fyllo-agent/source-github` doesn't depend on `@fyllo-agent/workspace-git`. In tests, where the repository is a local path, pass `repoOf: (url) => (url === localRepo ? 'acme/shop' : undefined)` to name the watched repository it stands for.
+`workspace` needs `repositoryName(name)`, `checkout(ticket, repository)` and `push(ticket, { repository, sandbox, signal })`, which `gitWorkspace` has; `@fyllo-agent/source-github` doesn't depend on `@fyllo-agent/workspace-git`. In tests, where the repository is a local path, pass `repoOf: (url) => (url === localRepo ? 'acme/shop' : undefined)` to name the watched repository it stands for.
 
 There is no tool to comment on an issue: the worker's messages go through `report` and the playbook's `communication`, where the framework checks, redacts and records them. The pull request the agent opens doesn't become a thread of the ticket yet; the worker reports its number.
 

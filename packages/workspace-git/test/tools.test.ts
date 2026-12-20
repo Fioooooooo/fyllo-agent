@@ -7,6 +7,7 @@ import {
   type ToolResult,
 } from '@fyllo-agent/core';
 import type { WorkspaceHandle } from '@fyllo-agent/core/spi';
+import { localSandbox, withSandbox } from '@fyllo-agent/sandbox';
 import { toolContext } from '@fyllo-agent/testing';
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
 import { type GitWorkspace, gitWorkspace } from '../src/git-workspace.js';
@@ -32,8 +33,11 @@ beforeAll(async () => {
     root: join(dir, 'root'),
     repository: makeRemote(dir, FILES),
   });
-  handle = await ws.prepare(t, new AbortController().signal);
-  repo = handle.cwd as string;
+  handle = await withSandbox(localSandbox({ root: dir }), ws, { kind: 'git' }).prepare(
+    t,
+    new AbortController().signal,
+  );
+  repo = join(dir, t.shortName, 'work', 'remote');
 });
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
@@ -185,7 +189,7 @@ describe('workspace_exec', () => {
     try {
       const r = await call('workspace_exec', { command: 'env' });
       expect(r.text).not.toContain('engine-secret-value-123');
-      expect(r.text).toContain(`HOME=${join(dirname(repo), 'home')}\n`);
+      expect(r.text).toContain(`HOME=${join(dirname(dirname(repo)), 'home')}\n`);
       expect(r.text).toContain('GIT_TERMINAL_PROMPT=0');
     } finally {
       delete process.env.FYLLO_TEST_ENGINE_SECRET;

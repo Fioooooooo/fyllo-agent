@@ -3,8 +3,10 @@
 // on a local bare repository that stands for GitHub's. Steps 6–9 (CI, review, `endOn`, resume)
 // are not built yet. No tokens.
 import { rmSync } from 'node:fs';
+import { join } from 'node:path';
 import { allowlistGate, createFramework, loopRuntime, type Ticket } from '@fyllo-agent/core';
 import type { ModelMessage, ModelRequest } from '@fyllo-agent/core/spi';
+import { localSandbox, withSandbox } from '@fyllo-agent/sandbox';
 import { type ModelStep, memoryStore, scriptedModel } from '@fyllo-agent/testing';
 import { gitWorkspace } from '@fyllo-agent/workspace-git';
 import { afterEach, describe, expect, test } from 'vitest';
@@ -107,7 +109,7 @@ async function run(options: {
     sources: [github],
     gate: allowlistGate({ github: { humans: ['qa1', 'lead1'] } }),
     playbooks: [{ ...bugfix, mode: 'auto' }],
-    workspaces: [ws],
+    workspaces: [withSandbox(localSandbox({ root: dir }), ws, { kind: 'git' })],
     tools: github.tools({ workspace: ws, repoOf: (url) => (url === remote ? REPO : undefined) }),
     clock,
   });
@@ -119,7 +121,7 @@ async function run(options: {
   for (let i = 0; i < 100; i++) {
     await fyllo.settle();
     const t = store.snapshot().tickets[0];
-    if (t && !checkout) checkout = ws.checkoutPath(t);
+    if (t && !checkout) checkout = join(dir, t.shortName, 'work', 'remote');
     if (!runtime.busy()) break;
     await runtime.idle();
   }
@@ -198,7 +200,7 @@ describe('the 06 walkthrough, accept to pr_open', () => {
       mandate: { playbook: 'bugfix' },
       status: 'open',
       stage: 'pr_open',
-      workspace: { kind: 'git', cwd: r.checkout },
+      workspace: { kind: 'git', cwd: 'remote' },
     });
     expect(JSON.parse(card).threads[0]).toMatchObject({
       thread: `github:${REPO}#1`,

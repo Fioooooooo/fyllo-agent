@@ -23,6 +23,7 @@ import {
   ticketInfo,
 } from '@fyllo-agent/core';
 import { aiSdkClient } from '@fyllo-agent/runtime-ai-sdk';
+import { localSandbox, withSandbox } from '@fyllo-agent/sandbox';
 import { cliSource, memoryStore } from '@fyllo-agent/testing';
 import { gitWorkspace } from '@fyllo-agent/workspace-git';
 import { expect, test } from 'vitest';
@@ -138,7 +139,7 @@ test.skipIf(!configured)(
           match: (t) => (t.kind === 'message' && t.text.startsWith('!fix') ? 'start' : 'no'),
         },
       ],
-      workspaces: [ws],
+      workspaces: [withSandbox(localSandbox({ root: root }), ws, { kind: 'git' })],
       tools: github.tools({ workspace: ws }),
     });
     try {

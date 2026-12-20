@@ -1,78 +1,32 @@
-# `@fyllo-agent/workspace-git` reference
+# @fyllo-agent/workspace-git
 
-A `WorkspaceProvider` (kind `git`) that gives each ticket its own checkout of a repository, on its own branch, with tools to read, search, edit files and run commands. No third-party dependencies; it runs the `git` and `grep` programs, which must be on the host's `PATH`.
-
-```bash
-pnpm add @fyllo-agent/core @fyllo-agent/workspace-git
-```
-
-Requires Node.js 22.13 or later and git 2.30 or later, on Linux or macOS.
-
-> **Commands run on the host, as the engine's user.** There is no container. Read [Isolation](#isolation) before you use it.
-
-## `gitWorkspace(options): GitWorkspace`
+Install `@fyllo-agent/workspace-git` and [`@fyllo-agent/sandbox`](sandbox.md). Git manages repositories. The backend manages where commands run.
 
 ```ts
-import { createFramework, definePlaybook } from '@fyllo-agent/core';
 import { gitWorkspace } from '@fyllo-agent/workspace-git';
+import { localSandbox, withSandbox } from '@fyllo-agent/sandbox';
 
-const git = gitWorkspace({
-  root: '/var/lib/my-app/workspaces',
-  repository: 'https://github.com/acme/shop.git',
-  credentials: (url) => github.gitCredentials(url),   // from @fyllo-agent/source-github
-});
-
-const bugfix = definePlaybook({ /* … */ workspace: 'git' });   // brings the workspace_* tools
-
-const fyllo = createFramework({ /* store, runtime, sources, gate */ playbooks: [bugfix], workspaces: [git] });
+const git = gitWorkspace({ root: './git', repository: 'https://github.com/acme/shop.git' });
+const provider = withSandbox(localSandbox({ root: './sandboxes' }), git, { kind: 'git' });
 ```
 
-| Option | Default | Meaning |
-|---|---|---|
-| `root` | required | A directory on the host for the mirrors and checkouts. Created when missing. Keep it out of any directory a web server or another user can read. |
-| `repository` | required | The repository every ticket works on: a URL, or `{ url, base }`. `url` is a clone URL **without credentials** (pass them with `credentials`) or a local path. `base` is the branch, tag or commit the work starts from; default: the repository's default branch. |
-| `credentials(url)` | none | Credentials for fetching and pushing `url` on the host: `{ username, password }` (for a GitHub token: username `x-access-token`, the token as password), or `undefined`. With `@fyllo-agent/source-github`, pass `github.gitCredentials`. Called for every fetch and push, so a short-lived token is fresh. Without it, git uses the host's own configuration (SSH keys, credential helpers). |
-| `log` | silent | A `Logger`. |
+Pass `workspaces: [provider]` to `createFramework`, `workspace: 'git'` to the Playbook and the inner `git` to [GitHub tools](source-github.md). For authenticated access pass `credentials: github.gitCredentials` to `gitWorkspace`. The optional `log` receives push information.
 
-The ticket's branch is `fyllo/<ticket short name>`, e.g. `fyllo/bugfix-null-pointer-on-login-7k2qpx`. The worker's commits use the identity `Fyllo <fyllo@localhost>`. Tell the worker how to install, run and test the project in the playbook's `instructions`.
+## Preparation and release
 
-`GitWorkspace` is a `WorkspaceProvider` with more methods, for host-side tools and tests: `checkoutPath(ticket)` (the checkout's directory), `branchName(ticket)`, `checkout(ticket)` and `push(ticket, { signal })` (see [Pushing](#pushing)).
+**`@fyllo-agent/workspace-git`** implements `SandboxedWorkspace`. Use `withSandbox(backend, git, { kind: 'git' })`. The host keeps a bare mirror per URL, temporary bundles and atomic `records/<shortName>.json` files. A checkout lives in `<name>/` in the Sandbox on `fyllo/<shortName>`. Its base defaults to the remote default branch. It continues a pushed Ticket branch if available. Branch bases have `origin/<base>`, tags retain their tag and commits need no extra ref.
 
-### What `prepare` does
+The host records acquisition intent before transferring a full Git bundle. The Workspace stages under `.fyllo/` with a matching acquisition ID in `.git/fyllo-checkout.json`. It verifies ownership before and after the move, and only marks a verified checkout ready. It never removes an unidentified directory. The handle supplies Git author and committer identity and disables interactive authentication and system Git configuration.
 
-For a ticket's first `prepare`:
+`push(ticket, { repository, sandbox, signal })` verifies ownership and sends a full branch bundle to the host. The mirror fetches it into `refs/fyllo/push/<shortName>` and pushes only the Ticket branch, fast-forward only. Full bundles cost memory proportional to repository history. Credentials come from `credentials(url)` for each fetch and push through host-side `GIT_ASKPASS`, never the checkout. Destroy removes the record, temporary files and private push refs, leaving mirrors in place. The backend owns the Sandbox contents.
 
-1. **The mirror.** A bare repository per URL under `<root>/mirrors/`, with the repository's branches and tags. Created when missing, then fetched (`git fetch --prune`). Credentials from `credentials(url)` reach git through `GIT_ASKPASS` for that one command; they are never written to a file, a configuration or a URL.
-2. **The base.** `base`, or the repository's default branch (asked from the remote). A base the repository lacks is a `PermanentError`: the ticket shows as blocked.
-3. **The checkout.** A clone of the mirror at `<root>/tickets/<short name>/repo` (local and hardlinked, so it is quick and small), on the branch `fyllo/<short name>`, from the base. If the repository already has that branch (it was pushed before, and the ticket is resumed), the checkout continues it. `origin` is the repository's URL, so `origin/main` and `git diff origin/main` work.
-4. **The home.** `<root>/tickets/<short name>/home`, the `HOME` of the ticket's commands, with a `.gitconfig` holding the commit identity.
+`repository` accepts a URL or `{ url, base? }`. For the example the handle has `id: 'git-<shortName>'` and `cwd: 'shop'`, so tools use `src/app.js`, not `shop/src/app.js`. Local files live under `./sandboxes/<shortName>/work/shop/`. Release with `keep` preserves the work.
 
-Everything is built in a temporary directory and renamed when complete, so a crash leaves no half-made checkout; the next `prepare` removes the leftovers and starts again. Later calls for the same ticket (every launch, after a restart, after `keep`) return the existing checkout with its changes and don't fetch.
+## Pushing
 
-The handle: `id` `git-<short name>`, `cwd` the checkout, `env` `{}`, and a `describe` for the worker's prompt that names the repository, the branch, the base and the tools.
+Resolve the name with `git.repositoryName(undefined)` for a single repository. `git.branchName(ticket)` gives the branch. `await git.checkout(ticket, repository)` returns the host record or `undefined`, not a filesystem probe. Call `await git.push(ticket, { repository, sandbox, signal })` with the Sandbox from the tool context. The result has `repository, url, branch, commit, created, upToDate`. Errors a Worker can act on are `GitPushError`:
 
-### What `release` does
-
-- `destroy` (outcomes `done`, `dropped`, `closed`): removes the checkout and its home. The mirror stays for the next ticket.
-- `keep` (`failed`, `stopped`): keeps the checkout, commits included, for a person to look at: `git -C <root>/tickets/<short name>/repo log`. Delete it yourself when done.
-
-### Pushing
-
-```ts
-const result = await git.push(ticket, { signal });
-// { url, branch: 'fyllo/<short name>', commit, created: boolean, upToDate: boolean }
-const made = await git.checkout(ticket);
-// { url, base, baseCommit, branch, startedFrom: 'base' | 'branch' } | undefined
-```
-
-`push` sends the ticket's own branch to the repository, host-side:
-
-1. In the mirror: a fetch of the branch from the checkout into `refs/fyllo/push/<short name>`.
-2. `git push origin refs/fyllo/push/<short name>:refs/heads/<branch>` from the mirror, with `credentials(url)`. No git command with credentials runs inside the checkout. **Fast-forward only**: it never overwrites commits a person pushed to the branch. On success the mirror's branch follows, so a resumed ticket continues from what was pushed.
-
-Only the ticket's branch is pushed: other branches and tags in the checkout stay there. It runs under the ticket's lock, so a `release` waits for it. Failures the worker can act on throw `GitPushError` with a `code`:
-
-| `code` | When |
+| Code | Meaning |
 |---|---|
 | `no_checkout` | The ticket has no checkout (never prepared, or destroyed). |
 | `nothing_to_push` | The branch has no commits beyond the base. |
@@ -89,12 +43,12 @@ Every worker on a playbook with `workspace: 'git'` gets these, next to its playb
 | Tool | Risk | Arguments | What it does |
 |---|---|---|---|
 | `workspace_read_file` | `read` | `path` | The file's text. |
-| `workspace_search` | `read` | `pattern`, `dir?`, `glob?`, `ignoreCase?` | `grep -rnIE` (GNU grep): an extended regular expression over the text files, `path:line:text`. Skips `.git` and `node_modules`. |
+| `workspace_search` | `read` | `pattern`, `dir?`, `glob?`, `ignoreCase?` | `grep -rnIE` (GNU grep): an extended regular expression over the text files, `path:line:text`. Skips `.git`, `.fyllo` and `node_modules`. |
 | `workspace_write_file` | `draft` | `path`, `content` | Creates or replaces a file; creates missing directories. |
 | `workspace_edit_file` | `draft` | `path`, `oldText`, `newText`, `all?` | Replaces `oldText`, which must occur exactly once (or every occurrence with `all: true`). The text is literal: no patterns, no `$&`. |
-| `workspace_exec` | `draft` | `command`, `timeoutSeconds?` | Runs `sh -c command` in the checkout. See below. |
+| `workspace_exec` | `draft` | `command`, `timeoutSeconds?`, `cwd?` | Runs `sh -c command` in the checkout. See below. |
 
-Paths are joined to the checkout's directory as given; nothing checks them. A missing file is a tool error with the system's message.
+Paths are relative to the handle's working directory. A missing file is a tool error with the system's message.
 
 ### `workspace_exec`
 
@@ -105,29 +59,15 @@ Paths are joined to the checkout's directory as given; nothing checks them. A mi
 
 ## Isolation
 
-A command runs **on the host, as the engine's user**. The clean environment keeps the engine's secrets out of its variables, but the command can still read any file that user can: `~/.ssh`, other tickets' checkouts, the engine's configuration, and the network the host can reach. SSH uses the user's keys whatever `HOME` says. So run the engine:
+With `localSandbox` a command runs **on the host, as the engine's user**. The clean environment keeps the engine's secrets out of its variables, but the command can still read any file that user can: `~/.ssh`, other tickets' checkouts, the engine's configuration, and the network the host can reach. SSH uses the user's keys whatever `HOME` says. So run the engine:
 
 - in tests (this package's own tests run this way), or
 - as a dedicated user, on a machine that holds nothing you'd mind the model reading or reaching.
 
 ## Constants
 
-`EXEC_DEFAULT_TIMEOUT_S` (120), `EXEC_MAX_TIMEOUT_S` (600), `EXEC_TAIL_CHARS` (3,000), `EXEC_OUTPUT_MAX` (200,000). Types: `GitWorkspaceOptions`, `GitWorkspace`, `GitRepository`, `GitCredentials`, `GitCheckoutInfo`, `GitPushResult`, `GitPushErrorCode`.
+`EXEC_DEFAULT_TIMEOUT_S` (120), `EXEC_MAX_TIMEOUT_S` (600), `EXEC_TAIL_CHARS` (3,000), `SANDBOX_OUTPUT_MAX` (200,000, from `@fyllo-agent/sandbox`). Types: `GitWorkspaceOptions`, `GitWorkspace`, `GitRepository`, `GitCredentials`, `GitCheckoutInfo`, `GitPushResult`, `GitPushErrorCode`.
 
-## Testing
+## Migration
 
-`gitWorkspace` works against a local bare repository, so your tests need no network:
-
-```ts
-import { execFileSync } from 'node:child_process';
-import { mkdtempSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { gitWorkspace } from '@fyllo-agent/workspace-git';
-
-const dir = mkdtempSync(join(tmpdir(), 'app-test-'));
-execFileSync('git', ['clone', '--bare', '--quiet', process.cwd(), join(dir, 'remote.git')]);   // or a small seeded repository
-const git = gitWorkspace({ root: join(dir, 'root'), repository: join(dir, 'remote.git') });
-```
-
-Run it in a scenario with a scripted model (see [Testing your application](../testing.md)); the tools work on real files. For tests that don't need git, `fakeWorkspace()` from `@fyllo-agent/testing` has in-memory files and the same names for its file tools.
+`gitWorkspace` no longer returns a provider. Wrap it as above. Release old `tickets/<shortName>/repo` workspaces before upgrading; there is no migration. `checkoutPath` is removed, `checkout` now takes a repository name and `push` needs that name and the Sandbox. Replace `EXEC_OUTPUT_MAX` with `SANDBOX_OUTPUT_MAX`.
