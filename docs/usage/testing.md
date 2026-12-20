@@ -183,3 +183,7 @@ test('a labelled issue becomes a pull request', async () => {
 - **What the model saw:** `model.requests[i].messages` holds the card, the Inputs and every tool result; `model.requests[i].system` the system prompt with the `# Workspace` section.
 - **Messages to people:** `gh.comments(repo, number)` shows them, each ending in the Source's hidden marker (`<!-- fyllo:message:<id> -->`).
 - **No Docker needed:** the worker's commands run on the test machine, in the checkout, with a clean environment.
+
+## Sandbox contracts
+
+With Vitest 5 or later, import `sandboxBackendContract` and `sandboxedWorkspaceContract` from `@fyllo-agent/sandbox/contract`. Pass a suite name and an async factory returning `{ backend }` or `{ backend, workspace }` respectively. Include `cleanup(): Promise<void>` to remove test resources after each test. See [Sandbox](reference/sandbox.md).

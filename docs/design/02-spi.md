@@ -12,6 +12,7 @@ This document defines the contracts between the framework and the application. I
 @fyllo-agent/source-github     GitHub issues: polling with a bot token; /testing: a fake GitHub
 @fyllo-agent/source-alertmanager  Alert webhook receiver
 @fyllo-agent/source-chat-*     Slack / Feishu / DingTalk adapters
+@fyllo-agent/sandbox           Sandbox composition, local backend and contract tests
 @fyllo-agent/workspace-git     a git checkout per ticket; commands run on the host
 @fyllo-agent/web-ui            a panel (optional; later, name not final)
 ```
@@ -608,3 +609,39 @@ export interface SandboxExecResult {
   totalChars: number;
 }
 ```
+
+
+| Who | Owns |
+|---|---|
+| Core | The `Sandbox` type, `WorkspaceHandle.sandbox`, and the Workspace lifecycle it already has. Nothing about Sandbox creation or cleanup. |
+| `@fyllo-agent/sandbox` | `SandboxBackend` and `SandboxedWorkspace` (types), `withSandbox`, `localSandbox`, `SANDBOX_OUTPUT_MAX`, and the contract tests (`@fyllo-agent/sandbox/contract`). |
+| A backend package (future `sandbox-docker`, …) | One `SandboxBackend`: creating, reconnecting and releasing a Sandbox per Ticket; `exec` and file operations inside it; cleaning up everything inside it on `destroy`. |
+| A Workspace package (`workspace-git`) | One `SandboxedWorkspace`: what goes into the Sandbox, its host-side records, recovery of its own contents, its tools. |
+| The application | Choosing a backend and a Workspace and combining them with `withSandbox(…, { kind })`. |
+
+
+
+```ts
+function withSandbox(backend, workspace, { kind }): WorkspaceProvider {
+  return {
+    kind,
+    ...(workspace.tools ? { tools: workspace.tools } : {}),
+    async prepare(ticket, signal) {
+      const sandbox = await backend.acquire(ticket, signal);
+      const handle = await workspace.prepare(ticket, { sandbox, signal });
+      return { ...handle, sandbox };
+    },
+    async release(ticket, mode) {
+      await workspace.release(ticket, mode);
+      await backend.release(ticket, mode);
+    },
+  };
+}
+```
+
+- **Order:** acquire before the inner `prepare`; the inner `release` before the backend's.
+- **Errors propagate unchanged.** A `PermanentError` parks the effect; anything else retries (dispatcher rules).
+- **A failed inner `prepare` after a successful `acquire`** leaves the Sandbox in place. The next `prepare` acquires it again, and the inner Workspace continues from its record and what it verifies.
+- **No state of its own.** `withSandbox` keeps nothing between calls.
+- **Concurrency:** the engine runs `prepare` and `release` effects for one Ticket on the same order key, one at a time. Backends and Workspaces must still be idempotent.
+

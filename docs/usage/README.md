@@ -50,3 +50,5 @@ In reading order. Guides without a link are planned.
 | [`@fyllo-agent/workspace-git`](reference/workspace-git.md) | `gitWorkspace`: a git checkout per ticket, cloned from a host-side mirror, with file, search and command tools, commands on the host |
 | [`@fyllo-agent/testing`](reference/testing.md) | `createHarness`, `fakeRuntime`, `scriptedModel`, `cliSource`, `echoPlaybook`, `memoryStore`, the store and model client contract suites |
 
+
+- [Sandbox composition and local execution](reference/sandbox.md)
