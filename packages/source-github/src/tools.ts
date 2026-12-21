@@ -19,13 +19,12 @@ import type { GhPull } from './types.js';
  * `@fyllo-agent/workspace-git` satisfies this interface.
  */
 export interface GitHubToolsWorkspace {
-  repositoryName(name: string | undefined): string; // throws an error named 'GitRepositoryError'
+  /** Throws for an unknown name, or an omitted one with several repositories. */
+  repositoryName(name: string | undefined): string;
   checkout(
     ticket: Pick<TicketInfo, 'shortName'>,
     repository: string,
-  ): Promise<
-    { url: string; base: string; branch: string; state: 'acquiring' | 'ready' | 'lost' } | undefined
-  >;
+  ): Promise<{ url: string; base: string; branch: string } | undefined>;
   push(
     ticket: Pick<TicketInfo, 'id' | 'shortName'>,
     options: { repository: string; sandbox: Sandbox; signal: AbortSignal },
@@ -63,15 +62,9 @@ export function githubTools(env: GitHubToolsEnv, options: GitHubToolsOptions): T
   ): Promise<
     { repo: string; branch: string; base: string; repository: string } | { problem: string }
   > {
-    let repository: string;
-    try {
-      repository = workspace.repositoryName(name);
-    } catch (e) {
-      if (e instanceof Error && e.name === 'GitRepositoryError') return { problem: e.message };
-      throw e;
-    }
+    const repository = workspace.repositoryName(name);
     const made = await workspace.checkout(ticket, repository);
-    if (made?.state !== 'ready') return { problem: 'This ticket has no git workspace checkout.' };
+    if (!made) return { problem: 'This ticket has no git workspace checkout.' };
     const mapped = repoOf?.(made.url);
     const repo = repoOf ? mapped && watchedRepo(env.repos, mapped) : env.repoOf(made.url);
     if (!repo) {
@@ -97,13 +90,11 @@ export function githubTools(env: GitHubToolsEnv, options: GitHubToolsOptions): T
     async invoke(args, ctx) {
       const t = await target(ctx.ticket, args.repository);
       if ('problem' in t) return error(`Not pushed. ${t.problem}`);
-      const sandbox = ctx.workspace?.sandbox;
-      if (!sandbox) return error('This ticket has no git workspace checkout.');
       let pushed: Awaited<ReturnType<GitHubToolsWorkspace['push']>>;
       try {
         pushed = await workspace.push(ctx.ticket, {
           repository: t.repository,
-          sandbox,
+          sandbox: ctx.workspace?.sandbox as Sandbox,
           signal: ctx.signal,
         });
       } catch (e) {

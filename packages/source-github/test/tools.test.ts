@@ -198,17 +198,15 @@ describe('github_open_pr', () => {
   });
 });
 
-test('GitHub as a code host: scoped names, no polling, identity lookup or implicit Sandbox', async () => {
+test('GitHub as a code host: scoped names, no polling or identity lookup', async () => {
   const { source, tools, gh, workspace } = setup({
     workspace: {
       repositoryName(name) {
-        if (!name)
-          throw Object.assign(new Error('choose app or lib'), { name: 'GitRepositoryError' });
+        if (!name) throw new Error('choose app or lib');
         return name;
       },
       async checkout(_, name) {
         return {
-          state: 'ready',
           url: `https://github.com/acme/${name}.git`,
           branch: BRANCH,
           base: 'main',
@@ -222,12 +220,8 @@ test('GitHub as a code host: scoped names, no polling, identity lookup or implic
     [push, {}],
     [open, { title: 'fix', body: '' }],
   ] as const) {
-    expect((await call(tool, args)).text).toContain('choose app or lib');
+    await expect(call(tool, args)).rejects.toThrow('choose app or lib');
   }
-  expect(await call(push, { repository: 'lib' }, toolContext())).toEqual({
-    isError: true,
-    text: 'This ticket has no git workspace checkout.',
-  });
   const [other] = source.tools({ workspace, repoOf: () => 'unwatched/repo' });
   expect((await call(other, { repository: 'lib' })).text).toContain(
     'not one this GitHub Source watches',

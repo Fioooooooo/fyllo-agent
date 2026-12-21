@@ -221,34 +221,6 @@ test('a Worker sees only its Playbook, kit and Workspace tools, in order', async
   ]);
 });
 
-test('relaunch checks the recorded Workspace kind for conflicts', async () => {
-  const ws = fakeWorkspace();
-  const playbooks = [fixer];
-  const { engine, cli, settle, store } = restartable({ playbooks, workspaces: [ws] });
-  const rt = fakeRuntime({
-    scripts: [[[{ tool: 'report', args: { state: 'ready', summary: 'check' } }]]],
-  });
-  const first = engine(rt);
-  await first.start();
-  await cli.say('!fix this');
-  await settle(first, rt);
-  await first.stop();
-  playbooks[0] = { ...fixer, workspace: undefined, tools: ws.tools?.map((t) => ({ ...t })) };
-  const next = fakeRuntime();
-  const second = engine(next);
-  await second.start();
-  await cli.say('continue');
-  await settle(second, next);
-  await second.stop();
-  expect(store.snapshot().tickets[0]?.effectFailures).toMatchObject([
-    {
-      kind: 'launch',
-      permanent: true,
-      error: expect.stringContaining("tools[0], workspace 'fake'"),
-    },
-  ]);
-});
-
 test('a tool gets the Sandbox from the prepared handle', async () => {
   const ws = fakeWorkspace({ files: { a: 'one' } });
   const sandbox: import('@fyllo-agent/core/spi').Sandbox = {

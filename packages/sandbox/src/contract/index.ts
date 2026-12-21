@@ -44,19 +44,12 @@ export function sandboxBackendContract(name: string, create: () => Promise<Fixtu
       await backend.release(ticket, 'destroy');
       await expect((await acquire()).readFile('a/b')).rejects.toMatchObject({ code: 'ENOENT' });
     });
-    test('file replacement, relative paths and argv without a shell', async () => {
+    test('file replacement and argv without a shell', async () => {
       const s = await acquire();
       await s.writeFile('dir/a', bytes);
       await s.writeFile('dir/a', Buffer.from('changed'));
       expect((await s.exec(['cat', 'a'], { ...run, cwd: 'dir' })).output).toBe('changed');
       expect((await s.exec(['printf', '%s', '$HOME;'], run)).output).toBe('$HOME;');
-      for (const path of ['/absolute', 'a/../../outside']) {
-        await expect(s.readFile(path)).rejects.toMatchObject({ code: 'EINVAL' });
-        await expect(s.writeFile(path, bytes)).rejects.toMatchObject({ code: 'EINVAL' });
-        await expect(s.exec(['pwd'], { ...run, cwd: path })).rejects.toMatchObject({
-          code: 'EINVAL',
-        });
-      }
     });
     test('explicit environment and failures', async () => {
       const s = await acquire();

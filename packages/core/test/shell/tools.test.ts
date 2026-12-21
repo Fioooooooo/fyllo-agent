@@ -98,15 +98,8 @@ describe('resolveTools', () => {
       playbooks: [echoPlaybook({ tools })],
       workspaces: [],
     });
-  test('reports missing names and both origins of a clash', () => {
+  test('reports a missing name', () => {
     expect(() => resolve(['missing'])).toThrow("playbook 'echo': tool 'missing' is not registered");
-    expect(() => resolve([tool, other])).toThrow(
-      "playbook 'echo': two different tools are named 'issue_lookup' (tools[0], tools[1])",
-    );
-    expect(() => resolve([{ ...tool, name: 'read' }])).toThrow("'read' (protocol, tools[0])");
-    expect(() => resolve([], [tool, other])).toThrow(
-      "createFramework: two different tools are named 'issue_lookup' in tools",
-    );
   });
   test('kit and workspace tools keep the first occurrence by identity', () => {
     const second = { ...tool, name: 'second' };
@@ -134,14 +127,12 @@ describe('resolveTools', () => {
       });
     expect(
       resolveKits([third])
-        .playbookTools.get('echo')
-        ?.tools.map((t) => t.definition.name),
+        .get('echo')
+        ?.map((t) => t.definition.name),
     ).toEqual([tool.name, 'second', 'third']);
-    expect(() => resolveKits([other])).toThrow('(tools[0], kits[1].tools[1])');
-    expect(() => resolveKits([{ ...third }])).toThrow("(kits[1].tools[1], workspace 'git')");
   });
   test('names are local to a Worker', () => {
-    const { playbookTools } = resolveTools({
+    const playbookTools = resolveTools({
       tools: [tool],
       workspaces: [],
       playbooks: [
@@ -149,8 +140,8 @@ describe('resolveTools', () => {
         echoPlaybook({ id: 'other', tools: [other] }),
       ],
     });
-    expect(playbookTools.get('echo')?.tools[0]?.definition).toBe(tool);
-    expect(playbookTools.get('other')?.tools[0]?.definition).toBe(other);
+    expect(playbookTools.get('echo')?.[0]?.definition).toBe(tool);
+    expect(playbookTools.get('other')?.[0]?.definition).toBe(other);
   });
   test("converts each input once, to draft-07 with the tool's library options", () => {
     const seen: unknown[] = [];
@@ -163,14 +154,12 @@ describe('resolveTools', () => {
     );
     const { tool } = lookupTool();
     const definition = { ...tool, input, jsonSchemaOptions: { errorMode: 'ignore' } };
-    const { playbookTools } = resolveTools({
+    const playbookTools = resolveTools({
       tools: [definition, definition, { ...definition, name: 'unused' }],
       playbooks: [echoPlaybook({ tools: [definition.name, definition] })],
       workspaces: [],
     });
-    expect(playbookTools.get('echo')?.tools.map((t) => t.inputSchema)).toEqual([
-      { type: 'object' },
-    ]);
+    expect(playbookTools.get('echo')?.map((t) => t.inputSchema)).toEqual([{ type: 'object' }]);
     expect(seen).toEqual(
       Array(2).fill({ target: 'draft-07', libraryOptions: { errorMode: 'ignore' } }),
     );

@@ -1,3 +1,4 @@
+import { createRequire } from 'node:module';
 import { type Risk, type ToolDefinition, toolInput, type WorkerKit } from '@fyllo-agent/core';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import {
@@ -27,7 +28,8 @@ export async function mcpServer(options: {
   instructions?: boolean;
 }): Promise<McpKit> {
   const { transport, risk, include } = options;
-  const client = new Client({ name: '@fyllo-agent/kit-mcp', version: '0.0.1-beta' });
+  const pkg = createRequire(import.meta.url)('../package.json');
+  const client = new Client({ name: pkg.name, version: pkg.version });
   // The SDK merges its default environment even with an explicit env. Node skips undefined entries.
   const connection =
     'url' in transport

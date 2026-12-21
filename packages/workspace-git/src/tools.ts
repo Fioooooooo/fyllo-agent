@@ -25,10 +25,7 @@ export function workspaceTools(git: {
     ctx: { sandbox: Sandbox; signal: AbortSignal },
     repository?: string,
   ): Promise<string>;
-  list(
-    ticket: ToolContext['ticket'],
-    ctx: { sandbox: Sandbox; signal: AbortSignal },
-  ): Promise<string>;
+  list(ticket: ToolContext['ticket']): Promise<string>;
 }): ToolDefinition[] {
   const fileIn = (ctx: ToolContext, path: string) => posix.join(handle(ctx).cwd ?? '.', path);
   const read = async (ctx: ToolContext, path: string) =>
@@ -207,14 +204,6 @@ export function workspaceTools(git: {
     },
   };
 
-  async function repositoryResult(result: Promise<string>): Promise<ToolResult> {
-    try {
-      return { text: await result };
-    } catch (error) {
-      return fail((error as Error).message);
-    }
-  }
-
   const acquire: ToolDefinition<{ repository?: string }> = {
     name: 'workspace_acquire',
     risk: 'read',
@@ -227,31 +216,25 @@ export function workspaceTools(git: {
       },
     }),
     async invoke({ repository }, ctx) {
-      return repositoryResult(
-        git.acquire(ctx.ticket, { sandbox: handle(ctx).sandbox, signal: ctx.signal }, repository),
-      );
+      return {
+        text: await git.acquire(
+          ctx.ticket,
+          { sandbox: handle(ctx).sandbox, signal: ctx.signal },
+          repository,
+        ),
+      };
     },
   };
   const list: ToolDefinition = {
     name: 'workspace_repositories',
     risk: 'read',
-    description: 'List allowed repositories, current checkouts and recorded losses.',
+    description: 'List allowed repositories and current checkouts.',
     input: objectInput({}),
     async invoke(_, ctx) {
-      return repositoryResult(
-        git.list(ctx.ticket, { sandbox: handle(ctx).sandbox, signal: ctx.signal }),
-      );
+      return { text: await git.list(ctx.ticket) };
     },
   };
-  return [readFileTool, search, writeFileTool, editFile, exec, acquire, list].map(
-    (tool: ToolDefinition) => ({
-      ...tool,
-      async invoke(args, ctx) {
-        if (!ctx.workspace?.sandbox) return fail('no git workspace is prepared for this ticket');
-        return tool.invoke(args, ctx);
-      },
-    }),
-  );
+  return [readFileTool, search, writeFileTool, editFile, exec, acquire, list] as ToolDefinition[];
 }
 
 function fail(text: string): ToolResult {

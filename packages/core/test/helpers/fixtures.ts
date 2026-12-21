@@ -197,7 +197,7 @@ export function bind(
     tools: [],
     playbooks: [playbook],
     workspaces: [],
-  }).playbookTools.get(playbook.id)?.tools[0];
+  }).get(playbook.id)?.[0];
   if (!prepared) throw new Error('not prepared');
   return bindTool(prepared, {
     ticketId: ticketInfo.id,

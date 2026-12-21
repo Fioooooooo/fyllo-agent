@@ -36,7 +36,7 @@ import { ackTool, handbackTool, reportTool, subscriptionTool } from './protocol.
 import { type ReadRequest, readTool, resolveSourceRead, type SourceReadScope } from './read.js';
 import { createRedactor, type Redactor, secretsFor } from './redact.js';
 import { candidateCard, routerSystem, routeTool } from './router.js';
-import { bindTool, launchTools, resolveTools, type ToolLedger } from './tools.js';
+import { bindTool, type PreparedTool, resolveTools, type ToolLedger } from './tools.js';
 
 export interface FrameworkOptions {
   store: Store;
@@ -407,7 +407,7 @@ export function createFramework(options: FrameworkOptions): Framework {
           const t = await submit({ type: 'ThreadUnfollowed', ticket: ticket.id, thread });
           return t.reply;
         }),
-        ...launchTools(hostTools, playbook, ticket.workspace?.kind).map((tool) =>
+        ...(hostTools.get(playbook.id) as PreparedTool[]).map((tool) =>
           bindTool(tool, {
             ticketId: ticket.id,
             ledger,

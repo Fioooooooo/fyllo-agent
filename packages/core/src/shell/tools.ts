@@ -4,7 +4,7 @@ import type { TicketId } from '../domain/common.js';
 import type { Playbook } from '../domain/playbook.js';
 import type { TicketInfo } from '../domain/ticket.js';
 import { TOOL_TEXT_INLINE_MAX } from '../domain/tool-call.js';
-import { errorMessage, PermanentError } from '../spi/errors.js';
+import { errorMessage } from '../spi/errors.js';
 import type { Logger } from '../spi/logger.js';
 import type { JsonSchema, ToolBinding, ToolResult } from '../spi/runtime.js';
 import type { SecretResolver } from '../spi/secrets.js';
@@ -15,127 +15,55 @@ import type { WorkspaceHandle, WorkspaceProvider } from '../spi/workspace.js';
 import type { Redactor } from './redact.js';
 
 /** A host tool checked at startup, with its input converted once. */
-interface PreparedTool {
+export interface PreparedTool {
   definition: ToolDefinition;
   inputSchema: JsonSchema;
 }
 
-export const PROTOCOL_TOOL_NAMES: readonly string[] = [
-  'report',
-  'ack',
-  'handback',
-  'read',
-  'follow_thread',
-  'unfollow_thread',
-];
-
-export interface ResolvedTools {
-  playbookTools: Map<string, { tools: PreparedTool[]; workspaceKind?: string }>;
-  workspaceTools: Map<string, PreparedTool[]>;
-}
-
-function assemble(
-  playbook: Playbook,
-  resolve: (entry: string | ToolDefinition) => PreparedTool,
-  workspaceTools: Map<string, PreparedTool[]>,
-  kind: string | undefined,
-  Failure: typeof Error | typeof PermanentError,
-) {
-  const origins = new Map(PROTOCOL_TOOL_NAMES.map((name) => [name, 'protocol']));
-  const tools = new Set<PreparedTool>();
-  function add(tool: PreparedTool, origin: string) {
-    if (tools.has(tool)) return;
-    const { name } = tool.definition;
-    const previous = origins.get(name);
-    if (previous)
-      throw new Failure(
-        `playbook '${playbook.id}': two different tools are named '${name}' (${previous}, ${origin})`,
-      );
-    tools.add(tool);
-    origins.set(name, origin);
-  }
-  playbook.tools?.forEach((entry, i) => {
-    add(resolve(entry), `tools[${i}]`);
-  });
-  for (const [i, kit] of (playbook.kits ?? []).entries()) {
-    for (const [j, tool] of (kit.tools ?? []).entries())
-      add(resolve(tool), `kits[${i}].tools[${j}]`);
-  }
-  if (kind !== undefined) {
-    for (const tool of workspaceTools.get(kind) ?? []) add(tool, `workspace '${kind}'`);
-  }
-  return [...tools];
-}
-
+/**
+ * Converts every tool's input once and lists each Playbook's tools: its `tools` (registry names
+ * or definitions), then its kits' tools, then its Workspace's tools. A repeated definition keeps
+ * its first place.
+ */
 export function resolveTools(options: {
   tools: readonly ToolDefinition[];
   playbooks: readonly Playbook[];
   workspaces: readonly WorkspaceProvider[];
-}): ResolvedTools {
+}): Map<string, PreparedTool[]> {
   const prepared = new Map<ToolDefinition, PreparedTool>();
   function prepare(definition: ToolDefinition): PreparedTool {
-    const cached = prepared.get(definition);
-    if (cached) return cached;
-    const inputSchema = definition.input['~standard'].jsonSchema.input({
-      target: 'draft-07',
-      libraryOptions: definition.jsonSchemaOptions,
-    }) as JsonSchema;
-    const tool = { definition, inputSchema };
-    prepared.set(definition, tool);
+    let tool = prepared.get(definition);
+    if (!tool) {
+      const inputSchema = definition.input['~standard'].jsonSchema.input({
+        target: 'draft-07',
+        libraryOptions: definition.jsonSchemaOptions,
+      }) as JsonSchema;
+      tool = { definition, inputSchema };
+      prepared.set(definition, tool);
+    }
     return tool;
   }
-  function index(definitions: readonly ToolDefinition[], origin: string) {
-    const result = new Map<string, PreparedTool>();
-    for (const definition of new Set(definitions)) {
-      const { name } = definition;
-      if (result.has(name))
-        throw new Error(`createFramework: two different tools are named '${name}' in ${origin}`);
-      result.set(name, prepare(definition));
-    }
-    return result;
-  }
-  const registry = index(options.tools, 'tools');
-  const workspaceTools = new Map<string, PreparedTool[]>();
-  for (const { kind, tools } of options.workspaces) {
-    workspaceTools.set(kind, [...index(tools ?? [], `workspace '${kind}'`).values()]);
-  }
-  const playbookTools: ResolvedTools['playbookTools'] = new Map();
+  // Every registered tool converts at startup, also one no Playbook names yet.
+  const registry = new Map(options.tools.map((tool) => [tool.name, prepare(tool).definition]));
+  const workspaces = new Map(options.workspaces.map((w) => [w.kind, w.tools ?? []]));
+  const byPlaybook = new Map<string, PreparedTool[]>();
   for (const playbook of options.playbooks) {
-    const tools = assemble(
-      playbook,
-      (entry) => {
-        if (typeof entry !== 'string') return prepare(entry);
-        const tool = registry.get(entry);
-        if (!tool)
-          throw new Error(
-            `playbook '${playbook.id}': tool '${entry}' is not registered in createFramework({ tools })`,
-          );
-        return tool;
-      },
-      workspaceTools,
-      playbook.workspace,
-      Error,
-    );
-    playbookTools.set(playbook.id, { tools, workspaceKind: playbook.workspace });
+    const definitions = new Set<ToolDefinition>();
+    for (const entry of playbook.tools ?? []) {
+      const definition = typeof entry === 'string' ? registry.get(entry) : entry;
+      if (!definition)
+        throw new Error(
+          `playbook '${playbook.id}': tool '${entry}' is not registered in createFramework({ tools })`,
+        );
+      definitions.add(definition);
+    }
+    for (const kit of playbook.kits ?? [])
+      for (const tool of kit.tools ?? []) definitions.add(tool);
+    if (playbook.workspace !== undefined)
+      for (const tool of workspaces.get(playbook.workspace) ?? []) definitions.add(tool);
+    byPlaybook.set(playbook.id, [...definitions].map(prepare));
   }
-  return { playbookTools, workspaceTools };
-}
-
-export function launchTools(resolved: ResolvedTools, playbook: Playbook, kind?: string) {
-  const current = resolved.playbookTools.get(playbook.id) as {
-    tools: PreparedTool[];
-    workspaceKind?: string;
-  };
-  if (current.workspaceKind === kind) return current.tools;
-  // Older Tickets keep their recorded Workspace. Only look up this Playbook's own tools.
-  const byName = new Map(current.tools.map((tool) => [tool.definition.name, tool]));
-  return assemble(
-    playbook,
-    (entry) => byName.get(typeof entry === 'string' ? entry : entry.name) as PreparedTool,
-    resolved.workspaceTools,
-    kind,
-    PermanentError,
-  );
+  return byPlaybook;
 }
 
 /** How an ended call is recorded; see `ToolCallEnded`. */
