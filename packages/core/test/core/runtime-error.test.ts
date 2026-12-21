@@ -6,6 +6,7 @@ import {
   at,
   emptyState,
   receiveCmd,
+  report,
   run,
   started,
   T0,
@@ -85,6 +86,16 @@ describe('RuntimeError', () => {
     const { state } = run(s0, [error(false, 'invalid API key')], env);
     expect(ticketOf(state)).toMatchObject({ status: 'ended', outcome: 'failed' });
     expect(ticketOf(state).assignments).toHaveLength(1);
+  });
+
+  test('an error in the turn that ended the ticket closes the session', () => {
+    const { state: s0, env } = running();
+    const evidence = [{ name: 'echo_text', kind: 'text' as const, value: 'hi' }];
+    const ended = run(s0, [report({ stage: 'echoed', evidence }), report({ stage: 'done' })], env);
+    const { state, last } = run(ended.state, [error(true)], env);
+    expect(ticketOf(state)).toMatchObject({ status: 'ended', outcome: 'done' });
+    expect(ticketOf(state).assignments).toMatchObject([{ status: 'ended', inTurn: false }]);
+    expect(last.effects.map((e) => e.kind)).toEqual(['close_session']);
   });
 
   test('an error without a running assignment is ignored', () => {
