@@ -11,7 +11,7 @@ import type { Effect } from './effects.js';
 export interface CoreConfig {
   gate: Gate;
   /** Pure secret scan before deriving titles, messages and recovery previews. */
-  scan?: (text: string) => { text: string; matches: number };
+  scan: (text: string) => { text: string; matches: number };
   /** Enabled playbooks by id. */
   playbooks: ReadonlyMap<string, Playbook>;
 }

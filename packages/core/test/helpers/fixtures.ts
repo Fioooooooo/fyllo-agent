@@ -96,7 +96,11 @@ export function testEnv(now: Date = T0, start = 0): Env {
 
 export function emptyState(playbooks: Playbook[] = [echoPlaybook()]): State {
   return {
-    config: { gate, playbooks: new Map(playbooks.map((p) => [p.id, p])) },
+    config: {
+      gate,
+      scan: (text) => ({ text, matches: 0 }),
+      playbooks: new Map(playbooks.map((p) => [p.id, p])),
+    },
     triggers: new Map(),
     threads: new Map(),
     tickets: new Map(),

@@ -68,7 +68,7 @@ export function recoveryNote(
   ticket: Ticket,
   cause: 'turn' | 'idle' | { error: string },
   interrupted: readonly ToolCallEntry[] = [],
-  scan: (text: string) => { text: string } = (text) => ({ text }),
+  scan: (text: string) => { text: string },
 ): string {
   const what =
     cause === 'turn'

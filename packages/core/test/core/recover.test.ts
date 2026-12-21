@@ -3,6 +3,9 @@ import { activityOf } from '../../src/core/activity.js';
 import type { Command } from '../../src/core/commands.js';
 import { recoveryNote } from '../../src/core/recover.js';
 import type { Ticket } from '../../src/domain/ticket.js';
+
+const plain = (text: string) => ({ text });
+
 import {
   at,
   echoPlaybook,
@@ -119,7 +122,7 @@ describe('recoveryNote', () => {
       text: 'lost',
       status: 'failed',
     });
-    expect(recoveryNote(ticket, 'turn')).toBe(
+    expect(recoveryNote(ticket, 'turn', [], plain)).toBe(
       [
         'The host restarted during your turn. This is a new session; your earlier conversation is gone.',
         'Check your workspace, git state and the external systems before repeating any outside action.',
@@ -136,7 +139,7 @@ describe('recoveryNote', () => {
   });
 
   test('before any report, and after a runtime error', () => {
-    const note = recoveryNote(ticketOf(running()), { error: 'model overloaded' });
+    const note = recoveryNote(ticketOf(running()), { error: 'model overloaded' }, [], plain);
     expect(note).toContain('Your previous session failed: model overloaded');
     expect(note).toContain('You have not reported yet. The ticket is in stage received.');
   });

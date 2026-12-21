@@ -147,33 +147,6 @@ describe('createFramework', () => {
     await framework.stop();
   });
 
-  test('turn end counts successful sends only, even inside send', async () => {
-    const { framework, src, rt, store, advance } = setup();
-    await framework.start();
-    await src.say('!echo hi');
-    await framework.settle();
-    await src.say('delivered');
-    await framework.settle();
-    let failed = false;
-    rt.runtime.send = async ({ key: session }) => {
-      if (failed) rt.emit({ type: 'turn.started', session });
-      rt.emit({ type: 'turn.ended', session });
-      if (!failed) {
-        failed = true;
-        throw new Error('offline');
-      }
-    };
-    await src.say('retry me');
-    await src.say('queued');
-    await framework.settle();
-    const consumed = () => store.snapshot().tickets[0]?.inputs.map((i) => i.consumed);
-    expect(consumed()).toEqual([true, false, false]);
-    advance(1000);
-    await framework.settle();
-    expect(consumed()).toEqual([true, true, true]);
-    await framework.stop();
-  });
-
   test('an idle worker with unread input relaunches without another trigger', async () => {
     const { framework, src, rt, advance } = setup({ inputConsumed: true });
     await framework.start();

@@ -192,8 +192,6 @@ export function createFramework(options: FrameworkOptions): Framework {
     await closeRouter();
   }
 
-  // Without input.consumed, only successful sends belong to the turn that ends.
-  const deliveries = new Map<string, { ids: string[]; ended: boolean }>();
   /** Aborts workspace preparation when the engine stops. */
   let stopping = new AbortController();
   const observers = options.observers ?? [];
@@ -305,10 +303,6 @@ export function createFramework(options: FrameworkOptions): Framework {
     message: AgentMessage,
     mode: 'steer' | 'queue',
   ) {
-    // A synchronous turn.ended may release this slot before send resolves.
-    const track = !runtime.capabilities.inputConsumed && !message.id.startsWith('card:');
-    const turn = deliveries.get(session.key) ?? { ids: [], ended: false };
-    if (track) deliveries.set(session.key, turn);
     const acquired = dispatcher?.hold(ticket);
     try {
       await runtime.send(session, message, mode);
@@ -316,11 +310,6 @@ export function createFramework(options: FrameworkOptions): Framework {
       // A failed steer must not release the current turn's slot.
       if (acquired) dispatcher?.release(ticket);
       throw error;
-    }
-    if (track) {
-      // A synchronous turn.ended can precede send resolving.
-      if (turn.ended) await submit({ type: 'InputConsumed', ticket, input: message.id });
-      else turn.ids.push(message.id);
     }
   }
 
@@ -440,8 +429,7 @@ export function createFramework(options: FrameworkOptions): Framework {
           redactor,
         ),
         context: async () => {
-          // A runtime can immediately start a queued turn, before TurnEnded commits or
-          // close_session reaches it. Never issue a request after the Ticket hit its limit.
+          // loopRuntime starts a queued turn at once, before TurnStarted can block it.
           if (playbook.limits) await tail;
           const current = await store.transaction((tx) => tx.tickets.get(ticket.id));
           const limit = current?.assignments.at(-1)?.limit;
@@ -720,13 +708,11 @@ export function createFramework(options: FrameworkOptions): Framework {
       case 'turn.ended': {
         inTurn.delete(event.session);
         dispatcher?.release(ticket);
-        const turn = deliveries.get(event.session);
-        if (turn) {
-          deliveries.delete(event.session);
-          turn.ended = true;
-          for (const input of turn.ids) submitEvent({ type: 'InputConsumed', ticket, input });
-        }
-        command = { type: 'TurnEnded', ticket, consumeDelivered: false };
+        command = {
+          type: 'TurnEnded',
+          ticket,
+          consumeDelivered: !runtime.capabilities.inputConsumed,
+        };
         if (event.lastText !== undefined) command.lastText = event.lastText;
         break;
       }
@@ -736,7 +722,6 @@ export function createFramework(options: FrameworkOptions): Framework {
         }
         break;
       case 'error':
-        deliveries.delete(event.session);
         inTurn.delete(event.session);
         dispatcher?.release(ticket);
         log.warn('runtime error', { session: event.session, message: event.message });
@@ -799,7 +784,6 @@ export function createFramework(options: FrameworkOptions): Framework {
         ...options.effects,
       });
       runtimeSubscription = runtime.onEvent(onRuntimeEvent);
-      deliveries.clear();
       await recoverTickets();
       for (const source of sources.values()) {
         await source.start({

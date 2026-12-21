@@ -30,7 +30,7 @@ export class TransitionBuilder {
     this.env = env;
   }
 
-  scan = (text: string) => this.state.config.scan?.(text) ?? { text, matches: 0 };
+  scan = (text: string) => this.state.config.scan(text);
 
   addTrigger(trigger: Trigger): void {
     this.triggers.push(trigger);
