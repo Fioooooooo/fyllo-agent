@@ -1,0 +1,15 @@
+{
+  "$schema": "https://unpkg.com/knip@6/schema.json",
+  "ignore": [".docs-check-*/**"],
+  "workspaces": {
+    ".": {
+      "entry": ["scripts/source-hooks.mjs"]
+    },
+    "packages/kit-mcp": {
+      "entry": ["test/fixture-server.js"]
+    },
+    "packages/testing": {
+      "ignoreDependencies": ["vitest"]
+    }
+  }
+}

@@ -30,4 +30,4 @@ Every agent that writes or changes tests in this repository follows these rules.
 
 ## Before you commit
 
-- `pnpm check` passes: typecheck, lint, the doc check and all tests.
+- `pnpm check` passes: lint, the `check:*` scripts (types, unused code, packages, docs) and all tests.

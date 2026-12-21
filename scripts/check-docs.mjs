@@ -127,6 +127,8 @@ try {
     join(project, 'tsconfig.json'),
     JSON.stringify({
       extends: '../tsconfig.check.json',
+      // Doc snippets import names to show them, not to use them.
+      compilerOptions: { noUnusedLocals: false, noUnusedParameters: false },
       include: ['**/*.ts'],
     }),
   );

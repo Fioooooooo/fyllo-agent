@@ -62,7 +62,7 @@ export function threadOfRef(
 }
 
 /** A read pointer within this Source. */
-export function pointer(source: string, repo: string, number: number, rest = ''): string {
+function pointer(source: string, repo: string, number: number, rest = ''): string {
   return `source/${source}/${repo}#${number}${rest}`;
 }
 

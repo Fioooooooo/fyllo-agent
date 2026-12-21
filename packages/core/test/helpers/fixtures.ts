@@ -78,7 +78,7 @@ export function echoPlaybook(overrides: Partial<Playbook> = {}): Playbook {
 
 // ── State helpers ─────────────────────────────────────────────────────────────
 
-export const gate = allowlistGate({
+const gate = allowlistGate({
   chat: { humans: ['alice'], bots: ['dependabot'], systems: 'inferred' },
 });
 

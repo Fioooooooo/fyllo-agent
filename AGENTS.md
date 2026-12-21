@@ -16,11 +16,12 @@ Read the guideline for your task before you start, and follow it. These rules co
 - **Real needs only.** Never invent scenarios, sample apps or "future users" to justify code.
 - **No unplanned defensive code.** No guard, fallback or `try`/`catch` without a named requirement.
 - **`@fyllo-agent/core` has no runtime dependencies** and imports no vendor SDK.
-- **Do only what the user asked.** Show design changes first, and wait for the user's OK. Commit and push only when the user asks.
+- **Do only what the user asked.** Show design changes first, and wait for the user's OK.
+- **One task, one branch, one pull request.** Never commit to `main`, and never merge: the user reviews and merges.
 - **Docs change with the code**, in the same change.
 
 ## Commands
 
-- `pnpm check`: typecheck, lint, doc check, tests. Run before committing.
+- `pnpm check`: lint, the `check:*` scripts (types, unused code, packages, docs), tests. Run before committing.
 - `pnpm test`: Vitest, runs from source without a build.
 - `pnpm format`: Biome formatting and safe fixes.

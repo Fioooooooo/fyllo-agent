@@ -130,7 +130,7 @@ function resolveModel(
 }
 
 /** Two system messages: the stable sections (cacheable), then this request's context. */
-export function instructions(
+function instructions(
   system: PromptSection[],
   context: PromptSection[],
   stableOptions?: ProviderOptions,

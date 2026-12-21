@@ -27,7 +27,7 @@ const READ_TEXT_MAX = 20_000;
 export const READ_ITEMS_LIMIT = 20;
 export const READ_ITEMS_MAX = 50;
 /** An item's text in a list page; the rest is behind its `read` pointer. */
-export const READ_ITEM_PREVIEW_CHARS = 300;
+const READ_ITEM_PREVIEW_CHARS = 300;
 /** Tool calls listed in `ticket/<id>`, the latest. */
 const TOOL_CALLS_SHOWN = 20;
 
