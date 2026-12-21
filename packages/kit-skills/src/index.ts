@@ -1,34 +1,7 @@
-import { readdir, readFile, realpath, stat } from 'node:fs/promises';
-import { isAbsolute, join, relative, sep } from 'node:path';
-import { type ToolResult, toolInput, type WorkerKit } from '@fyllo-agent/core';
-
-const fail = (text: string): ToolResult => ({ isError: true, text });
-
-async function list(root: string) {
-  const entries = await readdir(root, { recursive: true, withFileTypes: true });
-  return entries
-    .filter((entry) => entry.isFile())
-    .map((entry) => relative(root, join(entry.parentPath, entry.name)))
-    .filter((path) => !path.split(sep).some((part) => part.startsWith('.')))
-    .sort()
-    .slice(0, 1000);
-}
-
-async function document(root: string, path: string): Promise<ToolResult> {
-  if (isAbsolute(path) || path.split(sep).includes('..'))
-    return fail('Use a relative path without ..');
-  try {
-    const file = await realpath(join(root, path));
-    if (relative(root, file).split(sep)[0] === '..') return fail('Path outside collection');
-    if ((await stat(file)).isDirectory()) return { text: (await list(file)).join('\n') };
-    const bytes = await readFile(file);
-    return bytes.includes(0) ? fail('not a text document') : { text: bytes.toString() };
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT')
-      return fail(`No document '${path}'. Omit file to list files.`);
-    throw error;
-  }
-}
+import { readdir, realpath } from 'node:fs/promises';
+import { join } from 'node:path';
+import { toolInput, type WorkerKit } from '@fyllo-agent/core';
+import { readDocument } from '@fyllo-agent/kit-markdown';
 
 function metadata(text: string, file: string) {
   const lines = text.split(/\r?\n/);
@@ -55,7 +28,7 @@ function metadata(text: string, file: string) {
   }
   const name = fields.get('name');
   const description = fields.get('description');
-  if (!name || !description || description.length > 1024) throw invalid;
+  if (!name || !description) throw invalid;
   return { name, description };
 }
 
@@ -73,11 +46,7 @@ export async function agentSkills(options: {
     const root = await realpath(join(dir, entry.name));
     const file = join(root, 'SKILL.md');
     if (!(await readdir(root)).includes('SKILL.md')) continue;
-    const result = await document(root, 'SKILL.md');
-    if (result.isError) throw new Error(`${file}: ${result.text}`);
-    const { name, description } = metadata(result.text, file);
-    if (skills.has(name)) throw new Error(`${file}: duplicate skill '${name}'`);
-    if (name !== entry.name) throw new Error(`${file}: name '${name}' must match the directory`);
+    const { name, description } = metadata((await readDocument(root, 'SKILL.md')).text, file);
     skills.set(name, { root, description });
   }
   const names = only ?? [...skills.keys()];
@@ -103,13 +72,17 @@ export async function agentSkills(options: {
         }),
         async invoke({ name, file }) {
           if (!names.includes(name))
-            return fail(`Unknown skill '${name}'. Choose from: ${names.join(', ')}`);
+            return {
+              isError: true,
+              text: `Unknown skill '${name}'. Choose from: ${names.join(', ')}`,
+            };
           const { root } = skills.get(name) as { root: string };
-          if (file !== undefined) return document(root, file);
-          const result = await document(root, 'SKILL.md');
-          if (result.isError) return result;
-          const files = (await list(root)).filter((path) => path !== 'SKILL.md');
-          return { text: `${result.text}\n\nFiles in this skill:\n${files.join('\n')}` };
+          if (file !== undefined) return readDocument(root, file);
+          const skill = await readDocument(root, 'SKILL.md');
+          const files = (await readDocument(root, '.')).text
+            .split('\n')
+            .filter((path) => path !== 'SKILL.md');
+          return { text: `${skill.text}\n\nFiles in this skill:\n${files.join('\n')}` };
         },
       },
     ],

@@ -30,4 +30,4 @@ description: Diagnose a reported issue before choosing a repository.
 Read the issue and check the affected service.
 ```
 
-Only top-level `name` and `description` are read. Use plain or quoted values, `|` or `>` blocks. The name must equal the directory name and the description has at most 1,024 characters. Invalid metadata, duplicates and unknown `only` names fail setup. The prompt lists included skills. `skill_read({ name: 'triage' })` returns the instructions and file list. Pass `file` to read a file relative to that skill under the [document path rules](kit-markdown.md). The kit never runs scripts. A script must be reachable from the Worker's Sandbox to run there.
+Only top-level `name` and `description` are read. Use plain or quoted values, `|` or `>` blocks. Missing metadata and unknown `only` names fail setup. The prompt lists included skills. `skill_read({ name: 'triage' })` returns the instructions and file list. Pass `file` to read a file relative to that skill under the [document path rules](kit-markdown.md). The kit never runs scripts. A script must be reachable from the Worker's Sandbox to run there.

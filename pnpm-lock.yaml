@@ -212,6 +212,9 @@ importers:
       '@fyllo-agent/core':
         specifier: workspace:*
         version: link:../core
+      '@fyllo-agent/kit-markdown':
+        specifier: workspace:*
+        version: link:../kit-markdown
 
   packages/runtime-ai-sdk:
     dependencies:

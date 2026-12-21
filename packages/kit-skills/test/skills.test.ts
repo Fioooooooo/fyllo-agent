@@ -44,19 +44,11 @@ test('frontmatter, included skills and the configured tool name', async () => {
   await symlink(join(dir, 'b', 'SKILL.md'), join(dir, 'a', 'escape'));
   expect((await read('a')).text).toContain('Read notes.md\n\nFiles in this skill:\nnotes.md');
   expect(await read('a', 'notes.md')).toEqual({ text: 'notes' });
-  for (const file of ['escape', '../b/SKILL.md', dir])
+  for (const file of ['escape', '../b/SKILL.md'])
     expect((await read('a', file)).isError).toBe(true);
   expect((await read('b')).isError).toBe(true);
 });
-test.each(['mismatch', 'duplicate', 'long', 'malformed'])(
-  'names the offending file: %s',
-  async (reason) => {
-    if (reason === 'duplicate') await skill('a', 'first');
-    await skill(
-      'b',
-      reason === 'long' ? 'x'.repeat(1025) : reason === 'malformed' ? '"bad' : 'second',
-      ['duplicate', 'mismatch'].includes(reason) ? 'a' : 'b',
-    );
-    await expect(agentSkills({ dir })).rejects.toThrow('b/SKILL.md');
-  },
-);
+test('names the file with malformed metadata', async () => {
+  await skill('b', '"bad');
+  await expect(agentSkills({ dir })).rejects.toThrow('b/SKILL.md');
+});

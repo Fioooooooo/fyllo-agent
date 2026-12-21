@@ -46,56 +46,44 @@ export async function mcpServer(options: {
         });
   await client.connect(connection);
   const tools: ToolDefinition[] = [];
-  const names = new Set<string>();
-  try {
-    let cursor: string | undefined;
-    do {
-      const page = await client.listTools({ cursor });
-      for (const tool of page.tools) {
-        if (include && !include.includes(tool.name)) continue;
-        const name = `${options.name}_${tool.name}`.replace(/[^a-zA-Z0-9_-]/g, '_');
-        if (name.length > 64) throw new Error(`MCP tool name exceeds 64 characters: ${name}`);
-        if (names.has(name)) throw new Error(`Duplicate MCP tool name: ${name}`);
-        names.add(name);
-        tools.push({
-          name,
-          description: tool.description ?? '',
-          risk:
-            typeof risk === 'function'
-              ? risk(tool.name)
-              : Object.hasOwn(risk, tool.name)
-                ? (risk[tool.name] as Risk)
-                : 'irreversible',
-          input: toolInput<Record<string, unknown>>({
-            jsonSchema: tool.inputSchema,
-            validate(value) {
-              return value !== null && typeof value === 'object' && !Array.isArray(value)
-                ? { value: value as Record<string, unknown> }
-                : { issues: [{ message: 'Expected a JSON object' }] };
-            },
-          }),
-          async invoke(args, ctx) {
-            const result = (await client.callTool({ name: tool.name, arguments: args }, undefined, {
-              signal: ctx.signal,
-            })) as CallToolResult;
-            return {
-              text: result.content
-                .map((part) =>
-                  part.type === 'text' ? part.text : `[${part.type} content omitted]`,
-                )
-                .join('\n'),
-              isError: result.isError,
-              data: result.structuredContent,
-            };
+  let cursor: string | undefined;
+  do {
+    const page = await client.listTools({ cursor });
+    for (const tool of page.tools) {
+      if (include && !include.includes(tool.name)) continue;
+      tools.push({
+        name: `${options.name}_${tool.name}`.replace(/[^a-zA-Z0-9_-]/g, '_'),
+        description: tool.description ?? '',
+        risk:
+          typeof risk === 'function'
+            ? risk(tool.name)
+            : Object.hasOwn(risk, tool.name)
+              ? (risk[tool.name] as Risk)
+              : 'irreversible',
+        input: toolInput<Record<string, unknown>>({
+          jsonSchema: tool.inputSchema,
+          validate(value) {
+            return value !== null && typeof value === 'object' && !Array.isArray(value)
+              ? { value: value as Record<string, unknown> }
+              : { issues: [{ message: 'Expected a JSON object' }] };
           },
-        });
-      }
-      cursor = page.nextCursor;
-    } while (cursor);
-  } catch (error) {
-    await client.close();
-    throw error;
-  }
+        }),
+        async invoke(args, ctx) {
+          const result = (await client.callTool({ name: tool.name, arguments: args }, undefined, {
+            signal: ctx.signal,
+          })) as CallToolResult;
+          return {
+            text: result.content
+              .map((part) => (part.type === 'text' ? part.text : `[${part.type} content omitted]`))
+              .join('\n'),
+            isError: result.isError,
+            data: result.structuredContent,
+          };
+        },
+      });
+    }
+    cursor = page.nextCursor;
+  } while (cursor);
   return {
     tools,
     ...(options.instructions ? { instructions: client.getInstructions() } : {}),

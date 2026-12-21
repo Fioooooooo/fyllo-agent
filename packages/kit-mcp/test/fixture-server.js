@@ -7,7 +7,6 @@ const server = new Server(
   { capabilities: { tools: {} }, instructions: 'Read traces first.' },
 );
 const names = ['trace.query', 'erase'];
-if (process.argv.includes('collision')) names.push('trace_query');
 server.setRequestHandler(ListToolsRequestSchema, async () => ({
   tools: names.map((name) => ({
     name,

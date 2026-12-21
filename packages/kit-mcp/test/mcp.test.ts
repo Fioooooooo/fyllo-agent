@@ -43,10 +43,3 @@ test('default policy denies an unmapped tool despite readOnlyHint', async () => 
     { tool: 'shop_erase', risk: 'irreversible', outcome: 'denied' },
   ]);
 });
-
-test('rejects collisions after mapping and names over 64 characters', async () => {
-  await expect(
-    mcpServer({ ...options, transport: { ...transport, args: [...transport.args, 'collision'] } }),
-  ).rejects.toThrow('Duplicate MCP tool name: shop_trace_query');
-  await expect(mcpServer({ ...options, name: 'a'.repeat(64) })).rejects.toThrow('64 characters');
-});

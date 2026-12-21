@@ -5,7 +5,7 @@ import type { ToolContext, ToolDefinition } from '@fyllo-agent/core';
 import { expect, test } from 'vitest';
 import { markdownKnowledge } from '../src/index.js';
 
-test('index at assembly, fresh documents and confined paths at call time', async ({
+test('index at assembly, fresh documents and paths confined to the collection', async ({
   onTestFinished,
 }) => {
   const root = await mkdtemp(join(tmpdir(), 'fyllo-markdown-'));
@@ -13,9 +13,8 @@ test('index at assembly, fresh documents and confined paths at call time', async
   const dir = join(root, 'docs');
   await mkdir(join(dir, 'services'), { recursive: true });
   const options = { dir, name: 'shop' };
-  await expect(markdownKnowledge(options)).rejects.toThrow('write an index.md');
+  await expect(markdownKnowledge(options)).rejects.toThrow('ENOENT');
   await writeFile(join(dir, 'index.md'), 'Services');
-  await expect(markdownKnowledge({ ...options, maxIndexChars: 2 })).rejects.toThrow('exceeds');
   const kit = await markdownKnowledge(options);
   expect(kit.instructions).toContain(
     '## shop knowledge\nRead more with `shop_docs_read({ path })`',
@@ -34,8 +33,8 @@ test('index at assembly, fresh documents and confined paths at call time', async
   expect(await read(path)).toEqual({ text: 'first' });
   await writeFile(join(dir, path), 'second');
   expect(await read(path)).toEqual({ text: 'second' });
-  await writeFile(join(dir, 'binary'), Buffer.from([0]));
-  for (const name of ['binary', 'escape', dir, 'services/../index.md'])
+  for (const name of ['escape', join('..', 'private')])
     expect((await read(name)).isError).toBe(true);
-  expect((await read('missing')).text).toBe("No document 'missing'. Omit path to list documents.");
+  expect((await read('services/../index.md')).text).toBe('Services');
+  await expect(read('missing')).rejects.toThrow('ENOENT');
 });
