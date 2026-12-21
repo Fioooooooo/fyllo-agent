@@ -1,5 +1,5 @@
 import type { TicketId } from '../domain/common.js';
-import type { Disposition } from '../domain/events.js';
+import type { Disposition, DispositionRecord } from '../domain/events.js';
 import type { Admission } from '../domain/gate.js';
 import type { Playbook } from '../domain/playbook.js';
 import { shortNameFor } from '../domain/short-name.js';
@@ -344,10 +344,11 @@ export function routerCommand(
   b: TransitionBuilder,
   cmd: CommandOf<'RouterDecided' | 'RouterDelivered' | 'RouterFinished'>,
 ) {
-  const trigger = b.state.triggers.get(cmd.trigger);
-  const record = b.state.dispositions.get(cmd.trigger);
-  if (!trigger || !record) return;
-  const { id, at, routing, ...rest } = record;
+  // The router shell only submits for the Trigger on its current card.
+  const trigger = b.state.triggers.get(cmd.trigger) as Trigger;
+  const record = b.state.dispositions.get(cmd.trigger) as DispositionRecord;
+  const { id, at, routing: queued, ...rest } = record;
+  const routing = queued as NonNullable<typeof queued>;
   // A turn may finish without a call, or after it already committed a Decision.
   if (cmd.type === 'RouterFinished') {
     const ref = trigger.threads[0] as Trigger['threads'][number];
@@ -355,14 +356,9 @@ export function routerCommand(
     b.thread(ref).batch.shift();
     relay(b, ref);
   }
-  const admission = record.admission;
-  if (
-    !routing ||
-    record.decision ||
-    !admission ||
-    admission.strength === 'none' ||
-    b.state.threads.get(routing.thread)?.batch[0] !== id
-  ) {
+  // A queued Trigger passed the gate.
+  const admission = record.admission as Exclude<Admission, { strength: 'none' }>;
+  if (record.decision || b.state.threads.get(routing.thread)?.batch[0] !== id) {
     b.reply = { type: 'ignored', reason: 'not a pending candidate' };
     return;
   }
