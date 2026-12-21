@@ -35,14 +35,14 @@ function required(name: string): string {
 }
 ```
 
-Pass the runtime to `createFramework({ runtime: createRuntime(), … })`.
+Pass the runtime to `createFyllo({ runtime: createRuntime(), … })`.
 
 ## 3. Pick the model per role
 
-Set `roles.router.model` and `roles.worker.model` independently in `createFramework`. Each role defaults to the `model` given to `loopRuntime`. Each is a `ModelRef`: `{ provider, id, effort? }`, where `provider` is a key of `aiSdkClient({ providers })`.
+Set `roles.router.model` and `roles.worker.model` independently in `createFyllo`. Each role defaults to the `model` given to `loopRuntime`. Each is a `ModelRef`: `{ provider, id, effort? }`, where `provider` is a key of `aiSdkClient({ providers })`.
 
 ```ts
-createFramework({
+createFyllo({
   runtime: createRuntime(),
   roles: {
     router: { model: { provider: 'gateway', id: 'small-model' } },

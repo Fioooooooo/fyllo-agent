@@ -17,7 +17,7 @@ import { join } from 'node:path';
 import { createOpenAICompatible } from '@ai-sdk/openai-compatible';
 import {
   allowlistGate,
-  createFramework,
+  createFyllo,
   loopRuntime,
   type Ticket,
   ticketInfo,
@@ -127,7 +127,7 @@ test.skipIf(!configured)(
     );
     const store = memoryStore();
     const cli = cliSource();
-    const fyllo = createFramework({
+    const fyllo = createFyllo({
       store,
       runtime,
       sources: [cli],

@@ -39,13 +39,13 @@ pnpm add @fyllo-agent/core @fyllo-agent/runtime-ai-sdk ai @ai-sdk/openai-compati
 ## Assembly
 
 ```ts
-import { createFramework, loopRuntime } from '@fyllo-agent/core';
+import { createFyllo, loopRuntime } from '@fyllo-agent/core';
 import { aiSdkClient } from '@fyllo-agent/runtime-ai-sdk';
 import { createOpenAICompatible } from '@ai-sdk/openai-compatible';
 
 const gateway = createOpenAICompatible({ name: 'gateway', baseURL: '…', apiKey: process.env.GATEWAY_KEY });
 
-const fyllo = createFramework({
+const fyllo = createFyllo({
   store: sqliteStore({ path: 'fyllo.db' }),
   runtime: loopRuntime(aiSdkClient({ providers: { gateway } }), { /* … */ }),
   sources: [githubSource({ /* … */ }), alertmanagerSource({ /* … */ }), feishuSource({ /* … */ })],
@@ -467,13 +467,13 @@ interface ToolResult {
 }
 ```
 
-**Tool names** match `^[a-zA-Z0-9_-]{1,64}$` (enforced by model APIs). `createFramework` converts each definition once by identity and rejects distinct definitions sharing a name within the registry, a Workspace provider or one Worker (including protocol names). Repeating an object keeps its first position. Different Workers can use different tools with the same name. Lookups for a Ticket, including approvals and hook calls, use its Playbook's resolved tools, never the registry.
+**Tool names** match `^[a-zA-Z0-9_-]{1,64}$` (enforced by model APIs). `createFyllo` converts each definition once by identity and rejects distinct definitions sharing a name within the registry, a Workspace provider or one Worker (including protocol names). Repeating an object keeps its first position. Different Workers can use different tools with the same name. Lookups for a Ticket, including approvals and hook calls, use its Playbook's resolved tools, never the registry.
 
 Tool inputs use the [Standard Schema](https://standardschema.dev) interface, not a specific library. Core copies the interfaces in as types, so it keeps no runtime dependency, and applications use any library that implements them.
 
 **One schema serves the model and the guard.** A tool's `input` implements both `StandardSchemaV1` (validation) and `StandardJSONSchemaV1` (conversion to JSON Schema), both from `@standard-schema/spec` 1.1, whose authors invite copying the types. There is no separate hand-written JSON Schema field, so the description the model sees and the validation that runs can't drift apart. What the framework does with it:
 
-1. **At startup**, `createFramework` converts every tool's input once: `input['~standard'].jsonSchema.input({ target: 'draft-07', libraryOptions: jsonSchemaOptions })`. The *input* schema is the right one for the model: a field with a default is optional there, and a transform is described by what it accepts. `draft-07` is the target every implementing library supports and the dialect AI SDK's tool schemas use. A tool whose input lacks the converter, or whose conversion throws (a `Date` field, a check the library can't express), makes `createFramework` throw the library's error.
+1. **At startup**, `createFyllo` converts every tool's input once: `input['~standard'].jsonSchema.input({ target: 'draft-07', libraryOptions: jsonSchemaOptions })`. The *input* schema is the right one for the model: a field with a default is optional there, and a transform is described by what it accepts. `draft-07` is the target every implementing library supports and the dialect AI SDK's tool schemas use. A tool whose input lacks the converter, or whose conversion throws (a `Date` field, a check the library can't express), makes `createFyllo` throw the library's error.
 2. **The runtime sees a `ToolBinding`**: the tool's name, description, the converted JSON Schema, and an `invoke(args, { signal })` that runs the steps below; `signal` is the turn's abort signal and becomes `ToolContext.signal`. Rewriting a schema for one provider's dialect (`additionalProperties`, `$schema`, OpenAPI subsets) is the model client adapter's job, not core's.
 3. **On every call**, the runtime calls the guard first; it checks that the tool is available to this session (it comes from the Playbook, its kits or its Workspace). Then the binding awaits `input['~standard'].validate(args)`. On issues, the tool does not run; the model gets a tool error (`isError`) listing each issue's path and message, so it can correct itself. On success, the binding computes the risk from the validated value (`risk(value)`; a function that throws or returns no risk level means `irreversible`) and applies the playbook's `ActionPolicy` ([03](03-playbooks.md#actions-and-approvals)): `deny` is a tool error with the reason. The policy applies after validation, not in the guard, because a tool's risk depends on its validated arguments. Then `invoke` gets the validated value, and its result is capped and redacted ([04](04-engine.md#context-management), [05](05-safety.md#credentials)).
 4. **What is stored is the raw JSON arguments**, not the validated value (which may hold Dates or class instances): the guard's view, the ticket ledger, and an Approval's stored call ([03](03-playbooks.md#actions-and-approvals)), which is validated again just before the framework executes it.

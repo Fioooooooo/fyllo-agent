@@ -23,7 +23,7 @@ A Trigger always lands in its Threads first. If a live Ticket subscribes to a Th
 
 ## Concepts
 
-The concepts come in two levels. An application builds the first: each is an SPI interface or a definition it hands to `createFramework`. Fyllo creates and keeps the second while it runs; an application sees them but never implements them.
+The concepts come in two levels. An application builds the first: each is an SPI interface or a definition it hands to `createFyllo`. Fyllo creates and keeps the second while it runs; an application sees them but never implements them.
 
 ### What an application builds
 

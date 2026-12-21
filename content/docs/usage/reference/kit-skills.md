@@ -1,6 +1,6 @@
 # @fyllo-agent/kit-skills
 
-Install `@fyllo-agent/kit-skills` alongside `@fyllo-agent/core`. Await setup before `createFramework` and put the result in [`Playbook.kits`](../writing-a-playbook.md#kits).
+Install `@fyllo-agent/kit-skills` alongside `@fyllo-agent/core`. Await setup before `createFyllo` and put the result in [`Playbook.kits`](../writing-a-playbook.md#kits).
 
 ```ts
 import { agentSkills } from '@fyllo-agent/kit-skills';

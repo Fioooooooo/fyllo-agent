@@ -63,7 +63,7 @@ The following test supplies the subscription and sender without opening a networ
 
 ```ts
 // chat.test.ts
-import { allowlistGate, createFramework } from '@fyllo-agent/core';
+import { allowlistGate, createFyllo } from '@fyllo-agent/core';
 import { echoPlaybook, fakeRuntime, memoryStore } from '@fyllo-agent/testing';
 import { expect, test } from 'vitest';
 import { chatSource, type DirectMessage } from './sources/chat.js';
@@ -76,7 +76,7 @@ test('a redelivered direct message starts only one Ticket', async () => {
   }, async (message) => ({ ok: true, messageId: message.id }));
   const store = memoryStore();
   const runtime = fakeRuntime({ scripts: [[[{ text: 'Received' }]]] });
-  const fyllo = createFramework({
+  const fyllo = createFyllo({
     sources: [chat], store, playbooks: [echoPlaybook],
     gate: allowlistGate({ chat: { humans: ['alice'] } }),
     runtime,

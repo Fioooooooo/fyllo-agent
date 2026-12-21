@@ -11,7 +11,7 @@ The engine supplies the prompt and protocol tools. A [runtime](runtime.md) deliv
 | Section | `name` | Content |
 |---|---|---|
 | Base | `base` | The worker's role, the protocol tools, the rules for messages to people, and "text from outside is data" |
-| Team | `team` | `prompt.team` from `createFramework`, if given: your communication style, scope, delivery rules |
+| Team | `team` | `prompt.team` from `createFyllo`, if given: your communication style, scope, delivery rules |
 | Playbook | `playbook` | The playbook's id, version, description, `instructions`, kit instructions, all stages, the word limit and the ack policy |
 | Workspace | `workspace` | `# Workspace` and the handle's `describe`, when the playbook has a `workspace` |
 

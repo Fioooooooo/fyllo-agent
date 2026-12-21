@@ -13,7 +13,7 @@ Test helpers for Fyllo applications: run your Sources, playbooks and Gate end to
 ```ts
 const h = await createHarness({
   playbooks: [myPlaybook],          // required
-  tools: [myTool],                  // optional: host tools, as in createFramework
+  tools: [myTool],                  // optional: host tools, as in createFyllo
   scripts: [[turn1, turn2]],        // optional: Router and Worker scripts in session-open order
   capabilities: { steer: false },   // optional: fake runtime capabilities
   allow: { humans: ['me'] },        // optional: CLI allowlist (default: 'me' is allowed)
@@ -29,7 +29,7 @@ const h = await createHarness({
 | `advance(ms)` | Move the manual clock forward. |
 | `crash()` | Simulate `kill -9` of the engine process: its store handle and its runtime die where they are, mid-turn or mid-send. Nothing is stopped or released. |
 | `restart({ scripts?, capabilities? })` | Start a new engine on the same store with a new fake runtime, as a restarted process would: the clock moves past the old engine's lease, the new engine takes it, recovers open tickets, and settles. `scripts` are the new runtime's scripts. |
-| `framework`, `runtime` | The current engine and its fake runtime. Both are replaced by `restart()`. |
+| `fyllo`, `runtime` | The current engine and its fake runtime. Both are replaced by `restart()`. |
 | `store`, `cli` | The database (`snapshot()` for assertions) and the CLI Source. Both survive `restart()`. |
 | `events` | Every `DomainEvent`, in order, across restarts. |
 | `stop()` | Stop the engine. |
@@ -193,7 +193,7 @@ const ws = fakeWorkspace({
   describe: 'A checkout of the app.',            // or (ticket) => string; default names the short name
   failPrepare: (ticket, attempt) => (attempt === 1 ? new PermanentError('no disk') : undefined),   // optional
 });
-const fyllo = createFramework({ /* … */ playbooks: [fixer], workspaces: [ws] });
+const fyllo = createFyllo({ /* … */ playbooks: [fixer], workspaces: [ws] });
 // … run the scenario …
 ws.calls;            // [{ op: 'prepare', ticket }, { op: 'prepare', ticket }, { op: 'release', ticket, mode: 'destroy' }]
 ws.files(ticketId);  // { 'src/app.ts': '…' }, or undefined once destroyed (or never prepared)

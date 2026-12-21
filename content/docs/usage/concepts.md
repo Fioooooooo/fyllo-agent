@@ -2,7 +2,7 @@
 
 Fyllo's concepts come in two levels:
 
-1. **What you build.** Your application provides these parts and hands them to `createFramework`. Each part is an interface you implement or a definition you write, and Fyllo's packages provide ready-made ones.
+1. **What you build.** Your application provides these parts and hands them to `createFyllo`. Each part is an interface you implement or a definition you write, and Fyllo's packages provide ready-made ones.
 2. **What Fyllo creates.** The engine creates and keeps these records while it runs. You read them in tests, logs and queries, but you never implement them.
 
 > **Status:** approvals are not available yet. A tool call that the action policy sends to `approve` is refused.
@@ -20,7 +20,7 @@ Fyllo's concepts come in two levels:
 | **AgentRuntime** | Runs the agent sessions on a model. Implements `AgentRuntime`; usually `loopRuntime` on a `ModelClient`. | `loopRuntime` (`@fyllo-agent/core`) with `aiSdkClient` (`@fyllo-agent/runtime-ai-sdk`) | [Choosing a model](choosing-a-model.md) |
 | **Store** | Where Fyllo keeps its state. Implements `Store`. | `sqliteStore` (`@fyllo-agent/store-sqlite`); `memoryStore` in tests (`@fyllo-agent/testing`) | [`@fyllo-agent/store-sqlite` reference](reference/store-sqlite.md) |
 
-Pass these parts to [`createFramework`](reference/core.md#createframeworkoptions). See [Connecting GitHub](connecting-github.md#2-install-and-configure) for the complete wiring. Registering a Tool does not grant it to a Worker: the Playbook must select it, include a kit that grants it, or name a Workspace that supplies it.
+Pass these parts to [`createFyllo`](reference/core.md#createfyllooptions). See [Connecting GitHub](connecting-github.md#2-install-and-configure) for the complete wiring. Registering a Tool does not grant it to a Worker: the Playbook must select it, include a kit that grants it, or name a Workspace that supplies it.
 
 ## What Fyllo creates
 

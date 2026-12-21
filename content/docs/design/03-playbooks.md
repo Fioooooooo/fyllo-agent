@@ -233,7 +233,7 @@ A `WorkerKit` is a plain value with optional Markdown `instructions` and optiona
 
 ## No validation at startup
 
-Fyllo doesn't check playbooks or workspaces at startup. Types describe their shape; the rules (stages that exist, a reachable terminal stage, unique tool names per Worker) are the application's to keep, and the usage guide lists them. One exception comes from building the tool lists: `createFramework` resolves each playbook's tools (registry names, inline definitions, kit tools, then workspace tools) and converts their inputs, so a name that isn't registered, or an input that can't convert, makes it throw. The framework validates what the model sends: tool arguments, reports and read requests.
+Fyllo doesn't check playbooks or workspaces at startup. Types describe their shape; the rules (stages that exist, a reachable terminal stage, unique tool names per Worker) are the application's to keep, and the usage guide lists them. One exception comes from building the tool lists: `createFyllo` resolves each playbook's tools (registry names, inline definitions, kit tools, then workspace tools) and converts their inputs, so a name that isn't registered, or an input that can't convert, makes it throw. The framework validates what the model sends: tool arguments, reports and read requests.
 
 ## Versioning
 

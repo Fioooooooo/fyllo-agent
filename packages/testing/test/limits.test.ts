@@ -1,4 +1,4 @@
-import { activityOf, allowlistGate, createFramework, loopRuntime } from '@fyllo-agent/core';
+import { activityOf, allowlistGate, createFyllo, loopRuntime } from '@fyllo-agent/core';
 import { expect, test, vi } from 'vitest';
 import { createHarness, fakeWorkspace, memoryStore, scriptedModel } from '../src/index.js';
 import { playbook, recordingSource, stubRuntime } from './helpers/framework-fixtures.js';
@@ -64,7 +64,7 @@ test('stallMs resets on runtime activity and never fires on an idle worker', asy
   const rt = stubRuntime();
   const src = recordingSource();
   const interrupt = vi.spyOn(rt.runtime, 'interrupt');
-  const framework = createFramework({
+  const fyllo = createFyllo({
     playbooks: [{ ...playbook, limits: { stallMs: 50 } }],
     store,
     runtime: rt.runtime,
@@ -72,9 +72,9 @@ test('stallMs resets on runtime activity and never fires on an idle worker', asy
     gate: allowlistGate({ cli: { humans: ['alice'] } }),
   });
   try {
-    await framework.start();
+    await fyllo.start();
     await src.say('!echo');
-    await framework.settle();
+    await fyllo.settle();
     const session = rt.sent[0]?.session as string;
     rt.emit({ session, type: 'turn.started' });
     rt.emit({ session, type: 'turn.ended' });
@@ -86,14 +86,14 @@ test('stallMs resets on runtime activity and never fires on an idle worker', asy
     await vi.advanceTimersByTimeAsync(40);
     expect(interrupt).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(10);
-    await framework.settle();
+    await fyllo.settle();
     expect(interrupt).toHaveBeenCalledWith({ key: session });
     expect(store.snapshot().tickets[0]?.assignments[0]).toMatchObject({
       limit: 'stallMs',
       endReason: 'limit_exceeded',
     });
   } finally {
-    await framework.stop();
+    await fyllo.stop();
     vi.useRealTimers();
   }
 });
@@ -122,7 +122,7 @@ test('a stall after a terminal report frees the slot without changing the outcom
   const rt = stubRuntime();
   const src = recordingSource();
   const workspace = fakeWorkspace();
-  const framework = createFramework({
+  const fyllo = createFyllo({
     playbooks: [{ ...playbook, workspace: workspace.kind, limits: { stallMs: 50 } }],
     workspaces: [workspace],
     scheduler: { slots: 1 },
@@ -132,10 +132,10 @@ test('a stall after a terminal report frees the slot without changing the outcom
     gate: allowlistGate({ cli: { humans: ['alice'] } }),
   });
   try {
-    await framework.start();
+    await fyllo.start();
     await src.say('!echo first');
     await src.say('!echo next', { threads: ['cli:next'] });
-    await framework.settle();
+    await fyllo.settle();
     const session = rt.sent[0]?.session as string;
     rt.emit({ session, type: 'turn.started' });
     await rt.sessions
@@ -146,10 +146,10 @@ test('a stall after a terminal report frees the slot without changing the outcom
         stage: 'done',
         summary: 'done',
       });
-    await framework.settle();
+    await fyllo.settle();
     expect(rt.sent).toHaveLength(1);
     await vi.advanceTimersByTimeAsync(50);
-    await framework.settle();
+    await fyllo.settle();
     expect(rt.closed).toContain(session);
     expect(rt.sent[1]?.text).toContain('!echo next');
     await vi.advanceTimersByTimeAsync(1000);
@@ -158,7 +158,7 @@ test('a stall after a terminal report frees the slot without changing the outcom
       workspace: { released: { mode: 'destroy' } },
     });
   } finally {
-    await framework.stop();
+    await fyllo.stop();
     vi.useRealTimers();
   }
 });
@@ -176,22 +176,22 @@ test('an Input arriving after the final request starts cannot spend another turn
   const runtime = loopRuntime(model, { model: MODEL });
   const src = recordingSource();
   const store = memoryStore();
-  const framework = createFramework({
+  const fyllo = createFyllo({
     playbooks: [{ ...playbook, limits: { maxTurns: 1 } }],
     store,
     runtime,
     sources: [src.source],
     gate: allowlistGate({ cli: { humans: ['alice'] } }),
   });
-  await framework.start();
+  await fyllo.start();
   await src.say('!echo');
   await started.promise;
   await src.say('wait');
-  await framework.settle();
+  await fyllo.settle();
   finish.resolve();
   await runtime.idle();
-  await framework.settle();
+  await fyllo.settle();
   expect(model.requests).toHaveLength(1);
   expect(store.snapshot().tickets[0]?.assignments[0]?.limit).toBe('maxTurns');
-  await framework.stop();
+  await fyllo.stop();
 });

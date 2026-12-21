@@ -1,24 +1,24 @@
-// Tests for the createFramework shell (core), using the memory store and a stub runtime that
+// Tests for the createFyllo shell (core), using the memory store and a stub runtime that
 // records calls and plays no turns.
-import { allowlistGate, createFramework } from '@fyllo-agent/core';
+import { allowlistGate, createFyllo } from '@fyllo-agent/core';
 import type { SessionSpec, Source, SourceContext } from '@fyllo-agent/core/spi';
 import { describe, expect, test } from 'vitest';
 import { memoryStore } from '../src/memory-store.js';
 import { playbook, setup, stubRuntime } from './helpers/framework-fixtures.js';
 
-describe('createFramework', () => {
+describe('createFyllo', () => {
   test('receive is idempotent', async () => {
-    const { framework, src } = setup();
-    await framework.start();
+    const { fyllo, src } = setup();
+    await fyllo.start();
     expect(await src.say('hello', { id: 'cli:x' })).toBe('accepted');
     expect(await src.say('hello', { id: 'cli:x' })).toBe('duplicate');
   });
 
   test('accept launches the worker: session, start, then the card; the ack goes to the source', async () => {
-    const { framework, src, rt, store, events } = setup();
-    await framework.start();
+    const { fyllo, src, rt, store, events } = setup();
+    await fyllo.start();
     await src.say('!echo hi');
-    await framework.settle();
+    await fyllo.settle();
 
     const spec = rt.sessions.get('worker:id-1') as SessionSpec;
     expect(spec).toMatchObject({ role: 'worker' });
@@ -65,10 +65,10 @@ describe('createFramework', () => {
   });
 
   test('the report tool submits WorkerReported and answers the worker', async () => {
-    const { framework, src, rt, store } = setup();
-    await framework.start();
+    const { fyllo, src, rt, store } = setup();
+    await fyllo.start();
     await src.say('!echo hi');
-    await framework.settle();
+    await fyllo.settle();
     const report = (rt.sessions.get('worker:id-1') as SessionSpec).tools[0];
 
     expect((await report?.invoke({ state: 'nope' }))?.text).toMatch(
@@ -80,28 +80,28 @@ describe('createFramework', () => {
     expect(
       (await report?.invoke({ state: 'ready', summary: 's', stage: 'done', message: 'hi' }))?.text,
     ).toBe('Report accepted. Stage: done. Ticket: ended.');
-    await framework.settle();
+    await fyllo.settle();
     expect(store.snapshot().tickets[0]).toMatchObject({ status: 'ended', outcome: 'done' });
     expect(src.sent.map((m) => m.text)).toEqual(['On it: !echo hi', 'hi']);
 
     // The session closes when the turn ends.
     expect(rt.closed).toEqual([]);
     rt.emit({ type: 'turn.ended', session: 'worker:id-1' });
-    await framework.settle();
+    await fyllo.settle();
     expect(rt.closed).toEqual(['worker:id-1']);
   });
 
   test('runtime events become commands; follow-ups are delivered to the worker', async () => {
-    const { framework, src, rt, store } = setup();
-    await framework.start();
+    const { fyllo, src, rt, store } = setup();
+    await fyllo.start();
     await src.say('!echo hi');
-    await framework.settle();
+    await fyllo.settle();
     rt.emit({ type: 'turn.ended', session: 'worker:id-1', lastText: 'waiting' });
-    await framework.settle();
+    await fyllo.settle();
     expect(store.snapshot().tickets[0]).toMatchObject({ lastTurnText: 'waiting' });
 
     await src.say('another thing');
-    await framework.settle();
+    await fyllo.settle();
     const input = store.snapshot().tickets[0]?.inputs[0];
     expect(rt.sent.at(-1)).toMatchObject({ session: 'worker:id-1', id: input?.id, mode: 'queue' });
     expect(JSON.parse(rt.sent.at(-1)?.text as string)).toMatchObject({
@@ -111,13 +111,13 @@ describe('createFramework', () => {
     // Without the inputConsumed capability, turn end consumes delivered inputs.
     rt.emit({ type: 'turn.started', session: 'worker:id-1' });
     rt.emit({ type: 'turn.ended', session: 'worker:id-1' });
-    await framework.settle();
+    await fyllo.settle();
     expect(store.snapshot().tickets[0]?.inputs[0]?.consumed).toBe(true);
   });
 
   test('a failed card retries on the same session before queued Inputs', async () => {
     let opened = 0;
-    const { framework, src, rt, store, advance } = setup({
+    const { fyllo, src, rt, store, advance } = setup({
       onOpen: async () => {
         opened++;
       },
@@ -129,14 +129,14 @@ describe('createFramework', () => {
       if (attempts.length === 1) throw new Error('offline');
       await send(session, msg, mode);
     };
-    await framework.start();
+    await fyllo.start();
     await src.say('!echo hi');
-    await framework.settle();
+    await fyllo.settle();
     await src.say('waiting');
-    await framework.settle();
+    await fyllo.settle();
     expect(rt.sent).toEqual([]);
     advance(1000);
-    await framework.settle();
+    await fyllo.settle();
     expect(opened).toBe(1);
     expect(attempts).toEqual([
       'card:id-2',
@@ -144,76 +144,76 @@ describe('createFramework', () => {
       store.snapshot().tickets[0]?.inputs[0]?.id,
     ]);
     expect(rt.sent).toHaveLength(2);
-    await framework.stop();
+    await fyllo.stop();
   });
 
   test('an idle worker with unread input relaunches without another trigger', async () => {
-    const { framework, src, rt, advance } = setup({ inputConsumed: true });
-    await framework.start();
+    const { fyllo, src, rt, advance } = setup({ inputConsumed: true });
+    await fyllo.start();
     await src.say('!echo hi');
-    await framework.settle();
+    await fyllo.settle();
     await src.say('unread');
-    await framework.settle();
+    await fyllo.settle();
     rt.emit({ type: 'turn.ended', session: 'worker:id-1' });
-    await framework.stop();
+    await fyllo.stop();
     const send = rt.runtime.send;
     let failedCard = '';
     rt.runtime.send = async (_, msg) => {
       failedCard = msg.text;
       throw new Error('offline');
     };
-    await framework.start();
-    await framework.settle();
+    await fyllo.start();
+    await fyllo.settle();
     expect(JSON.parse(failedCard).recovery).toContain('while you were waiting');
     rt.runtime.send = send;
     advance(1000);
-    await framework.settle();
+    await fyllo.settle();
     expect(rt.sent.slice(2)).toMatchObject([
       { text: failedCard },
       { text: expect.stringContaining('unread') },
     ]);
-    await framework.stop();
+    await fyllo.stop();
   });
 
   test('the router retries once after 120s, then records unavailable', async () => {
-    const { framework, src, store, rt, advance } = setup();
-    await framework.start();
+    const { fyllo, src, store, rt, advance } = setup();
+    await fyllo.start();
     await src.say('maybe echo');
     await src.say('#next', { threads: ['cli:next'] });
-    await framework.settle();
+    await fyllo.settle();
     expect(rt.sent).toHaveLength(1);
     const stale = rt.sessions.get('router:1')?.tools[0];
     advance(120_000);
-    await framework.settle();
+    await fyllo.settle();
     expect(rt.sent[1]?.id).toBe('candidate:cli:1:2');
     expect(
       await stale?.invoke({ decisions: [{ kind: 'ignore', triggerId: 'cli:1', reason: 'late' }] }),
     ).toMatchObject({ isError: true });
     advance(120_000);
-    await framework.settle();
-    expect((await framework.disposition('cli:1'))?.decision?.kind).toBe('unavailable');
+    await fyllo.settle();
+    expect((await fyllo.disposition('cli:1'))?.decision?.kind).toBe('unavailable');
     expect(rt.sent[2]?.id).toBe('candidate:cli:2:1');
     rt.emit({ type: 'turn.ended', session: rt.sent[2]?.session as string });
-    await framework.settle();
+    await fyllo.settle();
     expect(store.snapshot().effects).toEqual([]);
-    expect(await framework.decisions()).toHaveLength(2);
-    await framework.stop();
+    expect(await fyllo.decisions()).toHaveLength(2);
+    await fyllo.stop();
   });
 
   test('a failed send is parked; later messages to the same channel still go', async () => {
     let calls = 0;
-    const { framework, src, rt, store } = setup({
+    const { fyllo, src, rt, store } = setup({
       sendResult: () =>
         ++calls === 1
           ? { ok: false, retry: false, reason: 'too long' }
           : { ok: true, messageId: `m${calls}` },
     });
-    await framework.start();
+    await fyllo.start();
     await src.say('!echo hi');
-    await framework.settle();
+    await fyllo.settle();
     const report = (rt.sessions.get('worker:id-1') as SessionSpec).tools[0];
     await report?.invoke({ state: 'blocked', summary: 's', message: 'stuck' });
-    await framework.settle();
+    await fyllo.settle();
     expect(store.snapshot().effects.map((e) => [e.kind, e.dueAt, e.lastError])).toEqual([
       ['send_message', null, 'PermanentError: too long'],
     ]);
@@ -223,8 +223,8 @@ describe('createFramework', () => {
 
 describe('disposition log', () => {
   test('disposition, decisions (newest first) and trigger answer what happened', async () => {
-    const { framework, src, advance } = setup();
-    await framework.start();
+    const { fyllo, src, advance } = setup();
+    await fyllo.start();
     await src.say('!echo hi', { id: 'cli:started' });
     await src.say('hello?', { id: 'cli:owned' });
     advance(1000);
@@ -233,35 +233,33 @@ describe('disposition log', () => {
       threads: ['cli:other'],
       actor: { id: 'eve', kind: 'human' },
     });
-    await framework.settle();
-    expect(await framework.disposition('cli:started')).toMatchObject({
+    await fyllo.settle();
+    expect(await fyllo.disposition('cli:started')).toMatchObject({
       decision: { kind: 'accept', playbook: 'echo', ticket: 'id-1' },
     });
-    expect(await framework.disposition('cli:owned')).toMatchObject({
+    expect(await fyllo.disposition('cli:owned')).toMatchObject({
       deliveredTo: ['id-1'],
       ownedBy: 'id-1',
     });
-    expect(await framework.disposition('cli:gated')).toMatchObject({
+    expect(await fyllo.disposition('cli:gated')).toMatchObject({
       admission: { strength: 'none' },
       decision: { kind: 'ignore' },
     });
-    expect(await framework.disposition('cli:nope')).toBeUndefined();
+    expect(await fyllo.disposition('cli:nope')).toBeUndefined();
 
-    const all = await framework.decisions();
+    const all = await fyllo.decisions();
     expect(all.map((d) => [d.kind, d.triggers])).toEqual([
       ['ignore', ['cli:gated']],
       ['accept', ['cli:started']],
     ]);
-    expect((await framework.decisions({ playbook: 'echo' })).map((d) => d.ticket)).toEqual([
-      'id-1',
-    ]);
-    expect(await framework.trigger('cli:started')).toMatchObject({
+    expect((await fyllo.decisions({ playbook: 'echo' })).map((d) => d.ticket)).toEqual(['id-1']);
+    expect(await fyllo.trigger('cli:started')).toMatchObject({
       id: 'cli:started',
       source: 'cli',
       text: '!echo hi',
     });
-    expect(await framework.trigger('cli:nope')).toBeUndefined();
-    await framework.stop();
+    expect(await fyllo.trigger('cli:nope')).toBeUndefined();
+    await fyllo.stop();
   });
 });
 
@@ -281,7 +279,7 @@ describe('source state', () => {
       },
     });
     const make = () =>
-      createFramework({
+      createFyllo({
         store,
         runtime: stubRuntime().runtime,
         sources: [source('a'), source('b')],

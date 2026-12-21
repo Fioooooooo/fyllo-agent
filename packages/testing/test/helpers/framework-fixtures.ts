@@ -1,10 +1,10 @@
-// Shared setup for tests of the createFramework shell: the memory store, a stub runtime that
+// Shared setup for tests of the createFyllo shell: the memory store, a stub runtime that
 // records calls and plays no turns, a recording Source, a manual clock and counter ids.
 import {
   allowlistGate,
-  createFramework,
+  createFyllo,
   type DomainEvent,
-  type FrameworkOptions,
+  type FylloOptions,
   type Playbook,
   type TriggerInput,
 } from '@fyllo-agent/core';
@@ -124,7 +124,7 @@ interface SetupOptions {
   inputConsumed?: boolean;
   /** Runs before the stub runtime opens a session; await something to hold the launch. */
   onOpen?: (spec: SessionSpec) => Promise<void>;
-  effects?: FrameworkOptions['effects'];
+  effects?: FylloOptions['effects'];
 }
 
 export function setup(opts: SetupOptions = {}) {
@@ -134,7 +134,7 @@ export function setup(opts: SetupOptions = {}) {
   const src = recordingSource(opts.sendResult);
   const events: DomainEvent[] = [];
   let n = 0;
-  const framework = createFramework({
+  const fyllo = createFyllo({
     store,
     runtime: rt.runtime,
     sources: [src.source],
@@ -156,5 +156,5 @@ export function setup(opts: SetupOptions = {}) {
   const advance = (ms: number) => {
     time += ms;
   };
-  return { store, rt, src, events, framework, advance };
+  return { store, rt, src, events, fyllo, advance };
 }

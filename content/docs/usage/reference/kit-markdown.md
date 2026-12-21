@@ -1,6 +1,6 @@
 # @fyllo-agent/kit-markdown
 
-Install `@fyllo-agent/kit-markdown` alongside `@fyllo-agent/core`. Await setup before `createFramework` and put the result in [`Playbook.kits`](../writing-a-playbook.md#kits).
+Install `@fyllo-agent/kit-markdown` alongside `@fyllo-agent/core`. Await setup before `createFyllo` and put the result in [`Playbook.kits`](../writing-a-playbook.md#kits).
 
 ```ts
 import { markdownKnowledge } from '@fyllo-agent/kit-markdown';

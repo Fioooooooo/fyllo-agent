@@ -1,9 +1,9 @@
-// The effect dispatcher inside createFramework (design 04, "Durability: the effect queue"):
+// The effect dispatcher inside createFyllo (design 04, "Durability: the effect queue"):
 // retries with backoff, Later, parking, failures on the ticket, health, concurrency, order.
 import {
   activityOf,
   allowlistGate,
-  createFramework,
+  createFyllo,
   type DomainEvent,
   Later,
   type Ticket,
@@ -51,10 +51,10 @@ describe('effect dispatcher', () => {
     ],
   ])('%s retries with exponential backoff', async (_name, fail, lastError) => {
     const send = failing(2, fail);
-    const { framework, src, store, advance } = setup({ sendResult: send.result });
-    await framework.start();
+    const { fyllo, src, store, advance } = setup({ sendResult: send.result });
+    await fyllo.start();
     await src.say('!echo hi'); // the ack is the only message
-    await framework.settle();
+    await fyllo.settle();
     expect(send.calls()).toBe(1);
     expect(store.snapshot().effects.find((e) => e.kind === 'send_message')).toMatchObject({
       attempts: 1,
@@ -63,13 +63,13 @@ describe('effect dispatcher', () => {
     });
 
     advance(999);
-    await framework.settle();
+    await fyllo.settle();
     expect(send.calls()).toBe(1);
     advance(1);
-    await framework.settle();
+    await fyllo.settle();
     expect(send.calls()).toBe(2); // second failure: next try after 2 s
     advance(2000);
-    await framework.settle();
+    await fyllo.settle();
     expect(send.calls()).toBe(3);
     expect(store.snapshot().effects.filter((e) => e.kind === 'send_message')).toEqual([]);
     // Two failures are not Attention yet.
@@ -78,13 +78,13 @@ describe('effect dispatcher', () => {
 
   test('3 failures in a row make it Attention on the ticket; success clears it', async () => {
     const send = failing(3, () => ({ ok: false, retry: true, reason: 'chat down' }));
-    const { framework, src, store, events, advance } = setup({ sendResult: send.result });
-    await framework.start();
+    const { fyllo, src, store, events, advance } = setup({ sendResult: send.result });
+    await fyllo.start();
     await src.say('!echo hi');
-    await framework.settle();
+    await fyllo.settle();
     for (const ms of [1000, 2000]) {
       advance(ms);
-      await framework.settle();
+      await fyllo.settle();
     }
     let ticket = store.snapshot().tickets[0] as Ticket;
     expect(ticket.effectFailures).toMatchObject([
@@ -94,7 +94,7 @@ describe('effect dispatcher', () => {
     expect(health(events)).toEqual([['effect:send_message', 'degraded']]);
 
     advance(4000);
-    await framework.settle();
+    await fyllo.settle();
     ticket = store.snapshot().tickets[0] as Ticket;
     expect(ticket.effectFailures[0]?.resolvedAt).toEqual(at(7000));
     expect(activityOf(ticket)).not.toBe('needs_person/blocked');
@@ -106,16 +106,16 @@ describe('effect dispatcher', () => {
 
   test('backoff is capped', async () => {
     const send = failing(100, () => ({ ok: false, retry: true, reason: 'down' }));
-    const { framework, src, store, advance } = setup({
+    const { fyllo, src, store, advance } = setup({
       sendResult: send.result,
       effects: { backoff: { baseMs: 1000, maxMs: 5000 } },
     });
-    await framework.start();
+    await fyllo.start();
     await src.say('!echo hi');
-    await framework.settle();
+    await fyllo.settle();
     for (const ms of [1000, 2000, 4000, 5000]) {
       advance(ms);
-      await framework.settle();
+      await fyllo.settle();
     }
     const row = store.snapshot().effects.find((e) => e.kind === 'send_message');
     expect(row?.attempts).toBe(5);
@@ -123,13 +123,13 @@ describe('effect dispatcher', () => {
   });
 
   test('a destination that is gone parks the message: Attention and health error', async () => {
-    const { framework, src, store, events } = setup({
+    const { fyllo, src, store, events } = setup({
       // Gone counts as permanent even when the Source says retry.
       sendResult: () => ({ ok: false, retry: true, gone: true, reason: 'channel deleted' }),
     });
-    await framework.start();
+    await fyllo.start();
     await src.say('!echo hi');
-    await framework.settle();
+    await fyllo.settle();
     const snap = store.snapshot();
     expect(snap.effects.filter((e) => e.kind === 'send_message')).toMatchObject([
       { dueAt: null, attempts: 1, lastError: 'PermanentError: channel deleted' },
@@ -145,47 +145,47 @@ describe('effect dispatcher', () => {
     const send = failing(1, () => {
       throw new Later('rate window', { retryAfterMs: 10_000 });
     });
-    const { framework, src, store, advance } = setup({ sendResult: send.result });
-    await framework.start();
+    const { fyllo, src, store, advance } = setup({ sendResult: send.result });
+    await fyllo.start();
     await src.say('!echo hi');
-    await framework.settle();
+    await fyllo.settle();
     expect(store.snapshot().effects.find((e) => e.kind === 'send_message')).toMatchObject({
       attempts: 0,
       dueAt: at(10_000),
     });
     advance(10_000);
-    await framework.settle();
+    await fyllo.settle();
     expect(send.calls()).toBe(2);
     expect(store.snapshot().tickets[0]?.effectFailures).toEqual([]);
   });
 
   test('effects run concurrently: a slow launch does not hold up another ticket', async () => {
     const held = deferred();
-    const { framework, src, rt } = setup({
+    const { fyllo, src, rt } = setup({
       onOpen: async (spec: SessionSpec) => {
         if (spec.key === 'worker:id-1') await held.promise;
       },
     });
-    await framework.start();
+    await fyllo.start();
     await src.say('!echo one', { threads: ['cli:a'], replyTo: [{ source: 'cli', target: 'a' }] });
     await src.say('!echo two', { threads: ['cli:b'], replyTo: [{ source: 'cli', target: 'b' }] });
     await expect.poll(() => rt.sessions.size).toBe(1); // the second ticket launched
     expect(src.sent.map((m) => m.to.target)).toEqual(expect.arrayContaining(['a', 'b']));
     expect([...rt.sessions.keys()]).toEqual(['worker:id-5']);
     held.resolve();
-    await framework.settle();
+    await fyllo.settle();
     expect(rt.sessions.has('worker:id-1')).toBe(true);
   });
 
   test('an Input that arrives during the launch reaches the worker after its card', async () => {
     const held = deferred();
-    const { framework, src, rt } = setup({ onOpen: () => held.promise });
-    await framework.start();
+    const { fyllo, src, rt } = setup({ onOpen: () => held.promise });
+    await fyllo.start();
     await src.say('!echo hi');
     await expect.poll(() => src.sent.length).toBe(1); // the ack; the launch is held
     await src.say('one more thing'); // owned by the ticket; queued for the pending assignment
     held.resolve();
-    await framework.settle();
+    await fyllo.settle();
     expect(rt.sent.map((m) => m.id)).toEqual(['card:id-2', expect.any(String)]);
     expect(JSON.parse(rt.sent[1]?.text as string).input.text).toBe('one more thing');
   });
@@ -196,7 +196,7 @@ describe('effect dispatcher', () => {
     });
     // A real clock here, so the dispatcher's own timer has to fire.
     const src = recordingSource(send.result);
-    const framework = createFramework({
+    const fyllo = createFyllo({
       store: memoryStore(),
       runtime: stubRuntime().runtime,
       sources: [src.source],
@@ -204,21 +204,21 @@ describe('effect dispatcher', () => {
       playbooks: [playbook],
       effects: { backoff: { baseMs: 30, maxMs: 30 } },
     });
-    await framework.start();
+    await fyllo.start();
     await src.say('!echo hi');
     await expect.poll(() => send.calls(), { timeout: 2000 }).toBe(2);
-    await framework.stop();
+    await fyllo.stop();
   });
 });
 
 describe('outbox', () => {
   test('a sent message is marked sent in the ledger with the id the Source gave it', async () => {
-    const { framework, src, store } = setup({
+    const { fyllo, src, store } = setup({
       sendResult: (m) => ({ ok: true, messageId: `src-${m.id}` }),
     });
-    await framework.start();
+    await fyllo.start();
     await src.say('!echo hi');
-    await framework.settle();
+    await fyllo.settle();
     expect(store.snapshot().tickets[0]?.messages).toMatchObject([
       { text: 'On it: !echo hi', status: 'sent', sourceMessageId: `src-${src.sent[0]?.id}` },
     ]);

@@ -11,7 +11,7 @@ const git = gitWorkspace({ root: './git', repository: 'https://github.com/acme/s
 const provider = withSandbox(localSandbox({ root: './sandboxes' }), git, { kind: 'git' });
 ```
 
-Pass `workspaces: [provider]` to `createFramework`, `workspace: 'git'` to the Playbook and the inner `git` to [GitHub tools](source-github.md). For authenticated access pass `credentials: github.gitCredentials` to `gitWorkspace`. The optional `log` receives push information.
+Pass `workspaces: [provider]` to `createFyllo`, `workspace: 'git'` to the Playbook and the inner `git` to [GitHub tools](source-github.md). For authenticated access pass `credentials: github.gitCredentials` to `gitWorkspace`. The optional `log` receives push information.
 
 ## On-demand checkouts
 

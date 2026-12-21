@@ -38,14 +38,14 @@ export const trackerIssueRead: ToolDefinition<z.output<typeof issueInput>> = {
 };
 ```
 
-Register the tool and select it in the Playbook. The following fragment shows the options to add to your existing `createFramework` call:
+Register the tool and select it in the Playbook. The following fragment shows the options to add to your existing `createFyllo` call:
 
 ```ts
-import { createFramework } from '@fyllo-agent/core';
+import { createFyllo } from '@fyllo-agent/core';
 import triage from './playbooks/triage.js';
 import { trackerIssueRead } from './tools/tracker.js';
 
-const fyllo = createFramework({
+const fyllo = createFyllo({
   /* store, runtime, sources, gate, */
   playbooks: [triage],
   tools: [trackerIssueRead],
@@ -75,7 +75,7 @@ export default definePlaybook({
 });
 ```
 
-Alternatively, put the definition directly in `Playbook.tools` without registering it. Workers get protocol tools first, then the playbook's tools, each kit's tools in order and finally Workspace tools. Registration alone grants nothing. `createFramework` throws for a name that is not registered. Give each tool of one Worker its own name: the model API refuses two tools with the same name. A kit can supply both instructions and tools: see [Kits](writing-a-playbook.md#kits).
+Alternatively, put the definition directly in `Playbook.tools` without registering it. Workers get protocol tools first, then the playbook's tools, each kit's tools in order and finally Workspace tools. Registration alone grants nothing. `createFyllo` throws for a name that is not registered. Give each tool of one Worker its own name: the model API refuses two tools with the same name. A kit can supply both instructions and tools: see [Kits](writing-a-playbook.md#kits).
 
 ## `ToolDefinition`
 
@@ -103,7 +103,7 @@ Type the definition with the schema's **output** type (`ToolDefinition<z.output<
 | Valibot 1.x | Wrap it: `input: toStandardJsonSchema(v.object({ … }))` from `@valibot/to-json-schema` 1.5+ |
 | No library | `toolInput({ jsonSchema, validate })` from `@fyllo-agent/core` (below) |
 
-**What the model sees.** At startup, `createFramework` converts each tool's input once: `input['~standard'].jsonSchema.input({ target: 'draft-07', libraryOptions: jsonSchemaOptions })`. It uses the *input* side, so the model sees what it may send:
+**What the model sees.** At startup, `createFyllo` converts each tool's input once: `input['~standard'].jsonSchema.input({ target: 'draft-07', libraryOptions: jsonSchemaOptions })`. It uses the *input* side, so the model sees what it may send:
 
 - A field with a default is optional (`withComments` above).
 - A transform is described by what it accepts. `z.string().transform((s) => new Date(s))` appears as a string; `invoke` gets the `Date`.
@@ -117,7 +117,7 @@ Type the definition with the schema's **output** type (`ToolDefinition<z.output<
 
 Validation still enforces all of it. Tell the model about such constraints in `description` ("`branch` must not be `main`"). For dates, accept an ISO string and transform it.
 
-**When conversion fails, the framework doesn't start.** `createFramework` throws the library's error, for example `Date cannot be represented in JSON Schema`. An `input` that isn't a Standard Schema with a JSON Schema converter, for example a Zod 3 schema, fails the same way.
+**When conversion fails, the framework doesn't start.** `createFyllo` throws the library's error, for example `Date cannot be represented in JSON Schema`. An `input` that isn't a Standard Schema with a JSON Schema converter, for example a Zod 3 schema, fails the same way.
 
 **Without a library**, write the JSON Schema (draft-07) and a validator yourself with `toolInput`:
 
@@ -205,9 +205,9 @@ Every host tool call is recorded, including calls that never ran:
 A tool that needs a credential gets it from `ctx.secrets` on the host, uses it, and returns only the result. Give the framework your secrets as a record of names and values. Every value is known (and redacted) from the start:
 
 ```ts
-import { createFramework } from '@fyllo-agent/core';
+import { createFyllo } from '@fyllo-agent/core';
 
-const fyllo = createFramework({
+const fyllo = createFyllo({
   /* store, runtime, sources, gate, playbooks, tools, */
   secrets: {
     TRACKER_TOKEN: process.env.TRACKER_TOKEN ?? '',
@@ -252,7 +252,7 @@ const git = gitWorkspace({
   credentials: async () => ({ username: 'x-access-token', password: await token() }),   // host-side only
 });
 const provider = withSandbox(localSandbox({ root: './sandboxes' }), git, { kind: 'git' });
-// createFramework({ …, workspaces: [provider] }); definePlaybook({ …, workspace: 'git' })
+// createFyllo({ …, workspaces: [provider] }); definePlaybook({ …, workspace: 'git' })
 ```
 
 Any host tool can use `ctx.workspace?.sandbox`. Pass paths relative to its root, including `ctx.workspace.cwd` when set. For example, inside `invoke`:
@@ -315,7 +315,7 @@ export const scratchWorkspace: WorkspaceProvider = {
 ```
 
 ```ts
-const fyllo = createFramework({
+const fyllo = createFyllo({
   /* store, runtime, sources, gate, tools, */
   playbooks: [notes],             // definePlaybook({ …, workspace: 'scratch' })
   workspaces: [scratchWorkspace],
@@ -393,7 +393,7 @@ Save `tools/tracker.ts`, `playbooks/triage.ts` and `tools/close.ts` from above. 
 
 ```ts
 // tools.test.ts
-import { allowlistGate, createFramework, loopRuntime } from '@fyllo-agent/core';
+import { allowlistGate, createFyllo, loopRuntime } from '@fyllo-agent/core';
 import { cliSource, memoryStore, scriptedModel } from '@fyllo-agent/testing';
 import { expect, test } from 'vitest';
 import triage from './playbooks/triage.js';
@@ -408,7 +408,7 @@ test('invalid arguments and denied calls never reach the tracker', async () => {
   ]);
   const runtime = loopRuntime(model, { model: { provider: 'test', id: 'm' } });
   const cli = cliSource();
-  const fyllo = createFramework({
+  const fyllo = createFyllo({
     store: memoryStore(),
     runtime,
     sources: [cli],

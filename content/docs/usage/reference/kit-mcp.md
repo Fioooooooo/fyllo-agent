@@ -37,7 +37,7 @@ export function mcpServer(options: {
 }): Promise<McpKit>;
 ```
 
-The MCP TypeScript SDK client uses stdio or Streamable HTTP. Stdio programs run on the host outside the Sandbox; trust them as application code. They receive only `PATH` and the specified variables. Also register sensitive environment and header values with `createFramework({ secrets })` for redaction.
+The MCP TypeScript SDK client uses stdio or Streamable HTTP. Stdio programs run on the host outside the Sandbox; trust them as application code. They receive only `PATH` and the specified variables. Also register sensitive environment and header values with `createFyllo({ secrets })` for redaction.
 
 The kit reads the tool list at startup. Filter and classify by original name. Worker names use the prefix and replace non-alphanumeric characters except `_` and `-` with `_`. Keep the mapped names unique and within 64 characters: the model API refuses others. Server risk hints do not grant permission. Include server instructions only when trusted.
 

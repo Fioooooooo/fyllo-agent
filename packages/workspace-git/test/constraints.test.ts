@@ -7,7 +7,7 @@ import { readdirSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import {
   allowlistGate,
-  createFramework,
+  createFyllo,
   loopRuntime,
   type Playbook,
   REDACTED,
@@ -112,7 +112,7 @@ describe('constraint: a workspace holds no secrets', () => {
       const runtime = loopRuntime(model, { model: { provider: 'test', id: 'm' } });
       const cli = cliSource();
       const store = memoryStore();
-      const fyllo = createFramework({
+      const fyllo = createFyllo({
         store,
         runtime,
         sources: [cli],

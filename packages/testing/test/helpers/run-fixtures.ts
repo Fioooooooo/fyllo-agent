@@ -3,8 +3,8 @@
 // harness with the echo worker (useHarness, echoTurn).
 import {
   allowlistGate,
-  createFramework,
-  type FrameworkOptions,
+  createFyllo,
+  type FylloOptions,
   loopRuntime,
   type Playbook,
   type Ticket,
@@ -54,10 +54,10 @@ interface RunLoopOptions {
   say: string;
   /** Wraps the CLI Source, e.g. to make it readable. */
   source?: (cli: CliSource) => Source;
-  options?: Partial<FrameworkOptions>;
+  options?: Partial<FylloOptions>;
 }
 
-/** One person's line through createFramework and the real loop, until the loop is idle. */
+/** One person's line through createFyllo and the real loop, until the loop is idle. */
 export async function runLoop(steps: ModelStep[], opts: RunLoopOptions) {
   const model = scriptedModel(steps);
   const runtime = loopRuntime(model, { model: MODEL });
@@ -65,7 +65,7 @@ export async function runLoop(steps: ModelStep[], opts: RunLoopOptions) {
   runtime.onEvent((e) => events.push(e));
   const store = memoryStore();
   const cli = cliSource();
-  const fyllo = createFramework({
+  const fyllo = createFyllo({
     store,
     runtime,
     sources: [opts.source?.(cli) ?? cli],
@@ -87,14 +87,12 @@ export async function runLoop(steps: ModelStep[], opts: RunLoopOptions) {
 }
 
 /** A framework on one store and CLI that can stop and start again, as in a deploy. */
-export function restartable(
-  options: Pick<FrameworkOptions, 'playbooks'> & Partial<FrameworkOptions>,
-) {
+export function restartable(options: Pick<FylloOptions, 'playbooks'> & Partial<FylloOptions>) {
   const store = memoryStore();
   const cli = cliSource();
   let ids = 0;
   const engine = (runtime: FakeRuntime) =>
-    createFramework({
+    createFyllo({
       store: store.connect(),
       runtime,
       sources: [cli],

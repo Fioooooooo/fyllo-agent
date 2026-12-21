@@ -4,7 +4,7 @@
 
 `decide` returns a `Transition`: `Changes`, effects, events and an optional `Reply`. `CoreConfig` supplies the Gate and Playbooks. Its optional pure `scan(text) → { text, matches }` redacts secrets before the engine cuts titles, outgoing messages and recovery summaries. The framework sets it automatically; a `send_message` payload can include the `redactions` count for logging at send time. `CommandType` and `EffectKind` name the command and effect variants.
 
-You don't call these to build an application: `createFramework` runs them. They are exported for store adapters, replay tools and tests.
+You don't call these to build an application: `createFyllo` runs them. They are exported for store adapters, replay tools and tests.
 
 ```ts
 import { decide, type State, type Command, type Env } from '@fyllo-agent/core';

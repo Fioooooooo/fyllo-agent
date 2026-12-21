@@ -4,7 +4,7 @@
 
 ## Rules
 
-- Await setup before calling `createFramework`. Changes to the index require rebuilding the kit.
+- Await setup before calling `createFyllo`. Changes to the index require rebuilding the kit.
 - The read tool resolves paths within the configured directory. Expose only documents the Worker may read.
 
 ## Design

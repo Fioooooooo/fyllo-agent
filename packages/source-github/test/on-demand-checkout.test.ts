@@ -3,7 +3,7 @@ import { rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
   allowlistGate,
-  createFramework,
+  createFyllo,
   loopRuntime,
   type Playbook,
   withSandbox,
@@ -86,7 +86,7 @@ test('acquire two repositories, fix one, push it and open its pull request', asy
   ]);
   const store = memoryStore();
   const runtime = loopRuntime(model, { model: { provider: 'test', id: 'test' } });
-  const engine = createFramework({
+  const engine = createFyllo({
     runtime,
     store: store.connect(),
     gate: allowlistGate({ chat: { humans: ['reporter'] } }),

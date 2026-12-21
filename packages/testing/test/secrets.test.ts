@@ -2,8 +2,8 @@
 // a message. The real loop with a scripted model; no tokens.
 import {
   allowlistGate,
-  createFramework,
-  type FrameworkOptions,
+  createFyllo,
+  type FylloOptions,
   type Playbook,
   REDACTED,
   type ToolDefinition,
@@ -59,7 +59,7 @@ const notesPublish: ToolDefinition<{ text: string }> = {
 async function run(
   steps: ModelStep[],
   say: string,
-  options: Partial<Pick<FrameworkOptions, 'secrets' | 'prompt'>> = {},
+  options: Partial<Pick<FylloOptions, 'secrets' | 'prompt'>> = {},
 ) {
   return runLoop(steps, {
     playbook: triage,
@@ -145,7 +145,7 @@ describe('constraint: a secret never reaches the model or a message', () => {
     const store = memoryStore();
     const rt = stubRuntime();
     const src = recordingSource();
-    const framework = createFramework({
+    const fyllo = createFyllo({
       store,
       runtime: rt.runtime,
       sources: [src.source],
@@ -158,9 +158,9 @@ describe('constraint: a secret never reaches the model or a message', () => {
       ],
       secrets: { key },
     });
-    await framework.start();
+    await fyllo.start();
     await src.say('!echo', { title });
-    await framework.settle();
+    await fyllo.settle();
     const [spec] = rt.sessions.values();
     assert.isDefined(spec);
     const post = () =>
@@ -171,9 +171,9 @@ describe('constraint: a secret never reaches the model or a message', () => {
       });
     await post();
     await post();
-    await framework.settle();
+    await fyllo.settle();
     rt.emit({ type: 'error', session: spec.key, message: 'e'.repeat(191) + key, transient: true });
-    await framework.stop();
+    await fyllo.stop();
     const [ticket] = store.snapshot().tickets;
     assert.isDefined(ticket);
     expect(store.snapshot().triggers[0]?.title).toBe(title);

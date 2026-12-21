@@ -42,7 +42,7 @@ export interface CommunicationPolicy {
  * Text and tools a Playbook gives its Workers (design 03, "Kits"). A plain value: Core reads it
  * when it builds a Worker's prompt and tool list. No lifecycle, no stored state. A helper that
  * needs I/O (reading files, connecting to a server) is awaited by the application before
- * `createFramework`, and the application closes what it opened.
+ * `createFyllo`, and the application closes what it opened.
  */
 export interface WorkerKit {
   /** Markdown added to the Worker's system prompt, after the Playbook's `instructions`. */
@@ -74,14 +74,14 @@ export interface Playbook {
   /** Natural language. Becomes part of the worker's system prompt. */
   instructions: string;
   /**
-   * Host tools by definition or by name in `createFramework({ tools })`. The
+   * Host tools by definition or by name in `createFyllo({ tools })`. The
    * protocol tools (`report`, `ack`, `handback`, `read`, `follow_thread`, `unfollow_thread`) are always there; don't list them.
    */
   tools?: (string | ToolDefinition)[];
   /** Text and tools composed into this Playbook's Workers, in order. */
   kits?: WorkerKit[];
   /**
-   * The `kind` of a workspace provider passed to `createFramework({ workspaces })`. The worker
+   * The `kind` of a workspace provider passed to `createFyllo({ workspaces })`. The worker
    * gets that workspace's tools besides `tools`, and its `describe` in the system prompt.
    */
   workspace?: string;

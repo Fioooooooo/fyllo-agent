@@ -53,7 +53,7 @@ export function resolveTools(options: {
       const definition = typeof entry === 'string' ? registry.get(entry) : entry;
       if (!definition)
         throw new Error(
-          `playbook '${playbook.id}': tool '${entry}' is not registered in createFramework({ tools })`,
+          `playbook '${playbook.id}': tool '${entry}' is not registered in createFyllo({ tools })`,
         );
       definitions.add(definition);
     }

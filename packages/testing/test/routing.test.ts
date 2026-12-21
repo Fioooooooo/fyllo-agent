@@ -77,10 +77,10 @@ test('route is restricted to the delivered card and its candidates; accept commi
   });
   expect(h.store.snapshot().tickets).toMatchObject([{ mandate: { matchedBy: 'router' } }]);
   expect(h.store.snapshot().threads[0]?.batch).toEqual([]);
-  expect(await h.framework.decisions()).toMatchObject([
+  expect(await h.fyllo.decisions()).toMatchObject([
     { by: 'router', kind: 'accept', reason: 'echo requested' },
   ]);
-  expect((await h.framework.disposition('cli:line-1'))?.routing).toBeUndefined();
+  expect((await h.fyllo.disposition('cli:line-1'))?.routing).toBeUndefined();
   expect(h.cli.sent).toHaveLength(1);
   await h.stop();
 });
@@ -101,7 +101,7 @@ test('a handback returns to the router with its reason and ticket summary', asyn
     thread: { recent: ['!echo one'] },
     tickets_on_thread: [{ id: 'id-1' }],
   });
-  expect(await h.framework.disposition('cli:line-2')).toMatchObject({
+  expect(await h.fyllo.disposition('cli:line-2')).toMatchObject({
     handedBackBy: ['id-1'],
     decision: { kind: 'ignore' },
   });
@@ -117,7 +117,7 @@ test.each([
     scripts: [[[route('cli:line-1')]]],
   });
   await h.say('maybe echo', { addressed: null });
-  expect(await h.framework.decisions()).toMatchObject([{ kind }]);
+  expect(await h.fyllo.decisions()).toMatchObject([{ kind }]);
   expect(h.store.snapshot().tickets).toEqual([]);
   await h.stop();
 });
@@ -135,13 +135,13 @@ test('same-thread cards wait, invalid turns and runtime failures finish as unava
   await h.settle();
   expect(h.runtime.sessions).toHaveLength(1);
   expect(h.runtime.sessions[0]?.turns).toHaveLength(2);
-  expect(await h.framework.decisions()).toMatchObject([
+  expect(await h.fyllo.decisions()).toMatchObject([
     { kind: 'unavailable' },
     { kind: 'unavailable' },
   ]);
   await h.say('maybe three');
   expect(h.runtime.sessions[0]?.closed).toBe(true);
-  expect((await h.framework.disposition('cli:line-3'))?.decision?.kind).toBe('ignore');
+  expect((await h.fyllo.disposition('cli:line-3'))?.decision?.kind).toBe('ignore');
   expect(h.store.snapshot().effects).toEqual([]);
   await h.stop();
 });
@@ -156,7 +156,7 @@ test('a crash after route committed does not replay the accept', async () => {
   h.crash();
   h.advance(120_000);
   await h.restart({ scripts: [[[]]] });
-  expect(await h.framework.decisions()).toHaveLength(1);
+  expect(await h.fyllo.decisions()).toHaveLength(1);
   expect(h.store.snapshot().tickets).toHaveLength(1);
   expect(h.store.snapshot().threads[0]?.batch).toEqual([]);
   await h.stop();
@@ -165,17 +165,17 @@ test('a crash after route committed does not replay the accept', async () => {
 test.each(['openSession', 'send'] as const)(
   'Router %s failures end the pending Decision',
   async (method) => {
-    const { src, rt, framework, store } = setup();
+    const { src, rt, fyllo, store } = setup();
     vi.spyOn(rt.runtime, method).mockRejectedValueOnce(new Error('offline'));
-    await framework.start();
+    await fyllo.start();
     await src.say('maybe');
-    await framework.settle();
-    expect((await framework.disposition('cli:1'))?.decision).toMatchObject({
+    await fyllo.settle();
+    expect((await fyllo.disposition('cli:1'))?.decision).toMatchObject({
       kind: 'unavailable',
       reason: 'router failed: offline',
     });
     expect(store.snapshot().effects).toEqual([]);
-    await framework.stop();
+    await fyllo.stop();
   },
 );
 
@@ -185,11 +185,11 @@ test('an undelivered answer survives restart and retries the original card', asy
     scripts: [[[{ until: new Promise(() => {}) }]]],
   });
   await h.cli.say('maybe');
-  await h.framework.settle();
+  await h.fyllo.settle();
   h.crash();
   h.advance(120_000);
   await h.restart({ scripts: [[[route('cli:line-1')]], [[]]] });
   expect(h.runtime.sessions[0]?.turns[0]?.messages[0]?.id).toBe('candidate:cli:line-1:2');
-  expect(await h.framework.decisions()).toMatchObject([{ kind: 'accept' }]);
+  expect(await h.fyllo.decisions()).toMatchObject([{ kind: 'accept' }]);
   await h.stop();
 });

@@ -99,5 +99,5 @@ What `loopRuntime` does in a turn:
 - Messages sent with `mode: 'steer'` during a turn join the conversation before the next request; `'queue'` messages start the next turn. `input.consumed` is emitted when a message joins the conversation. Sends are idempotent on the message id.
 - `usage` is emitted after every request. A turn that needs another request after `maxSteps` requests fails with a permanent `error`.
 - A `PermanentError` from the client fails the turn permanently; any other error, or `finish: 'error'`, fails it transiently. After a failure the session takes no more messages. Only a retry opens a fresh session. `interrupt()` aborts the current request and ends the turn with `turn.ended`.
-- The model is `SessionSpec.model` (from `roles.worker.model` in `createFramework`), else `options.model`. With neither, `openSession` throws `PermanentError`.
+- The model is `SessionSpec.model` (from `roles.worker.model` in `createFyllo`), else `options.model`. With neither, `openSession` throws `PermanentError`.
 - Conversations are kept in memory (`capabilities.resume` is `false`). After a restart, the framework starts a fresh session with a recovery note.

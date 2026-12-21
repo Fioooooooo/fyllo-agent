@@ -4,7 +4,7 @@
 import { createOpenAICompatible } from '@ai-sdk/openai-compatible';
 import {
   allowlistGate,
-  createFramework,
+  createFyllo,
   type LoopRuntime,
   loopRuntime,
   type Ticket,
@@ -23,7 +23,7 @@ function stack(baseURL: string, apiKey: string, model: string) {
   );
   const store = memoryStore();
   const cli = cliSource();
-  const fyllo = createFramework({
+  const fyllo = createFyllo({
     store,
     runtime,
     sources: [cli],

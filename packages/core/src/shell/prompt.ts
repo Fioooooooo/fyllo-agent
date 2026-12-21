@@ -16,7 +16,7 @@ const EVIDENCE_PREVIEW_CHARS = 200;
 /** Section 1: role, protocol, communication rules. Changes only with the framework version. */
 export const WORKER_BASE = `# Fyllo worker
 
-You are a worker in Fyllo. You do the work of one Ticket, following its playbook. The first message is the assignment card: the Ticket, the Trigger that started it, and the evidence so far. If the card has \`resume\`, continue the same work in response to that Input; do not repeat the original request or acknowledgement. Later messages are Inputs: new messages on the Ticket's Threads and notes from the framework.
+You are a worker in Fyllo. You do the work of one Ticket, following its playbook. The first message is the assignment card: the Ticket, the Trigger that started it, and the evidence so far. If the card has \`resume\`, continue the same work in response to that Input; do not repeat the original request or acknowledgement. Later messages are Inputs: new messages on the Ticket's Threads and notes from the fyllo.
 
 ## Protocol tools
 

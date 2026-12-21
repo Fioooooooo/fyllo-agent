@@ -14,7 +14,7 @@ The current SQLite deployment has one active engine per Store. A standby can tak
 
 - Attach a handler to `fyllo.lost` before `await fyllo.start()`. If the lease is lost, exit and have the process supervisor restart the application. The old Store handle cannot commit after takeover.
 - A standby waits in `start()` while another engine holds the lease. Calling `stop()` while it waits cancels the wait and rejects `start()`.
-- On normal shutdown call `await fyllo.stop()` before closing application-owned resources such as MCP connections and `await store.close()`. Stopping the engine does not end open Tickets. Neither `stop()` nor `settle()` guarantees every model turn has finished. See [engine lifecycle](reference/core.md#createframeworkoptions).
+- On normal shutdown call `await fyllo.stop()` before closing application-owned resources such as MCP connections and `await store.close()`. Stopping the engine does not end open Tickets. Neither `stop()` nor `settle()` guarantees every model turn has finished. See [engine lifecycle](reference/core.md#createfyllooptions).
 
 ## Diagnose an incident
 
@@ -25,4 +25,4 @@ The current SQLite deployment has one active engine per Store. A standby can tak
 | A Worker did not relaunch after a restart | Check the last Assignment's `limit` and [Worker limits](writing-a-playbook.md#worker-limits). An idle Worker waits for the next Input unless there is already unread work. A Worker interrupted mid-turn relaunches immediately. See [recovery](reference/core.md#recovery-on-start). |
 | A tool call was interrupted | Check the external system before repeating it. The ledger cannot tell whether the action took effect. A Git checkout comes back from the last push; see [Preparation and release](reference/workspace-git.md#preparation-and-release). |
 
-Pass a Logger and an [Observer](reference/core.md#observer) to `createFramework`. Monitor `health` events, in particular `error` for parked effects and `degraded` after repeated transient failures. Use [SQLite online backup](reference/store-sqlite.md) rather than copying a running database file.
+Pass a Logger and an [Observer](reference/core.md#observer) to `createFyllo`. Monitor `health` events, in particular `error` for parked effects and `degraded` after repeated transient failures. Use [SQLite online backup](reference/store-sqlite.md) rather than copying a running database file.

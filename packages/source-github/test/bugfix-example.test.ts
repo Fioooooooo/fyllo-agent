@@ -1,7 +1,7 @@
 // The example bug-fix playbook in content/docs/usage/connecting-github.md: it must be the tested file,
 // word for word, and it must behave as the guide says.
 import { readFileSync } from 'node:fs';
-import { allowlistGate, createFramework } from '@fyllo-agent/core';
+import { allowlistGate, createFyllo } from '@fyllo-agent/core';
 import { fakeRuntime, fakeWorkspace, memoryStore } from '@fyllo-agent/testing';
 import { expect, test } from 'vitest';
 import { githubSource } from '../src/github-source.js';
@@ -31,7 +31,7 @@ test('the example playbook on GitHub Triggers: labelled issues in observe mode, 
     pollIntervalMs: 3_600_000,
     agent: { mentions: ['@fyllo'] },
   });
-  const fyllo = createFramework({
+  const fyllo = createFyllo({
     store: memoryStore(),
     runtime: fakeRuntime(),
     sources: [github],

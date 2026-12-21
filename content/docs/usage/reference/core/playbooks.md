@@ -47,7 +47,7 @@ const gate = allowlistGate({
 
 Core exports `WorkerKit { instructions?: string; tools?: ToolDefinition[] }`. `Playbook.kits?: WorkerKit[]` adds tools after Playbook tools and before Workspace tools. Trimmed, nonempty kit instructions follow the Playbook instructions in order, separated by blank lines before Stages.
 
-`Playbook.tools?: (string | ToolDefinition)[]` accepts registry names or definitions. `createFramework` throws for a name that is not registered. The same object counts once. Give each tool of one Worker its own name, different from the protocol tools. Input schema conversion errors also throw (see [Tools](tools.md)).
+`Playbook.tools?: (string | ToolDefinition)[]` accepts registry names or definitions. `createFyllo` throws for a name that is not registered. The same object counts once. Give each tool of one Worker its own name, different from the protocol tools. Input schema conversion errors also throw (see [Tools](tools.md)).
 
 ### `definePlaybook(playbook)`
 

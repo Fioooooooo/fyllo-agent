@@ -1,7 +1,7 @@
 // Scripted scenarios run end to end (CLI Source → engine → fake runtime → CLI)
 // with no tokens.
 import { PassThrough } from 'node:stream';
-import { activityOf, allowlistGate, createFramework, type Ticket } from '@fyllo-agent/core';
+import { activityOf, allowlistGate, createFyllo, type Ticket } from '@fyllo-agent/core';
 import { describe, expect, test } from 'vitest';
 import { cliSource } from '../src/cli-source.js';
 import { fakeRuntime, type Turn, type TurnView } from '../src/fake-runtime.js';
@@ -67,17 +67,17 @@ describe('walking skeleton', () => {
       written += chunk;
     });
     const runtime = fakeRuntime({ scripts: [echoWorker] });
-    const framework = createFramework({
+    const fyllo = createFyllo({
       store: memoryStore(),
       runtime,
       sources: [cliSource({ input, output })],
       gate: allowlistGate({ cli: { humans: ['me'] } }),
       playbooks: [echoPlaybook],
     });
-    await framework.start();
+    await fyllo.start();
     input.write('!echo typed by hand\n');
     await expect.poll(() => written, { timeout: 2000 }).toBe('[agent #main] typed by hand\n');
-    await framework.stop();
+    await fyllo.stop();
   });
 });
 
@@ -165,7 +165,7 @@ describe('handback', () => {
       ['cli:line-2', 'echoed'],
     ]);
     expect(activityOf(tickets[0] as Ticket)).toBe('needs_person/review');
-    expect(await h.framework.disposition('cli:line-2')).toMatchObject({
+    expect(await h.fyllo.disposition('cli:line-2')).toMatchObject({
       deliveredTo: [tickets[0]?.id],
       handedBackBy: [tickets[0]?.id],
       decision: { kind: 'accept', ticket: tickets[1]?.id },

@@ -15,7 +15,7 @@ pnpm add @ai-sdk/openai-compatible          # or any other AI SDK provider packa
 
 ```ts
 import { createOpenAICompatible } from '@ai-sdk/openai-compatible';
-import { createFramework, loopRuntime } from '@fyllo-agent/core';
+import { createFyllo, loopRuntime } from '@fyllo-agent/core';
 import { aiSdkClient } from '@fyllo-agent/runtime-ai-sdk';
 
 const client = aiSdkClient({
@@ -28,7 +28,7 @@ const client = aiSdkClient({
   },
 });
 const runtime = loopRuntime(client, { model: { provider: 'gateway', id: 'some-model' } });
-const fyllo = createFramework({ runtime, /* store, sources, gate, playbooks */ });
+const fyllo = createFyllo({ runtime, /* store, sources, gate, playbooks */ });
 ```
 
 | Option | Default | Meaning |

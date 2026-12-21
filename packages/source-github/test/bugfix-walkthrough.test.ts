@@ -6,7 +6,7 @@ import { rmSync } from 'node:fs';
 import { join } from 'node:path';
 import {
   allowlistGate,
-  createFramework,
+  createFyllo,
   loopRuntime,
   type Ticket,
   withSandbox,
@@ -109,7 +109,7 @@ async function run(options: {
   );
   const runtime = loopRuntime(model, { model: { provider: 'test', id: 'm' } });
   const store = memoryStore();
-  const fyllo = createFramework({
+  const fyllo = createFyllo({
     store,
     runtime,
     sources: [github],

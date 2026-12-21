@@ -13,11 +13,11 @@ Requires Node.js 22.13 or later.
 `SqliteStoreOptions` configures the file, clock and busy timeout.
 
 ```ts
-import { createFramework } from '@fyllo-agent/core';
+import { createFyllo } from '@fyllo-agent/core';
 import { sqliteStore } from '@fyllo-agent/store-sqlite';
 
 const store = sqliteStore({ path: './data/fyllo.db' });
-const fyllo = createFramework({ store, /* runtime, sources, gate, playbooks */ });
+const fyllo = createFyllo({ store, /* runtime, sources, gate, playbooks */ });
 ```
 
 | Option | Default | Meaning |

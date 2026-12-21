@@ -10,7 +10,7 @@ Core has two entry points:
 
 | Import from | For | Exports |
 |---|---|---|
-| `@fyllo-agent/core` | Applications | `createFramework`, `loopRuntime`, `definePlaybook`, the Gate, tools, domain types, errors, `Observer`, `Logger`, the engine core |
+| `@fyllo-agent/core` | Applications | `createFyllo`, `loopRuntime`, `definePlaybook`, the Gate, tools, domain types, errors, `Observer`, `Logger`, the engine core |
 | `@fyllo-agent/core/spi` | Writing a Source, Store, AgentRuntime, ModelClient or WorkspaceProvider | Adapter interfaces, with their types and helpers: `textPage`, `itemPreview`, `READ_ITEMS_LIMIT`, `READ_ITEMS_MAX`, `renderSections`, `holdLease`, `checkFence`, `encodeDocument`, `decodeDocument` |
 
 Each name is exported from one entry only. An adapter often imports from both:
@@ -36,14 +36,14 @@ import type { WorkspaceHandle, WorkspaceProvider } from '@fyllo-agent/core/spi';
 | <a name="engine-core-advanced"></a><a name="what-receive-does"></a><a name="what-the-worker-commands-do"></a><a name="activityofticket-activity--null"></a>[Engine core](core/engine.md) | `decide`, commands and `activityOf` |
 | [Worker protocol](core/worker.md) | Prompt, assignment card, Inputs and protocol tools |
 
-## `createFramework(options)`
+## `createFyllo(options)`
 
-`createFramework(options: FrameworkOptions): Framework` assembles an engine from your parts. This example shows the available options; for a complete application see [Connecting GitHub](../connecting-github.md).
+`createFyllo(options: FylloOptions): Fyllo` assembles an engine from your parts. This example shows the available options; for a complete application see [Connecting GitHub](../connecting-github.md).
 
 ```ts
-import { allowlistGate, createFramework } from '@fyllo-agent/core';
+import { allowlistGate, createFyllo } from '@fyllo-agent/core';
 
-const fyllo = createFramework({
+const fyllo = createFyllo({
   store,                       // Store: sqliteStore() from @fyllo-agent/store-sqlite, or memoryStore() in tests
   runtime,                     // AgentRuntime: runs Router and Worker sessions
   sources: [chat],             // Source[]: ids must be unique

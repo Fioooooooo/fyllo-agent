@@ -38,12 +38,12 @@ test('follow feedback, end on a Source event and resume the same Ticket with a f
       ],
     ],
   });
-  const framework = engine(runtime);
+  const fyllo = engine(runtime);
   const say = async (line: string, overrides?: Partial<TriggerInput>) => {
     await cli.say(line, overrides);
-    await settle(framework, runtime);
+    await settle(fyllo, runtime);
   };
-  await framework.start();
+  await fyllo.start();
   try {
     await say('!triage the issue', { links: ['cli:review'] });
     const original = store.snapshot().tickets[0];
@@ -56,7 +56,7 @@ test('follow feedback, end on a Source event and resume the same Ticket with a f
 
     await say('#review also fails on Firefox', { addressed: null });
     expect(runtime.sessions[0]?.turns[1]?.messages[0]?.text).toContain('also fails on Firefox');
-    expect(await framework.disposition('cli:line-2')).toMatchObject({
+    expect(await fyllo.disposition('cli:line-2')).toMatchObject({
       deliveredTo: [id],
       admission: { strength: 'inferred' },
     });
@@ -94,7 +94,7 @@ test('follow feedback, end on a Source event and resume the same Ticket with a f
     expect(workspace.state(id)).toBeUndefined();
     expect(runtime.scriptErrors()).toEqual([]);
   } finally {
-    await framework.stop();
+    await fyllo.stop();
   }
 });
 
@@ -135,12 +135,12 @@ test('an open owner wins; with both ended, only the first eligible owner resumes
   assert.isDefined(first);
   assert.isDefined(second);
   await h.say('finish the second issue');
-  expect(await h.framework.disposition('cli:line-3')).toMatchObject({
+  expect(await h.fyllo.disposition('cli:line-3')).toMatchObject({
     deliveredTo: [second.id],
     ownedBy: second.id,
   });
   await h.say('please revisit');
-  expect(await h.framework.disposition('cli:line-4')).toMatchObject({
+  expect(await h.fyllo.disposition('cli:line-4')).toMatchObject({
     deliveredTo: [first.id],
     ownedBy: first.id,
   });

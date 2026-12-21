@@ -44,13 +44,13 @@ export default definePlaybook({
 Then pass the playbooks to the framework:
 
 ```ts
-import { createFramework } from '@fyllo-agent/core';
+import { createFyllo } from '@fyllo-agent/core';
 import echo from './playbooks/echo.js';
 
-const fyllo = createFramework({ /* store, runtime, sources, gate, */ playbooks: [echo] });
+const fyllo = createFyllo({ /* store, runtime, sources, gate, */ playbooks: [echo] });
 ```
 
-`definePlaybook` returns the object unchanged, typed as a `Playbook`. Apart from tool resolution in `createFramework`, Fyllo doesn't check playbooks: keep to the [rules](#rules). Fyllo ships no ready-made playbooks: a playbook is your team's policy. Start from an example instead, such as [the GitHub bug-fix playbook](connecting-github.md#example-a-bug-fix-playbook), and change it to fit.
+`definePlaybook` returns the object unchanged, typed as a `Playbook`. Apart from tool resolution in `createFyllo`, Fyllo doesn't check playbooks: keep to the [rules](#rules). Fyllo ships no ready-made playbooks: a playbook is your team's policy. Start from an example instead, such as [the GitHub bug-fix playbook](connecting-github.md#example-a-bug-fix-playbook), and change it to fit.
 
 ## Matching
 
@@ -150,7 +150,7 @@ Nothing checks these; a playbook that breaks one misbehaves at run time:
 
 ## Tools and actions
 
-`tools` accepts definitions and names registered in `createFramework({ tools })`, in order. A name that is not registered makes `createFramework` throw. `actions` says what the worker may do without asking, per risk level:
+`tools` accepts definitions and names registered in `createFyllo({ tools })`, in order. A name that is not registered makes `createFyllo` throw. `actions` says what the worker may do without asking, per risk level:
 
 ```ts
 definePlaybook({
@@ -164,7 +164,7 @@ The example grants access to both tool definitions but denies the irreversible c
 
 ## Workspace
 
-`workspace` names the kind of a workspace provider registered with `createFramework({ workspaces })`. Each Ticket gets its own Workspace. Use a unique provider kind: a missing provider fails during preparation, not at startup. The worker gets the provider's tools besides `tools`, and its description in the system prompt:
+`workspace` names the kind of a workspace provider registered with `createFyllo({ workspaces })`. Each Ticket gets its own Workspace. Use a unique provider kind: a missing provider fails during preparation, not at startup. The worker gets the provider's tools besides `tools`, and its description in the system prompt:
 
 ```ts
 definePlaybook({
@@ -196,7 +196,7 @@ A message is never posted twice: if the same text (after the `maxWords` cut, ign
 
 ## What the worker sees
 
-The worker's system prompt has the framework's base rules, your team section (`createFramework({ prompt: { team } })`), and then the playbook: its `description`, `instructions`, every stage with its next stages and required evidence, the word limit and the ack policy. Before every model request the framework adds the current stage, the stages allowed next with the evidence each still needs, who asked for the work and, when configured, the remaining turns.
+The worker's system prompt has the framework's base rules, your team section (`createFyllo({ prompt: { team } })`), and then the playbook: its `description`, `instructions`, every stage with its next stages and required evidence, the word limit and the ack policy. Before every model request the framework adds the current stage, the stages allowed next with the evidence each still needs, who asked for the work and, when configured, the remaining turns.
 
 Its tools are the protocol tools and the tools in `tools`, each with its name, `description` and input schema. Name the tools in `instructions` where the order of work matters ("read the issue with `tracker_issue_read` first").
 
@@ -218,4 +218,4 @@ const docs = await markdownKnowledge({ name: 'shop', dir: './knowledge/shop' });
 const playbooks = [{ ...bugfix, version: 2, kits: [docs] }];
 ```
 
-Create `knowledge/shop/index.md` first. Await kit setup before passing `playbooks` to `createFramework`. Workers see kit instructions after the Playbook instructions. The application closes any resources it opens after `fyllo.stop()`.
+Create `knowledge/shop/index.md` first. Await kit setup before passing `playbooks` to `createFyllo`. Workers see kit instructions after the Playbook instructions. The application closes any resources it opens after `fyllo.stop()`.

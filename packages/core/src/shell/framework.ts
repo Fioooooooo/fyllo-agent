@@ -38,7 +38,7 @@ import { createRedactor, type Redactor, secretsFor } from './redact.js';
 import { candidateCard, routerSystem, routeTool } from './router.js';
 import { bindTool, type PreparedTool, resolveTools, type ToolLedger } from './tools.js';
 
-export interface FrameworkOptions {
+export interface FylloOptions {
   store: Store;
   /** Limit concurrent Workers, from workspace preparation through turn end. Default: unlimited. */
   scheduler?: { slots: number };
@@ -48,7 +48,7 @@ export interface FrameworkOptions {
   playbooks: Playbook[];
   /**
    * Host tools a Playbook can name in `Playbook.tools`. Registering a tool gives it to no Worker.
-   * Checked in `createFramework`: duplicate names, and that every input converts to JSON Schema.
+   * Checked in `createFyllo`: duplicate names, and that every input converts to JSON Schema.
    */
   tools?: ToolDefinition[];
   /**
@@ -94,7 +94,7 @@ export interface FrameworkOptions {
   };
 }
 
-export interface Framework {
+export interface Fyllo {
   /**
    * Waits for the engine lease (a standby waits here while another engine is active), then
    * starts the Sources, subscribes to runtime events and runs pending effects.
@@ -136,7 +136,7 @@ export interface Framework {
  * effects run after commit, concurrently per `orderKey`, with retries and backoff; open
  * tickets recover on start.
  */
-export function createFramework(options: FrameworkOptions): Framework {
+export function createFyllo(options: FylloOptions): Fyllo {
   const hostTools = resolveTools({
     tools: options.tools ?? [],
     playbooks: options.playbooks,

@@ -1,9 +1,9 @@
 import {
   type AllowlistEntry,
   allowlistGate,
-  createFramework,
+  createFyllo,
   type DomainEvent,
-  type Framework,
+  type Fyllo,
   type Gate,
   type Playbook,
   type ToolDefinition,
@@ -14,7 +14,7 @@ import { type MemoryStore, memoryStore } from './memory-store.js';
 
 export interface HarnessOptions {
   playbooks: Playbook[];
-  /** Host tools for the playbooks' `tools` (see `createFramework`). */
+  /** Host tools for the playbooks' `tools` (see `createFyllo`). */
   tools?: ToolDefinition[];
   /** Scripted Router and Worker turns, in session-open order (see `fakeRuntime`). */
   scripts?: FakeRuntimeOptions['scripts'];
@@ -29,7 +29,7 @@ export interface HarnessOptions {
 
 export interface Harness {
   /** The running engine. Replaced by `restart()`. */
-  readonly framework: Framework;
+  readonly fyllo: Fyllo;
   /** The engine's fake runtime. Replaced by `restart()`. */
   readonly runtime: FakeRuntime;
   /** The database, for `snapshot()`. Engines use their own handles on it. */
@@ -75,7 +75,7 @@ export async function createHarness(options: HarnessOptions): Promise<Harness> {
   function engine(runtimeOptions: FakeRuntimeOptions) {
     const handle = store.connect();
     const runtime = fakeRuntime(runtimeOptions);
-    const framework = createFramework({
+    const fyllo = createFyllo({
       store: handle,
       runtime,
       sources: [cli],
@@ -87,15 +87,15 @@ export async function createHarness(options: HarnessOptions): Promise<Harness> {
       newId: () => `id-${++ids}`,
       lease: { ttlMs: LEASE_TTL_MS },
     });
-    return { handle, runtime, framework };
+    return { handle, runtime, fyllo };
   }
 
   let current = engine(options);
-  await current.framework.start();
+  await current.fyllo.start();
 
   async function settle(): Promise<void> {
     for (let rounds = 0; rounds < 10_000; rounds++) {
-      await current.framework.settle();
+      await current.fyllo.settle();
       if (!current.runtime.busy()) return;
       await current.runtime.settle();
     }
@@ -105,8 +105,8 @@ export async function createHarness(options: HarnessOptions): Promise<Harness> {
   }
 
   return {
-    get framework() {
-      return current.framework;
+    get fyllo() {
+      return current.fyllo;
     },
     get runtime() {
       return current.runtime;
@@ -130,9 +130,9 @@ export async function createHarness(options: HarnessOptions): Promise<Harness> {
     async restart(o = {}) {
       now += LEASE_TTL_MS + 1;
       current = engine(o);
-      await current.framework.start();
+      await current.fyllo.start();
       await settle();
     },
-    stop: () => current.framework.stop(),
+    stop: () => current.fyllo.stop(),
   };
 }

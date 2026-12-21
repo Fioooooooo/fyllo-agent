@@ -45,7 +45,7 @@ export interface ToolContext {
   signal: AbortSignal;
   log: Logger;
   /**
-   * The application's secrets (`createFramework({ secrets })`). Use a value inside the tool and
+   * The application's secrets (`createFyllo({ secrets })`). Use a value inside the tool and
    * never return it: the framework redacts every value resolved here from the result, but a
    * tool shouldn't rely on that.
    */

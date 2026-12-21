@@ -65,7 +65,7 @@ test('echo: request, reply, done', async () => {
 
 | Piece | What it does |
 |---|---|
-| `createHarness` | Starts a real engine (`createFramework`) with `memoryStore()`, `fakeRuntime()` and `cliSource()`, a manual clock and ids `id-1`, `id-2`, … The CLI person is `me`, an allowlisted human. |
+| `createHarness` | Starts a real engine (`createFyllo`) with `memoryStore()`, `fakeRuntime()` and `cliSource()`, a manual clock and ids `id-1`, `id-2`, … The CLI person is `me`, an allowlisted human. |
 | `h.say(text, overrides?)` | One CLI line → a `message` Trigger on thread `cli:main` (or `cli:<topic>` for `#topic text`), addressed to the agent. Waits until the engine and the fake runtime are quiet. Override any Trigger field, e.g. `{ addressed: null }` for an unaddressed message. |
 | Scripts | Each session plays one script: a list of turns. A turn is a list of steps (`{ tool, args }` or `{ text }`), or a function `(view) => Step[]` that sees the messages received (`view.messages`), the session spec and earlier turns. |
 | Tool calls | Go through the session's guard and the framework's real tool bindings, so a refused report is refused exactly as in production. Results are in `h.runtime.session(key).turns[i].calls`. |
@@ -104,7 +104,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { allowlistGate, createFramework, loopRuntime, withSandbox } from '@fyllo-agent/core';
+import { allowlistGate, createFyllo, loopRuntime, withSandbox } from '@fyllo-agent/core';
 import { githubSource } from '@fyllo-agent/source-github';
 import { fakeGitHub } from '@fyllo-agent/source-github/testing';
 import { memoryStore, type ModelStep, scriptedModel } from '@fyllo-agent/testing';
@@ -163,7 +163,7 @@ test('a labelled issue becomes a pull request', async ({ onTestFinished }) => {
     { text: 'Opened the pull request.' },
   ]);
   const runtime = loopRuntime(model, { model: { provider: 'test', id: 'm' } });
-  const fyllo = createFramework({
+  const fyllo = createFyllo({
     store: memoryStore(),
     runtime,
     sources: [github],

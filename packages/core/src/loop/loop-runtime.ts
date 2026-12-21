@@ -206,7 +206,7 @@ export function loopRuntime(client: ModelClient, options: LoopOptions = {}): Loo
       const model = spec.model ?? options.model;
       if (!model) {
         throw new PermanentError(
-          `no model for session '${spec.key}': set roles.${spec.role}.model in createFramework, or loopRuntime({ model })`,
+          `no model for session '${spec.key}': set roles.${spec.role}.model in createFyllo, or loopRuntime({ model })`,
         );
       }
       sessions.set(spec.key, {

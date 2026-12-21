@@ -52,7 +52,7 @@ Rules:
 
 ## Credentials
 
-- Secrets live in the host process (env, vault, or KMS) and are resolved by `ToolContext.secrets` inside host-side tools. The application gives `createFramework` its secrets as a record of names and values ([02](02-spi.md#tools)); `ToolContext.secrets` is a `SecretResolver` over it. `get` of a name that isn't configured is an error that names the secret, never a value.
+- Secrets live in the host process (env, vault, or KMS) and are resolved by `ToolContext.secrets` inside host-side tools. The application gives `createFyllo` its secrets as a record of names and values ([02](02-spi.md#tools)); `ToolContext.secrets` is a `SecretResolver` over it. `get` of a name that isn't configured is an error that names the secret, never a value.
 - Tool results never echo secrets. The framework scans results and outgoing messages for configured secret values and known token patterns, and redacts them:
   - **Known values:** every value of the secrets record, from startup; each also in its URL-encoded and JSON-escaped form. A value shorter than 8 characters is not matched, because it would cut ordinary words out of text; a warning names its secret.
   - **Token patterns:** GitHub tokens (`ghp_`, `gho_`, `ghu_`, `ghs_`, `ghr_`, `github_pat_`), `sk-` API keys (OpenAI, Anthropic), AWS access key ids, Slack tokens (`xox?-`), Google API keys (`AIza`), Stripe live keys, JWTs, PEM private key blocks, the credential in an `Authorization: Bearer|Basic|token` header, and the password in a URL (`https://x-access-token:…@github.com`, how git remotes carry tokens).

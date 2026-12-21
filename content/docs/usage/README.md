@@ -36,7 +36,7 @@ These pages ship in `@fyllo-agent/core`. Tell a coding agent: “Read `node_modu
 
 | Page | Covers |
 |---|---|
-| [`@fyllo-agent/core`](reference/core.md) | `createFramework`, domain types, Playbooks, tools, protocol, SPI and engine |
+| [`@fyllo-agent/core`](reference/core.md) | `createFyllo`, domain types, Playbooks, tools, protocol, SPI and engine |
 | [`@fyllo-agent/runtime-ai-sdk`](reference/runtime-ai-sdk.md) | `aiSdkClient`: a `ModelClient` for any AI SDK provider |
 | [`@fyllo-agent/source-github`](reference/source-github.md) | `githubSource`: GitHub issues as Triggers, messages as comments, `tools()` for the ticket's branch and pull request; `fakeGitHub` for tests |
 | [`@fyllo-agent/store-sqlite`](reference/store-sqlite.md) | `sqliteStore`: the Store on `node:sqlite` for one machine |

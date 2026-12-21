@@ -1,8 +1,8 @@
-// Host tools end to end: createFramework({ tools }), a playbook's `tools` and `actions`, the
+// Host tools end to end: createFyllo({ tools }), a playbook's `tools` and `actions`, the
 // real loop with a scripted model. No tokens.
 import {
   allowlistGate,
-  createFramework,
+  createFyllo,
   loopRuntime,
   type Playbook,
   type Ticket,
@@ -245,7 +245,7 @@ describe('a crash during a tool call', () => {
     h.advance(1000); // past the dead engine's lease
     const model = scriptedModel([{ text: 'Checking outside state.' }]);
     const runtime = loopRuntime(model, { model: MODEL });
-    const recovered = createFramework({
+    const recovered = createFyllo({
       runtime,
       store: h.store.connect(),
       sources: [h.cli],

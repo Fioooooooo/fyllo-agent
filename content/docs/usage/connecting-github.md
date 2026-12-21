@@ -23,7 +23,7 @@ mkdir -p data
 
 ```ts
 // main.ts
-import { allowlistGate, createFramework, withSandbox } from '@fyllo-agent/core';
+import { allowlistGate, createFyllo, withSandbox } from '@fyllo-agent/core';
 import { githubSource } from '@fyllo-agent/source-github';
 import { sqliteStore } from '@fyllo-agent/store-sqlite';
 import { localSandbox } from '@fyllo-agent/sandbox-local';
@@ -46,7 +46,7 @@ const git = gitWorkspace({
   credentials: github.gitCredentials,
 });
 
-const fyllo = createFramework({
+const fyllo = createFyllo({
   store: sqliteStore({ path: 'data/fyllo.db' }),
   runtime: createRuntime(),
   secrets: {
@@ -266,7 +266,7 @@ const github = githubSource({
   fetch: gh.fetch,
   pollIntervalMs: 3_600_000,                                 // the test polls with sync()
 });
-// … createFramework({ sources: [github], … }) and fyllo.start(): only later activity counts
+// … createFyllo({ sources: [github], … }) and fyllo.start(): only later activity counts
 gh.openIssue('acme/app', { title: 'Login fails', labels: ['bug'], author: 'alice' });
 gh.comment('acme/app', 1, 'bob', '@fyllo-bot please look');
 await github.sync();
@@ -278,7 +278,7 @@ The fake also serves pull requests for the tools: `gh.pull(repo, number)` shows 
 
 ## GitHub as a code host only
 
-If another Source supplies the issues, leave GitHub out of `createFramework({ sources })`. Without `start()` there is no polling or identity request. Keep `repos` for credentials and tool targets:
+If another Source supplies the issues, leave GitHub out of `createFyllo({ sources })`. Without `start()` there is no polling or identity request. Keep `repos` for credentials and tool targets:
 
 ```ts
 import { githubSource } from '@fyllo-agent/source-github';
