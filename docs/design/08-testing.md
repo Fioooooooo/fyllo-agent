@@ -1,19 +1,11 @@
 # 08 Testing
 
-The test plan below describes the target architecture. Current coverage includes the engine, Store and ModelClient contracts, Sandbox contracts, and the GitHub issue-to-PR path. The full walkthroughs are acceptance targets.
+How Fyllo itself is tested. It builds on all earlier documents.
 
-- [Bug-fix example](../../packages/source-github/test/bugfix-example.test.ts): checks the published Playbook against its tested source, including observe mode and pending mentions.
-- [GitHub walkthrough](../../packages/source-github/test/bugfix-walkthrough.test.ts): exercises the real tools with a scripted model and fake GitHub. PR review events and merge-driven completion are still planned.
-- [Incident](07-scenario-incident.md): design only. Correlation, approvals and child Tickets are not yet testable in the engine.
-
-## Acceptance criteria
-
-- **The scenarios define acceptance criteria.** The walkthroughs in [06](06-scenario-bugfix.md) and [07](07-scenario-incident.md) should run as scenario tests against fakes: scripted Sources, a fake or scripted model, an in-memory or temporary store.
-- **Everything is testable without tokens.** Live tests skip unless their environment variables are set. Keep those variables unset for offline runs of `pnpm check`.
+- **The scenarios are the acceptance tests.** The walkthroughs in [06](06-scenario-bugfix.md) and [07](07-scenario-incident.md) run as scenario tests against fakes: scripted Sources, a fake or scripted model, an in-memory or temporary store.
+- **Everything is testable without tokens.** A part that needs a real system (a model, GitHub, git) also gets an opt-in live check that a person starts. It skips without credentials.
 
 ## Test levels
-
-Target coverage, including features not yet available:
 
 | Level | What | How |
 |---|---|---|

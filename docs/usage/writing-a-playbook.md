@@ -150,7 +150,7 @@ Nothing checks these; a playbook that breaks one misbehaves at run time:
 
 ## Tools and actions
 
-`tools` accepts definitions and names registered in `createFramework({ tools })`, in order. Missing names or conflicting definitions now throw in `createFramework` instead of waiting for launch. `actions` says what the worker may do without asking, per risk level:
+`tools` accepts definitions and names registered in `createFramework({ tools })`, in order. A name that is not registered makes `createFramework` throw. `actions` says what the worker may do without asking, per risk level:
 
 ```ts
 definePlaybook({

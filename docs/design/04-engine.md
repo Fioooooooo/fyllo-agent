@@ -1,7 +1,5 @@
 # 04 Engine
 
-> Target engine. The [current command and effect lists](../usage/reference/core/engine.md) include single-card routing and FIFO Worker slots, but not priority scheduling, hooks, approvals or pause/resume controls.
-
 This document describes how the framework runs: the event flow, router and worker loops, protocol tools, scheduling, durability, recovery and context. It builds on [01](01-domain-model.md)–[03](03-playbooks.md).
 
 ## Structure: functional core, imperative shell
@@ -97,11 +95,11 @@ interface Transition {
 
 ## The router
 
-**Current implementation.** One session handles one Trigger at a time. Its only tool is `route` with a single `accept` or `ignore`. The card includes the Trigger preview, recent Thread messages, candidate Playbooks, Tickets on that Thread and any handback. The engine checks the Trigger id and candidate list and enforces the original Admission and Playbook mode. Accept uses the same transaction as a deterministic start.
+**Relays.** All relays share the `router` order key. A relay stays in the Store with its delivery attempt and 120 s deadline until the turn finishes. A committed Decision is never repeated; without one, the first timeout starts a new session and sends the card again. A second timeout, a runtime failure or a turn ending without a valid Decision records `unavailable`. The next card waits for the previous turn to finish, not just the tool result.
 
-All relays share the `router` order key. A relay stays in the Store with its delivery attempt and 120 s deadline until the turn finishes. A committed Decision is never repeated; without one, the first timeout starts a new session and sends the card again. A second timeout, a runtime failure or a turn ending without a valid Decision records `unavailable`. The next card waits for the previous turn to finish, not just the tool result.
+### Protocol
 
-### Target protocol
+Not built yet: `attach`, `stop`, replies from the Router and several decisions per call. For now a card holds one Trigger, and `route` takes one `accept` or `ignore`.
 
 **Role:** route only. It reads candidate cards, picks `accept` (with a playbook), `attach` (to an existing ticket), `ignore` or `stop`, and replies to people only when routing itself needs a reply ("I can't help with that", "which repository?").
 
@@ -196,9 +194,9 @@ Runtimes that support mid-conversation system messages may deliver 6–7 as such
 
 ## Scheduling
 
-**Current implementation.** `scheduler.slots` limits Worker concurrency; omission leaves it uncapped. Due launches and idle wakes wait in effect insertion order. Workspace preparation reserves the launch slot. A steer uses the existing slot. Turn end, runtime failure or failed startup frees it. Waiting Workers do not block the Router, outbox or retry timers. Reserved slots and priority ordering below are targets.
-
 - `slots`: the maximum number of concurrently **running** workers (a turn in progress, or launching).
+Not built yet: `reserved` slots and the queue order below; for now due launches and wakes wait in the order they were queued.
+
 - `reserved.human`: slots usable only to wake a ticket for a human's message. New work can never stop a person from continuing an existing ticket.
 - `reserved.urgent`: slots usable only by `urgent` playbooks.
 - Queue order: urgent launch/wake > human wake > normal wake > normal launch > low.
@@ -265,13 +263,12 @@ DeepSeek's "Inline & Spill", made a framework rule:
 
 ## Health and the watchdog
 
-**Current Worker limits.** `maxTurns` counts `turn.started` events per Ticket, including retries. The last allowed turn may finish the Ticket. If the Ticket is still open when that turn ends, fails or is interrupted by a host restart, it cannot launch again. `stallMs` runs only inside a turn and resets on every runtime event for that session. Either limit ends an active Assignment with `limit_exceeded` and records `Assignment.limit`; the Ticket stays open and blocked. A stall after a terminal report interrupts the remaining turn without changing the outcome. That interrupt bypasses the workspace release waiting for the same turn.
+**Worker limits.** `maxTurns` counts `turn.started` events per Ticket, including retries. The last allowed turn may finish the Ticket. If the Ticket is still open when that turn ends, fails or is interrupted by a host restart, it cannot launch again. `stallMs` runs only inside a turn and resets on every runtime event for that session. Either limit ends an active Assignment with `limit_exceeded` and records `Assignment.limit`; the Ticket stays open and blocked. A stall after a terminal report interrupts the remaining turn without changing the outcome. That interrupt bypasses the workspace release waiting for the same turn.
 
-**Target checks:**
+**Watchdog checks** (not built yet):
 
 | Check | Attention raised when |
 |---|---|
-| Stall | A ticket is `working` with no runtime event for `stallMs` |
 | Loop | The same tool with the same arguments is called 5× in one Assignment, or the same refused report is sent 3× |
 | Budget | 80% of `maxCostUsd` / `maxTurns` used (warning). At 100% the turn is interrupted and the ticket reported `blocked: limit` |
 | Duration | `maxDurationMs` exceeded |

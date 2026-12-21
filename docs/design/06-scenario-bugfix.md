@@ -1,7 +1,5 @@
 # 06 Scenario: bug fix
 
-> The [runnable Playbook](../usage/connecting-github.md#example-a-bug-fix-playbook) covers issues through opening a PR. Hooks, PR review and CI Triggers, and automatic completion on merge below are design targets.
-
 A tester opens a GitHub issue labelled `bug`. The system checks whether it is a real, reproducible bug, fixes it, and opens a pull request. A person reviews and merges. This document builds on [01](01-domain-model.md)–[05](05-safety.md).
 
 ## Components

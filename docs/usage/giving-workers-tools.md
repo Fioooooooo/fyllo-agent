@@ -75,7 +75,7 @@ export default definePlaybook({
 });
 ```
 
-Alternatively, put the definition directly in `Playbook.tools` without registering it. Workers get protocol tools first, then the playbook's tools, each kit's tools in order and finally Workspace tools. Registration alone grants nothing. `createFramework` rejects missing names and name conflicts. A kit can supply both instructions and tools: see [Kits](writing-a-playbook.md#kits).
+Alternatively, put the definition directly in `Playbook.tools` without registering it. Workers get protocol tools first, then the playbook's tools, each kit's tools in order and finally Workspace tools. Registration alone grants nothing. `createFramework` throws for a name that is not registered. Give each tool of one Worker its own name: the model API refuses two tools with the same name. A kit can supply both instructions and tools: see [Kits](writing-a-playbook.md#kits).
 
 ## `ToolDefinition`
 

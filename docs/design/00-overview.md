@@ -1,7 +1,5 @@
 # 00 Overview
 
-> Target architecture. The [current engine](../usage/README.md#capabilities) handles deterministic starts directly and sends ambiguous matches to the Router.
-
 ## Problem
 
 More and more work is done by AI: PRDs, code, tests, investigations. But each piece is produced on its own. A person starts every run, carries context between tools, and watches every session. A person can follow about 3–5 active agent sessions at once, so human attention, not model capability, limits how much work gets done.

@@ -28,19 +28,19 @@ const git = gitWorkspace({
 });
 ```
 
-Use exactly one of `repository` and a nonempty `repositories` allowlist. Names match `^[a-z0-9][a-z0-9._-]{0,63}$`. The shorthand derives its name from the URL's last component without `.git`, lowercases, replaces unsupported characters with hyphens and strips leading non-alphanumerics (empty becomes `repo`). It checks out that repository at prepare. With `repositories` only names in `checkout` are eager (default none).
+Set either `repository` or a `repositories` allowlist. A name is also the checkout's directory, so use a plain directory name. The shorthand `repository` takes its name from the URL's last part, lowercased and without `.git`, and checks it out at prepare. With `repositories`, only names in `checkout` are checked out at prepare (default none).
 
 The working directory is the checkout only for one allowed, eager repository. Otherwise paths stay relative to the Sandbox root, even after acquisition. Tool calls may omit `repository` only for a single allowed repository, regardless of how many are checked out.
 
-`git.repositories` is the normalized allowlist. `git.repositoryName(name)` throws `GitRepositoryError` with code `unknown_repository` or `repository_required`. `await git.checkouts(ticket)` returns all host records by name. Each `GitCheckoutInfo` has `repository, path, url, base, baseCommit, branch, startedFrom` and `state` (`acquiring`, `ready` or `lost`).
+`git.repositories` is the allowlist by name. `git.repositoryName(name)` throws for an unknown name, or for an omitted one when more than one repository is allowed. `await git.checkout(ticket, repository)` returns a `GitCheckoutInfo` (`repository, url, base, baseCommit, branch, startedFrom`) or `undefined`.
 
 ## Preparation and release
 
-**`@fyllo-agent/workspace-git`** implements `SandboxedWorkspace`. Use `withSandbox(backend, git, { kind: 'git' })`. The host keeps a bare mirror per URL, temporary bundles and atomic `records/<shortName>.json` files. A checkout lives in `<name>/` in the Sandbox on `fyllo/<shortName>`. Its base defaults to the remote default branch. It continues a pushed Ticket branch if available. Branch bases have `origin/<base>`, tags retain their tag and commits need no extra ref.
+**`@fyllo-agent/workspace-git`** implements `SandboxedWorkspace`. Use `withSandbox(backend, git, { kind: 'git' })`. The host keeps a bare mirror per URL, temporary bundles and a `records/<shortName>.json` file per Ticket. A checkout lives in `<name>/` in the Sandbox on `fyllo/<shortName>`. Its base defaults to the remote default branch. It continues a pushed Ticket branch if available. Branch bases have `origin/<base>`, tags retain their tag and commits need no extra ref.
 
-The host records acquisition intent before transferring a full Git bundle. The Workspace stages under `.fyllo/` with a matching acquisition ID in `.git/fyllo-checkout.json`. It verifies ownership before and after the move, and only marks a verified checkout ready. It never removes an unidentified directory. The handle supplies Git author and committer identity and disables interactive authentication and system Git configuration.
+A checkout is built from a Git bundle under `.fyllo/` and moved to `<name>/` when complete. Prepare checks out again every recorded checkout the Sandbox lacks (a new Sandbox): from the pushed Ticket branch, or from the base. Unpushed edits are not recovered. The handle supplies Git author and committer identity and disables interactive authentication and system Git configuration.
 
-`push(ticket, { repository, sandbox, signal })` verifies ownership and sends a full branch bundle to the host. The mirror fetches it into `refs/fyllo/push/<shortName>` and pushes only the Ticket branch, fast-forward only. Full checkout and push bundles cost memory, disk and CPU proportional to repository history. An incremental push bundle excluding the starting commit is the first planned optimization, not implemented. Credentials come from `credentials(url)` for each fetch and push through host-side `GIT_ASKPASS`, never the checkout. Destroy removes the record, temporary files and private push refs, leaving mirrors in place. The backend owns the Sandbox contents.
+`push(ticket, { repository, sandbox, signal })` sends a full branch bundle to the host. The mirror fetches it into `refs/fyllo/push/<shortName>` and pushes only the Ticket branch, fast-forward only. Full checkout and push bundles cost memory, disk and CPU proportional to repository history. Credentials come from `credentials(url)` for each fetch and push through host-side `GIT_ASKPASS`, never the checkout. Destroy removes the record, temporary files and private push refs, leaving mirrors in place. The backend owns the Sandbox contents.
 
 `repository` accepts a URL or `{ url, base? }`. For the example the handle has `id: 'git-<shortName>'` and `cwd: 'shop'`, so tools use `src/app.js`, not `shop/src/app.js`. Local files live under `./sandboxes/<shortName>/work/shop/`. Release with `keep` preserves the work.
 
@@ -64,8 +64,8 @@ Every worker on a playbook with `workspace: 'git'` gets these, next to its playb
 
 | Tool | Risk | Arguments | What it does |
 |---|---|---|---|
-| `workspace_acquire` | `read` | `repository?` | Check out an allowed repository, or reuse its verified checkout. |
-| `workspace_repositories` | `read` | none | List allowed repositories and verify recorded checkouts without changing them. |
+| `workspace_acquire` | `read` | `repository?` | Check out an allowed repository, or reuse its checkout. |
+| `workspace_repositories` | `read` | none | List allowed repositories and the Ticket's checkouts. |
 | `workspace_read_file` | `read` | `path` | The file's text. |
 | `workspace_search` | `read` | `pattern`, `dir?`, `glob?`, `ignoreCase?` | `grep -rnIE` (GNU grep): an extended regular expression over the text files, `path:line:text`. Skips `.git`, `.fyllo` and `node_modules`. |
 | `workspace_write_file` | `draft` | `path`, `content` | Creates or replaces a file; creates missing directories. |
@@ -90,16 +90,4 @@ With `localSandbox` a command runs **on the host, as the engine's user**. The cl
 
 ## Constants
 
-`EXEC_DEFAULT_TIMEOUT_S` (120), `EXEC_MAX_TIMEOUT_S` (600), `EXEC_TAIL_CHARS` (3,000), `SANDBOX_OUTPUT_MAX` (200,000, from `@fyllo-agent/sandbox-local`). Types: `GitWorkspaceOptions`, `GitWorkspace`, `GitRepository`, `GitCredentials`, `GitCheckoutInfo`, `GitPushResult`, `GitRepositoryErrorCode`, `GitPushErrorCode`.
-
-## Migration
-
-`gitWorkspace` no longer returns a provider. Wrap it as above. Release old `tickets/<shortName>/repo` workspaces before upgrading; there is no migration. `checkoutPath` is removed, `checkout` now takes a repository name and `push` needs that name and the Sandbox. Replace `EXEC_OUTPUT_MAX` with `SANDBOX_OUTPUT_MAX`.
-
-## Checkout recovery
-
-Each prepare verifies every recorded checkout. Acquire and push verify the named checkout. A matching acquisition marker identifies the checkout; a missing marker triggers a filesystem probe. Errors propagate without recording a loss. An existing directory with a missing, malformed or different marker is left alone. Move it aside before calling `workspace_acquire`. A push from it is refused.
-
-A verified absence changes `ready` to `lost`. The host saves one loss entry per batch before any fetch, with the last pushed commit or the checkout's starting commit. Prepare and acquire rebuild missing checkouts from the pushed branch or original base, using a new acquisition ID. An original directory returned before a new intent is saved is reused, edits intact. An interrupted `acquiring` operation reuses its intent; if the marker is already in place the checkout becomes ready without another move.
-
-The prompt and `workspace_repositories` show historical losses separately from current availability. A loss means the directory was absent, not that edits were destroyed or a rebuild succeeded. Unpushed work cannot be reconstructed from the mirror.
+`EXEC_DEFAULT_TIMEOUT_S` (120), `EXEC_MAX_TIMEOUT_S` (600), `EXEC_TAIL_CHARS` (3,000), `SANDBOX_OUTPUT_MAX` (200,000, from `@fyllo-agent/sandbox-local`). Types: `GitWorkspaceOptions`, `GitWorkspace`, `GitRepository`, `GitCredentials`, `GitCheckoutInfo`, `GitPushResult`, `GitPushErrorCode`.

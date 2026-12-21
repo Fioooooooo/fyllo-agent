@@ -31,11 +31,11 @@ interface GitHubToolsOptions {
   repoOf?(url: string): string | undefined;   // default: the watched repository an HTTPS URL on github.com names
 }
 export interface GitHubToolsWorkspace {
-  repositoryName(name: string | undefined): string;   // throws an error named 'GitRepositoryError'
+  repositoryName(name: string | undefined): string;   // throws for an unknown or missing name
   checkout(
     ticket: Pick<TicketInfo, 'shortName'>,
     repository: string,
-  ): Promise<{ url: string; base: string; branch: string; state: 'acquiring' | 'ready' | 'lost' } | undefined>;
+  ): Promise<{ url: string; base: string; branch: string } | undefined>;
   push(
     ticket: Pick<TicketInfo, 'id' | 'shortName'>,
     options: { repository: string; sandbox: Sandbox; signal: AbortSignal },

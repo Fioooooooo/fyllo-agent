@@ -1,7 +1,5 @@
 # 03 Playbooks
 
-> Target Playbook model. For the fields you can use now, see [Writing a playbook](../usage/writing-a-playbook.md).
-
 A playbook is how an application defines a kind of work. It builds on [01 Domain model](01-domain-model.md) and [02 SPI](02-spi.md).
 
 ## Why playbooks, not workflows
@@ -235,10 +233,8 @@ A `WorkerKit` is a plain value with optional Markdown `instructions` and optiona
 
 ## No validation at startup
 
-One exception: `createFramework` resolves tool names from the registry, takes inline definitions as given, then appends kit tools in order and Workspace tools. It rejects missing references, name conflicts and schema conversion errors (see [02](02-spi.md)). Launch uses the Ticket's recorded Workspace kind; if it changed, the list is recomposed and a conflict is a permanent launch error. Stage rules, name syntax and Workspace kinds are not checked at startup.
+Fyllo doesn't check playbooks or workspaces at startup. Types describe their shape; the rules (stages that exist, a reachable terminal stage, unique tool names per Worker) are the application's to keep, and the usage guide lists them. One exception comes from building the tool lists: `createFramework` resolves each playbook's tools (registry names, inline definitions, kit tools, then workspace tools) and converts their inputs, so a name that isn't registered, or an input that can't convert, makes it throw. The framework validates what the model sends: tool arguments, reports and read requests.
 
 ## Versioning
 
-**Current behavior.** The Mandate records the version at acceptance. Launch and Report validation look up the configured Playbook by id. A restart can therefore give an existing Ticket new instructions and stage rules. There is no historical version lookup or `policy_changed` notification.
-
-**Target behavior.** When behavior or tool grants change, bump `version` (see [Kits](#kits)). Open tickets keep running under their Mandate's version for instructions and stages. Guardrails (`actions`, `limits`, approvers) always use the **current** version, so tightening a rule takes effect immediately. When a ticket's version is behind, it receives a `policy_changed` Input that describes the difference.
+When behavior or tool grants change, bump `version` (see [Kits](#kits)). Open tickets keep running under their Mandate's version for instructions and stages. Guardrails (`actions`, `limits`, approvers) always use the **current** version, so tightening a rule takes effect immediately. When a ticket's version is behind, it receives a `policy_changed` Input that describes the difference. Not built yet: the engine uses the configured playbook for every ticket, and sends no `policy_changed`.

@@ -2,7 +2,7 @@
 
 Fyllo is a runtime-agnostic Node.js framework for building "super-agent" systems. A thin **router** and many isolated **workers** act on events from any system that implements the framework's interfaces. The design takes the ideas in DeepSeek's Super-agent research ([the original article](https://mp.weixin.qq.com/s/zoS7GlReWPhfCjENGxXCdg), in Chinese) and generalizes them into a library. Applications are built on top of it.
 
-**Scope:** these documents define Fyllo's vocabulary, architecture and target behavior. They are not a list of features in the current release. For supported APIs, examples and limitations, start with [Using Fyllo](../usage/README.md). **Open** marks an unresolved question. Git history records changes.
+**Status:** the design of Fyllo's core models, and nothing more. Git history records changes. **Open** marks a question that is still unresolved.
 
 ## Read in order
 

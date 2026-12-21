@@ -39,6 +39,6 @@ export function mcpServer(options: {
 
 The MCP TypeScript SDK client uses stdio or Streamable HTTP. Stdio programs run on the host outside the Sandbox; trust them as application code. They receive only `PATH` and the specified variables. Also register sensitive environment and header values with `createFramework({ secrets })` for redaction.
 
-The kit reads the tool list at startup. Filter and classify by original name. Worker names use the prefix and replace non-alphanumeric characters except `_` and `-` with `_`. Name collisions and names over 64 characters fail setup. Server risk hints do not grant permission. Include server instructions only when trusted.
+The kit reads the tool list at startup. Filter and classify by original name. Worker names use the prefix and replace non-alphanumeric characters except `_` and `-` with `_`. Keep the mapped names unique and within 64 characters: the model API refuses others. Server risk hints do not grant permission. Include server instructions only when trusted.
 
 The model gets the server's input schema. Fyllo accepts a JSON object, passes the turn signal, and leaves field validation to the server. Text parts are joined by newlines, other parts become omission notices. `isError` is preserved and `structuredContent` becomes `data`. A dropped connection fails the call; no reconnection or tool refresh.
