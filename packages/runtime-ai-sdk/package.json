@@ -1,6 +1,6 @@
 {
   "name": "@fyllo-agent/runtime-ai-sdk",
-  "version": "0.0.1-beta",
+  "version": "0.0.2",
   "description": "Fyllo ModelClient on AI SDK: any AI SDK provider for loopRuntime.",
   "license": "Apache-2.0",
   "repository": {

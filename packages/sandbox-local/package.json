@@ -1,6 +1,6 @@
 {
   "name": "@fyllo-agent/sandbox-local",
-  "version": "0.0.1-beta",
+  "version": "0.0.2",
   "description": "Fyllo SandboxBackend on the host: commands run as the engine user, without isolation.",
   "license": "Apache-2.0",
   "repository": {
