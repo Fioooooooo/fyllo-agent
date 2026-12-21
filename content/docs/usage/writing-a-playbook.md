@@ -208,14 +208,14 @@ Bump `version` when behavior or tool grants change, not for knowledge edits alon
 
 ## Kits
 
-A `WorkerKit` can add instructions, tools or both. Use [Markdown](reference/kit-markdown.md) for a knowledge directory, [Agent Skills](reference/kit-skills.md) for on-demand instructions, or [MCP](reference/kit-mcp.md) for a tool server.
+A `WorkerKit` can add instructions, tools or both. Use [Agent Skills](reference/kit-skills.md) for on-demand instructions and knowledge, or [MCP](reference/kit-mcp.md) for a tool server.
 
 ```ts
-import { markdownKnowledge } from '@fyllo-agent/kit-markdown';
+import { agentSkills } from '@fyllo-agent/kit-skills';
 import bugfix from './playbooks/bugfix.js';
 
-const docs = await markdownKnowledge({ name: 'shop', dir: './knowledge/shop' });
-const playbooks = [{ ...bugfix, version: 2, kits: [docs] }];
+const skills = await agentSkills({ dir: './skills' });
+const playbooks = [{ ...bugfix, version: 2, kits: [skills] }];
 ```
 
-Create `knowledge/shop/index.md` first. Await kit setup before passing `playbooks` to `createFyllo`. Workers see kit instructions after the Playbook instructions. The application closes any resources it opens after `fyllo.stop()`.
+Create a `SKILL.md` in each skill directory first. Await kit setup before passing `playbooks` to `createFyllo`. Workers see kit instructions after the Playbook instructions. The application closes any resources it opens after `fyllo.stop()`.

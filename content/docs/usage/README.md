@@ -43,6 +43,5 @@ These pages ship in `@fyllo-agent/core`. Tell a coding agent: “Read `node_modu
 | [`@fyllo-agent/sandbox-local`](reference/sandbox-local.md) | `localSandbox`: a Sandbox backend on the host |
 | [`@fyllo-agent/workspace-git`](reference/workspace-git.md) | `gitWorkspace`: on-demand Git checkouts in a Sandbox, file tools, commands and push |
 | [`@fyllo-agent/testing`](reference/testing.md) | `createHarness`, `fakeRuntime`, `scriptedModel`, `cliSource`, `echoPlaybook`, `memoryStore`, the store and model client contract suites |
-| [`@fyllo-agent/kit-markdown`](reference/kit-markdown.md) | `markdownKnowledge` |
 | [`@fyllo-agent/kit-skills`](reference/kit-skills.md) | `agentSkills` |
 | [`@fyllo-agent/kit-mcp`](reference/kit-mcp.md) | `mcpServer` |

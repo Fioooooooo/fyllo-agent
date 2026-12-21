@@ -1,7 +1,6 @@
 import { readdir, realpath } from 'node:fs/promises';
 import { join } from 'node:path';
-import { toolInput, type WorkerKit } from '@fyllo-agent/core';
-import { readDocument } from '@fyllo-agent/kit-markdown';
+import { readDocument, toolInput, type WorkerKit } from '@fyllo-agent/core';
 
 function metadata(text: string, file: string) {
   const lines = text.split(/\r?\n/);

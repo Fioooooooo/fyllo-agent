@@ -28,7 +28,7 @@ import type { WorkspaceHandle, WorkspaceProvider } from '@fyllo-agent/core/spi';
 |---|---|
 | <a name="domain-types"></a><a name="triggerinput"></a>[Domain types](core/domain.md) | TriggerInput, Ticket, Assignment, Report and Decision |
 | <a name="gate"></a><a name="allowlistgateconfig"></a><a name="playbooks"></a><a name="defineplaybookplaybook"></a>[Gate and Playbooks](core/playbooks.md) | Admission, matching, `definePlaybook`, kits and tool registration |
-| <a name="tools"></a><a name="tooldefinitiona"></a><a name="toolinputa-jsonschema-validate--toolinputa"></a><a name="secrets-and-redaction"></a>[Tools and secrets](core/tools.md) | `ToolDefinition`, `toolInput`, risk and redaction |
+| <a name="tools"></a><a name="tooldefinitiona"></a><a name="toolinputa-jsonschema-validate--toolinputa"></a><a name="secrets-and-redaction"></a>[Tools and secrets](core/tools.md) | `ToolDefinition`, `toolInput`, `readDocument`, risk and redaction |
 | <a name="workspaces"></a><a name="sandbox"></a>[Workspaces and Sandbox](core/workspace.md) | Provider lifecycle, handles, files and commands |
 | <a name="source"></a>[Source](core/source.md) | Intake, cursor state, sends and scoped reads |
 | <a name="agentruntime"></a><a name="modelclient-and-loopruntimeclient-options"></a>[AgentRuntime and ModelClient](core/runtime.md) | Sessions, model requests and `loopRuntime` |

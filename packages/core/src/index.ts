@@ -63,6 +63,7 @@ export type { AllowlistEntry } from './gates/allowlist.js';
 export { allowlistGate } from './gates/allowlist.js';
 export type { LoopOptions, LoopRuntime } from './loop/loop-runtime.js';
 export { loopRuntime } from './loop/loop-runtime.js';
+export { readDocument } from './shell/document.js';
 export type { Fyllo, FylloOptions } from './shell/framework.js';
 export { createFyllo } from './shell/framework.js';
 export { REDACTED } from './shell/redact.js';

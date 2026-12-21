@@ -6,7 +6,6 @@ import { readdirSync, readFileSync } from 'node:fs';
 // Only the user adds or removes a package here: a new package is a design change.
 const approved = [
   'core',
-  'kit-markdown',
   'kit-mcp',
   'kit-skills',
   'runtime-ai-sdk',

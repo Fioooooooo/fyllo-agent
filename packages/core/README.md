@@ -29,7 +29,7 @@ Each name is exported from one entry only.
 src/
   domain/   domain types: Trigger, Ticket, Playbook, Gate, actions and risks; definePlaybook
   core/     the pure engine: decide() and one file per command it handles
-  shell/    I/O around the core: createFyllo, effect dispatcher, prompts, protocol tools, redaction
+  shell/    I/O around the core: createFyllo, effect dispatcher, prompts, protocol tools, redaction, readDocument
   spi/      interfaces, tool types, errors; spi/index.ts is the @fyllo-agent/core/spi entry
   loop/     loopRuntime: an AgentRuntime that runs the model loop on a ModelClient
   gates/    allowlistGate

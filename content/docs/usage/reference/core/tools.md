@@ -50,6 +50,17 @@ Each call: the session's guard checks the tool belongs to this Worker → `input
 
 A tool input without a schema library. `jsonSchema` is a draft-07 JSON Schema for the model; `validate(value)` returns `{ value }` or `{ issues: [{ message, path? }] }` (`ToolInputIssue`). The converter returns a copy of your schema without translating it to another dialect.
 
+### `readDocument(root, path): Promise<ToolResult>`
+
+Reads documents under a host directory, for a tool that serves them to the Worker. `@fyllo-agent/kit-skills` uses it. Give `root` as a real path (`await realpath(dir)` from `node:fs/promises`); `path` is relative to it.
+
+- A file returns its text as it is now.
+- A directory returns its files, recursive and sorted, one per line, without dotfiles.
+- A path that leaves `root`, also through a symlink, returns a tool error.
+- A missing path throws.
+
+Core caps long results and gives the Worker a `read` pointer.
+
 ### Secrets and redaction
 
 Guide: [Giving workers tools, Secrets](../../giving-workers-tools.md#secrets).

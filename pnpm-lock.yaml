@@ -191,12 +191,6 @@ importers:
         specifier: 4.6.7
         version: 4.6.7
 
-  packages/kit-markdown:
-    dependencies:
-      '@fyllo-agent/core':
-        specifier: workspace:*
-        version: link:../core
-
   packages/kit-mcp:
     dependencies:
       '@fyllo-agent/core':
@@ -215,9 +209,6 @@ importers:
       '@fyllo-agent/core':
         specifier: workspace:*
         version: link:../core
-      '@fyllo-agent/kit-markdown':
-        specifier: workspace:*
-        version: link:../kit-markdown
 
   packages/runtime-ai-sdk:
     dependencies:
