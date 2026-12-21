@@ -48,11 +48,11 @@ Tests import workspace packages from source (`vitest.config.ts` aliases `@fyllo-
 
 ### Maintaining docs
 
-`pnpm install` runs `simple-git-hooks` through `prepare`. Before each commit, [the snapshot script](scripts/check-staged.sh) runs the root `check:*` scripts against **staged files** with installed dependencies. Fix and stage any failing changes before retrying. Unstaged edits and untracked files do not count.
+`pnpm install` runs `simple-git-hooks` through `prepare`. Before each commit, [the snapshot script](scripts/check/staged.sh) runs the root `check:*` scripts against **staged files** with installed dependencies. Fix and stage any failing changes before retrying. Unstaged edits and untracked files do not count.
 
 To add a fast, offline check, define a `check:<name>` script in [package.json](package.json) alongside `check:docs`. Both pre-commit and `pnpm check` pick it up automatically. Checks can run concurrently, so keep them independent and read-only. Keep running `pnpm check` for lint and the full framework suite.
 
-Run `pnpm run prepare` if install scripts were skipped or the hook command changes. The installer manages `pre-commit` and leaves other hooks alone. To keep a personal pre-commit hook, use `SKIP_INSTALL_SIMPLE_GIT_HOOKS=1 pnpm install` and call `sh scripts/check-staged.sh` from that hook.
+Run `pnpm run prepare` if install scripts were skipped or the hook command changes. The installer manages `pre-commit` and `commit-msg` and leaves other hooks alone. The `commit-msg` hook checks the [message format](content/guidelines/workflow.md#commit-messages). To keep a personal pre-commit hook, use `SKIP_INSTALL_SIMPLE_GIT_HOOKS=1 pnpm install` and call `sh scripts/check/staged.sh` from that hook.
 
 Upgrading from Fyllo's previous installer? If `git config --local --get core.hooksPath` prints `.githooks`, run `git config --local --unset core.hooksPath` before `pnpm install` to return to Git's default hooks directory.
 

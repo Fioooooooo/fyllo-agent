@@ -16,14 +16,15 @@
     "format": "biome check --write .",
     "check:types": "tsc -p tsconfig.check.json",
     "check:unused": "KNIP_DISABLE_RAW_TRANSFER=1 knip",
-    "check:packages": "node scripts/check-packages.mjs",
-    "check:docs": "node scripts/check-docs.mjs",
+    "check:packages": "node scripts/check/packages.mjs",
+    "check:docs": "node scripts/check/docs.mjs",
     "check": "pnpm lint && pnpm run \"/^check:/\" && pnpm test",
     "set-version": "node scripts/set-version.mjs",
     "release": "pnpm check && pnpm build && pnpm -r publish"
   },
   "simple-git-hooks": {
-    "pre-commit": "sh scripts/check-staged.sh",
+    "pre-commit": "sh scripts/check/staged.sh",
+    "commit-msg": "node scripts/check/commit-msg.mjs \"$1\"",
     "preserveUnused": true
   },
   "devDependencies": {
