@@ -9,8 +9,8 @@ import {
 } from 'node:fs';
 import { join } from 'node:path';
 import { PermanentError } from '@fyllo-agent/core';
-import { localSandbox } from '@fyllo-agent/sandbox';
-import { sandboxedWorkspaceContract } from '@fyllo-agent/sandbox/contract';
+import { localSandbox } from '@fyllo-agent/sandbox-local';
+import { sandboxedWorkspaceContract } from '@fyllo-agent/testing/contract';
 import { afterEach, describe, expect, test } from 'vitest';
 import type { GitWorkspaceOptions } from '../src/git-workspace.js';
 import { gitWorkspace } from '../src/git-workspace.js';

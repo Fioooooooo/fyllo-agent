@@ -1,8 +1,12 @@
+import type { TicketInfo } from '../domain/ticket.js';
+import type { ToolDefinition } from './tools.js';
+import type { WorkspaceHandle, WorkspaceProvider, WorkspaceReleaseMode } from './workspace.js';
+
 /**
  * Where a Workspace's commands and file operations run: the host, a container, a remote
  * machine (design 02, "Sandbox"). Paths are POSIX paths relative to the Sandbox's root. A
- * Sandbox holds no credentials. Core never creates, reconnects or releases one: a Workspace
- * (through `withSandbox` in `@fyllo-agent/sandbox`) does, and hands it out on its handle.
+ * Sandbox holds no credentials. A `SandboxBackend` creates and releases it; `withSandbox` hands it
+ * to a `SandboxedWorkspace` and puts it on the Workspace's handle.
  */
 export interface Sandbox {
   /**
@@ -39,4 +43,61 @@ export interface SandboxExecResult {
   output: string;
   /** The output's whole length in characters, also the part that was cut. */
   totalChars: number;
+}
+
+/** Creates and releases one Sandbox per Ticket: on the host, in a container, on a remote machine. */
+export interface SandboxBackend {
+  /**
+   * The Ticket's Sandbox: the existing one, or a new, empty one when there is none. Idempotent
+   * per Ticket.
+   */
+  acquire(ticket: TicketInfo, signal: AbortSignal): Promise<Sandbox>;
+  /**
+   * The Ticket ended. `destroy`: remove the Sandbox and everything in it. `keep`: keep the
+   * contents for a person. Idempotent, and succeeds for a Ticket that never had a Sandbox.
+   */
+  release(ticket: TicketInfo, mode: WorkspaceReleaseMode): Promise<void>;
+}
+
+/** What a SandboxedWorkspace returns; `withSandbox` adds the Sandbox. */
+export type SandboxedHandle = Omit<WorkspaceHandle, 'sandbox'>;
+
+/** A Workspace that works inside a Sandbox it is given. */
+export interface SandboxedWorkspace {
+  /** Tools every worker with this Workspace gets. They act on `ctx.workspace.sandbox`. */
+  readonly tools?: ToolDefinition[];
+  /**
+   * Makes the Ticket's Workspace ready inside `sandbox`. Idempotent per Ticket; called before
+   * every launch. The Sandbox may be a new one that lacks what this Workspace put there before.
+   */
+  prepare(
+    ticket: TicketInfo,
+    context: { sandbox: Sandbox; signal: AbortSignal },
+  ): Promise<SandboxedHandle>;
+  /** Releases host-side state only; the backend cleans up the Sandbox. Idempotent. */
+  release(ticket: TicketInfo, mode: WorkspaceReleaseMode): Promise<void>;
+}
+
+/**
+ * A WorkspaceProvider from a backend and a Workspace: acquire the Sandbox before the
+ * Workspace's `prepare`; release the Workspace before the backend.
+ */
+export function withSandbox(
+  backend: SandboxBackend,
+  workspace: SandboxedWorkspace,
+  { kind }: { kind: string },
+): WorkspaceProvider {
+  return {
+    kind,
+    ...(workspace.tools ? { tools: workspace.tools } : {}),
+    async prepare(ticket, signal) {
+      const sandbox = await backend.acquire(ticket, signal);
+      const handle = await workspace.prepare(ticket, { sandbox, signal });
+      return { ...handle, sandbox };
+    },
+    async release(ticket, mode) {
+      await workspace.release(ticket, mode);
+      await backend.release(ticket, mode);
+    },
+  };
 }

@@ -1,7 +1,7 @@
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
+import type { SandboxBackend } from '@fyllo-agent/core/spi';
 import { execOnHost } from './exec.js';
-import type { SandboxBackend } from './index.js';
 export interface LocalSandboxOptions {
   root: string;
   path?: string;

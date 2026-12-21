@@ -229,14 +229,15 @@ importers:
         specifier: 7.0.181
         version: 7.0.181(zod@4.6.7)
 
-  packages/sandbox:
+  packages/sandbox-local:
     dependencies:
       '@fyllo-agent/core':
         specifier: workspace:*
         version: link:../core
-      vitest:
-        specifier: '>=5'
-        version: 5.1.2(@types/node@24.19.4)(vite@8.4.0(@types/node@24.19.4))
+    devDependencies:
+      '@fyllo-agent/testing':
+        specifier: workspace:*
+        version: link:../testing
 
   packages/source-github:
     dependencies:
@@ -250,9 +251,9 @@ importers:
       '@fyllo-agent/runtime-ai-sdk':
         specifier: workspace:*
         version: link:../runtime-ai-sdk
-      '@fyllo-agent/sandbox':
+      '@fyllo-agent/sandbox-local':
         specifier: workspace:*
-        version: link:../sandbox
+        version: link:../sandbox-local
       '@fyllo-agent/testing':
         specifier: workspace:*
         version: link:../testing
@@ -287,10 +288,10 @@ importers:
       '@fyllo-agent/core':
         specifier: workspace:*
         version: link:../core
-      '@fyllo-agent/sandbox':
-        specifier: workspace:*
-        version: link:../sandbox
     devDependencies:
+      '@fyllo-agent/sandbox-local':
+        specifier: workspace:*
+        version: link:../sandbox-local
       '@fyllo-agent/testing':
         specifier: workspace:*
         version: link:../testing

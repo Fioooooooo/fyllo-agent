@@ -14,9 +14,10 @@ import {
   type ToolDefinition,
   ticketInfo,
   toolInput,
+  withSandbox,
 } from '@fyllo-agent/core';
 import type { ModelMessage } from '@fyllo-agent/core/spi';
-import { localSandbox, withSandbox } from '@fyllo-agent/sandbox';
+import { localSandbox } from '@fyllo-agent/sandbox-local';
 import { cliSource, type ModelStep, memoryStore, scriptedModel } from '@fyllo-agent/testing';
 import { afterEach, describe, expect, test } from 'vitest';
 import { gitWorkspace } from '../src/git-workspace.js';

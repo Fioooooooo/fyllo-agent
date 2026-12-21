@@ -1,6 +1,6 @@
 # @fyllo-agent/workspace-git
 
-A `SandboxedWorkspace`. Wrap it with `withSandbox(backend, git, { kind: 'git' })` from `@fyllo-agent/sandbox`. Workers can acquire repositories from an allowlist and work on their Ticket branch.
+A `SandboxedWorkspace`. Wrap it with `withSandbox(backend, git, { kind: 'git' })` from `@fyllo-agent/core`, with a backend such as `@fyllo-agent/sandbox-local`. Workers can acquire repositories from an allowlist and work on their Ticket branch.
 
 ## Rules
 

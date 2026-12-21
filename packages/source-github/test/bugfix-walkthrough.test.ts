@@ -4,9 +4,15 @@
 // are not built yet. No tokens.
 import { rmSync } from 'node:fs';
 import { join } from 'node:path';
-import { allowlistGate, createFramework, loopRuntime, type Ticket } from '@fyllo-agent/core';
+import {
+  allowlistGate,
+  createFramework,
+  loopRuntime,
+  type Ticket,
+  withSandbox,
+} from '@fyllo-agent/core';
 import type { ModelMessage, ModelRequest } from '@fyllo-agent/core/spi';
-import { localSandbox, withSandbox } from '@fyllo-agent/sandbox';
+import { localSandbox } from '@fyllo-agent/sandbox-local';
 import { type ModelStep, memoryStore, scriptedModel } from '@fyllo-agent/testing';
 import { gitWorkspace } from '@fyllo-agent/workspace-git';
 import { afterEach, describe, expect, test } from 'vitest';

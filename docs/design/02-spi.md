@@ -17,7 +17,7 @@ The list includes proposed adapters. Use the [package index](../usage/README.md#
 @fyllo-agent/kit-markdown      markdownKnowledge WorkerKit
 @fyllo-agent/kit-skills        agentSkills WorkerKit
 @fyllo-agent/kit-mcp           MCP tools as a WorkerKit
-@fyllo-agent/sandbox           Sandbox composition, local backend and contract tests
+@fyllo-agent/sandbox-local     Sandbox backend on the host, without isolation
 @fyllo-agent/workspace-git     Git checkouts in a Sandbox, host-side mirrors
 @fyllo-agent/web-ui            a panel (optional; later, name not final)
 ```
@@ -403,7 +403,7 @@ A workspace defines what the worker can touch without asking. It never contains 
 
 - **Prepare.** A playbook with `workspace` gives its Ticket a workspace record (`kind`) when the Ticket is created. The accept queues `prepare_workspace` before `launch`, both on the session's order key (`<ticket>:session`), so the workspace is ready before the worker starts. It calls `prepare(ticket, signal)` (the signal aborts when the engine stops) and records `WorkspacePrepared` (handle `id`, `cwd`) on the Ticket. Every `launch` calls `prepare` again: it is idempotent per ticket, so it returns the existing workspace and rebuilds what is missing after a restart. The handle reaches the session (`SessionSpec.workspace`), every host tool (`ToolContext.workspace`) and the prompt (`describe`, section 5 in [04](04-engine.md#prompt-assembly)). A failure follows the effect rules: a transient one retries; a permanent one parks the effect, and the Ticket shows `needs_person/blocked`. The design calls for a permanent failure on an invalid handle. The current engine trusts the provider to supply `id`, `describe` and `env`.
 - **Release.** When the Ticket ends, `release_workspace` is queued on the session's order key with the mode for its outcome: `done`, `dropped` and `closed` **destroy** (the work is finished or not wanted); `failed` and `stopped` **keep** (a person may want to look). It never runs under a turn: while the worker's last turn still runs in this process, the effect waits (`Later`), and the turn's end queues it again, due at once. After a crash nothing runs, so it goes ahead. The Ticket records `WorkspaceReleased` with the mode, and a released workspace is not released again.
-- **The provider's side:** `prepare` returns the same workspace for the same ticket, also after `keep` (the kept work); after `destroy` it makes a new one. `release` is idempotent in both modes and succeeds for a ticket that was never prepared. For Sandboxed Workspaces, `@fyllo-agent/sandbox/contract` tests this composition.
+- **The provider's side:** `prepare` returns the same workspace for the same ticket, also after `keep` (the kept work); after `destroy` it makes a new one. `release` is idempotent in both modes and succeeds for a ticket that was never prepared. For Sandboxed Workspaces, `@fyllo-agent/testing/contract` tests this composition.
 - **Tools:** a worker gets its Playbook's tools, kit tools and Workspace tools in order, all through the same binding (validation of the arguments, risk, policy, ledger, redaction). A playbook doesn't list a workspace's tools in its own `tools`: they come with the workspace.
 
 **A workspace brings its tools.** With a runtime that has no built-in tools (the AI SDK runtime), reading, editing and running code are host tools. A `WorkspaceProvider` declares them in `tools`; every worker on a playbook with that `workspace` gets them, next to the playbook's own `tools`. Their `invoke` acts on `ctx.workspace` and never sees credentials.
@@ -563,8 +563,8 @@ Import these types from `@fyllo-agent/core/spi`. A Workspace hands the same Sand
 /**
  * Where a Workspace's commands and file operations run: the host, a container, a remote
  * machine (design 02, "Sandbox"). Paths are POSIX paths relative to the Sandbox's root. A
- * Sandbox holds no credentials. Core never creates, reconnects or releases one: a Workspace
- * (through `withSandbox` in `@fyllo-agent/sandbox`) does, and hands it out on its handle.
+ * Sandbox holds no credentials. A `SandboxBackend` creates and releases it; `withSandbox` hands it
+ * to a `SandboxedWorkspace` and puts it on the Workspace's handle.
  */
 export interface Sandbox {
   /**
@@ -607,10 +607,10 @@ export interface SandboxExecResult {
 
 | Who | Owns |
 |---|---|
-| Core | The `Sandbox` type, `WorkspaceHandle.sandbox`, and the Workspace lifecycle it already has. Nothing about Sandbox creation or cleanup. |
-| `@fyllo-agent/sandbox` | `SandboxBackend` and `SandboxedWorkspace` (types), `withSandbox`, `localSandbox`, `SANDBOX_OUTPUT_MAX`, and the contract tests (`@fyllo-agent/sandbox/contract`). |
-| A backend package (future `sandbox-docker`, …) | One `SandboxBackend`: creating, reconnecting and releasing a Sandbox per Ticket; `exec` and file operations inside it; cleaning up everything inside it on `destroy`. |
-| A Workspace package (`workspace-git`) | One `SandboxedWorkspace`: what goes into the Sandbox, its host-side records, recovery of its own contents, its tools. |
+| Core | The `Sandbox`, `SandboxBackend` and `SandboxedWorkspace` types, `withSandbox`, and the Workspace lifecycle. |
+| `@fyllo-agent/testing` | The contract tests (`@fyllo-agent/testing/contract`). |
+| A backend package (`sandbox-local`; later `sandbox-docker`, …) | One `SandboxBackend`: creating, reconnecting and releasing a Sandbox per Ticket; `exec` and file operations inside it; cleaning up everything inside it on `destroy`. |
+| A Workspace package (`workspace-git`) | One `SandboxedWorkspace`: what goes into the Sandbox, its host-side records, its tools. |
 | The application | Choosing a backend and a Workspace and combining them with `withSandbox(…, { kind })`. |
 
 

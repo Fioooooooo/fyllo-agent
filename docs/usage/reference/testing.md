@@ -265,3 +265,12 @@ modelClientContract('myClient', async (scenario) => {
   return myClient({ baseUrl: server.url, apiKey: 'test' });
 });
 ```
+
+### Sandbox suites
+
+Install Vitest 5 or later. Import `sandboxBackendContract` and `sandboxedWorkspaceContract` from `@fyllo-agent/testing/contract` in a test file. Each factory returns a `SandboxBackendFixture`, which may also have `cleanup(): Promise<void>`.
+
+| Suite | Async factory result | Checks |
+|---|---|---|
+| `sandboxBackendContract(name, create)` | `{ backend }` | Execution, files and lifecycle |
+| `sandboxedWorkspaceContract(name, create)` | `{ backend, workspace }` | Repeated preparation and release through `withSandbox` |

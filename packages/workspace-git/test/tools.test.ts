@@ -5,9 +5,10 @@ import {
   silentLogger,
   type ToolDefinition,
   type ToolResult,
+  withSandbox,
 } from '@fyllo-agent/core';
 import type { WorkspaceHandle } from '@fyllo-agent/core/spi';
-import { localSandbox, withSandbox } from '@fyllo-agent/sandbox';
+import { localSandbox } from '@fyllo-agent/sandbox-local';
 import { toolContext } from '@fyllo-agent/testing';
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
 import { type GitWorkspace, gitWorkspace } from '../src/git-workspace.js';

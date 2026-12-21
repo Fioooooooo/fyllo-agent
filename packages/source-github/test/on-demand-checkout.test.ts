@@ -1,9 +1,15 @@
 // A Worker checks out repositories on demand, fixes one, pushes it and opens its pull request.
 import { rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { allowlistGate, createFramework, loopRuntime, type Playbook } from '@fyllo-agent/core';
+import {
+  allowlistGate,
+  createFramework,
+  loopRuntime,
+  type Playbook,
+  withSandbox,
+} from '@fyllo-agent/core';
 import type { Source, SourceContext } from '@fyllo-agent/core/spi';
-import { localSandbox, withSandbox } from '@fyllo-agent/sandbox';
+import { localSandbox } from '@fyllo-agent/sandbox-local';
 import { type ModelStep, memoryStore, scriptedModel } from '@fyllo-agent/testing';
 import { gitWorkspace } from '@fyllo-agent/workspace-git';
 import { expect, onTestFinished, test } from 'vitest';

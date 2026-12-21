@@ -1,8 +1,9 @@
 import { rmSync } from 'node:fs';
 import { join } from 'node:path';
 import type { ToolDefinition } from '@fyllo-agent/core';
+import { withSandbox } from '@fyllo-agent/core';
 import type { Sandbox, WorkspaceHandle } from '@fyllo-agent/core/spi';
-import { localSandbox, withSandbox } from '@fyllo-agent/sandbox';
+import { localSandbox } from '@fyllo-agent/sandbox-local';
 import { toolContext } from '@fyllo-agent/testing';
 import { afterEach, expect, test } from 'vitest';
 import { type GitWorkspaceOptions, gitWorkspace } from '../src/index.js';

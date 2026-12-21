@@ -1,6 +1,7 @@
 import { join } from 'node:path';
 import type { TicketInfo } from '@fyllo-agent/core';
-import { localSandbox, withSandbox } from '@fyllo-agent/sandbox';
+import { withSandbox } from '@fyllo-agent/core';
+import { localSandbox } from '@fyllo-agent/sandbox-local';
 import { type GitWorkspaceOptions, gitWorkspace } from '../../src/git-workspace.js';
 
 export function localGit(options: GitWorkspaceOptions) {

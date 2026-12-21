@@ -8,8 +8,7 @@ import {
   type TicketInfo,
   type ToolDefinition,
 } from '@fyllo-agent/core';
-import type { Sandbox } from '@fyllo-agent/core/spi';
-import type { SandboxedWorkspace } from '@fyllo-agent/sandbox';
+import type { Sandbox, SandboxedWorkspace } from '@fyllo-agent/core/spi';
 import { type GitCredentials, GitError, git, writeAskpass } from './git.js';
 import { GitPushError, type GitPushResult, porcelainOutcome } from './push.js';
 import { workspaceTools } from './tools.js';

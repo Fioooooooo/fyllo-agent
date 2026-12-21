@@ -17,16 +17,16 @@ Use a TypeScript project with ES modules. Follow [Choosing a model](choosing-a-m
 **This example runs commands on the host.** `localSandbox` provides a separate directory, not isolation. Read [the deployment constraints](production.md#before-starting) before starting it.
 
 ```bash
-pnpm add @fyllo-agent/core @fyllo-agent/source-github @fyllo-agent/workspace-git @fyllo-agent/sandbox @fyllo-agent/store-sqlite
+pnpm add @fyllo-agent/core @fyllo-agent/source-github @fyllo-agent/workspace-git @fyllo-agent/sandbox-local @fyllo-agent/store-sqlite
 mkdir -p data
 ```
 
 ```ts
 // main.ts
-import { allowlistGate, createFramework } from '@fyllo-agent/core';
+import { allowlistGate, createFramework, withSandbox } from '@fyllo-agent/core';
 import { githubSource } from '@fyllo-agent/source-github';
 import { sqliteStore } from '@fyllo-agent/store-sqlite';
-import { localSandbox, withSandbox } from '@fyllo-agent/sandbox';
+import { localSandbox } from '@fyllo-agent/sandbox-local';
 import { gitWorkspace } from '@fyllo-agent/workspace-git';
 import bugfix from './playbooks/bugfix.js';
 import { createRuntime } from './src/runtime.js';

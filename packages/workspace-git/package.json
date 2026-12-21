@@ -29,10 +29,10 @@
     "node": ">=22.13"
   },
   "dependencies": {
-    "@fyllo-agent/core": "workspace:*",
-    "@fyllo-agent/sandbox": "workspace:*"
+    "@fyllo-agent/core": "workspace:*"
   },
   "devDependencies": {
-    "@fyllo-agent/testing": "workspace:*"
+    "@fyllo-agent/testing": "workspace:*",
+    "@fyllo-agent/sandbox-local": "workspace:*"
   }
 }

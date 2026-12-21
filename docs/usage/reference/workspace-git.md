@@ -1,10 +1,11 @@
 # @fyllo-agent/workspace-git
 
-Install `@fyllo-agent/workspace-git` and [`@fyllo-agent/sandbox`](sandbox.md). Git manages repositories. The backend manages where commands run.
+Install `@fyllo-agent/workspace-git` and a Sandbox backend such as [`@fyllo-agent/sandbox-local`](sandbox-local.md). Git manages repositories. The backend manages where commands run.
 
 ```ts
 import { gitWorkspace } from '@fyllo-agent/workspace-git';
-import { localSandbox, withSandbox } from '@fyllo-agent/sandbox';
+import { withSandbox } from '@fyllo-agent/core';
+import { localSandbox } from '@fyllo-agent/sandbox-local';
 
 const git = gitWorkspace({ root: './git', repository: 'https://github.com/acme/shop.git' });
 const provider = withSandbox(localSandbox({ root: './sandboxes' }), git, { kind: 'git' });
@@ -89,7 +90,7 @@ With `localSandbox` a command runs **on the host, as the engine's user**. The cl
 
 ## Constants
 
-`EXEC_DEFAULT_TIMEOUT_S` (120), `EXEC_MAX_TIMEOUT_S` (600), `EXEC_TAIL_CHARS` (3,000), `SANDBOX_OUTPUT_MAX` (200,000, from `@fyllo-agent/sandbox`). Types: `GitWorkspaceOptions`, `GitWorkspace`, `GitRepository`, `GitCredentials`, `GitCheckoutInfo`, `GitPushResult`, `GitRepositoryErrorCode`, `GitPushErrorCode`.
+`EXEC_DEFAULT_TIMEOUT_S` (120), `EXEC_MAX_TIMEOUT_S` (600), `EXEC_TAIL_CHARS` (3,000), `SANDBOX_OUTPUT_MAX` (200,000, from `@fyllo-agent/sandbox-local`). Types: `GitWorkspaceOptions`, `GitWorkspace`, `GitRepository`, `GitCredentials`, `GitCheckoutInfo`, `GitPushResult`, `GitRepositoryErrorCode`, `GitPushErrorCode`.
 
 ## Migration
 

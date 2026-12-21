@@ -242,7 +242,8 @@ A workspace is where a ticket's worker works: a checkout of a repository, a scra
 **For Git**, compose `@fyllo-agent/workspace-git` with a Sandbox. Use `repository` for an eager checkout or `repositories` for an allowlist. Workers get `workspace_repositories`, `workspace_acquire`, `workspace_read_file`, `workspace_search` (read), `workspace_write_file`, `workspace_edit_file` and `workspace_exec` (draft).
 
 ```ts
-import { localSandbox, withSandbox } from '@fyllo-agent/sandbox';
+import { withSandbox } from '@fyllo-agent/core';
+import { localSandbox } from '@fyllo-agent/sandbox-local';
 import { gitWorkspace } from '@fyllo-agent/workspace-git';
 
 const git = gitWorkspace({

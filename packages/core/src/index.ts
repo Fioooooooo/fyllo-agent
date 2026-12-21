@@ -71,6 +71,7 @@ export type { Logger } from './spi/logger.js';
 export { silentLogger } from './spi/logger.js';
 export type { Observer } from './spi/observer.js';
 export type { ModelRef, ToolResult } from './spi/runtime.js';
+export { withSandbox } from './spi/sandbox.js';
 export type { SecretResolver } from './spi/secrets.js';
 export type {
   StandardJSONSchemaV1,

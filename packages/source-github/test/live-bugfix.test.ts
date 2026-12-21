@@ -21,9 +21,10 @@ import {
   loopRuntime,
   type Ticket,
   ticketInfo,
+  withSandbox,
 } from '@fyllo-agent/core';
 import { aiSdkClient } from '@fyllo-agent/runtime-ai-sdk';
-import { localSandbox, withSandbox } from '@fyllo-agent/sandbox';
+import { localSandbox } from '@fyllo-agent/sandbox-local';
 import { cliSource, memoryStore } from '@fyllo-agent/testing';
 import { gitWorkspace } from '@fyllo-agent/workspace-git';
 import { expect, test } from 'vitest';

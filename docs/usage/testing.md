@@ -93,7 +93,7 @@ Tool results look like `Report accepted. Stage: echoed. Ticket: open.` or `Repor
 Install Git and the adapters below, and copy [the bug-fix Playbook](connecting-github.md#example-a-bug-fix-playbook) into `playbooks/bugfix.ts`. Run `pnpm exec vitest run bugfix.test.ts` after saving the test.
 
 ```bash
-pnpm add @fyllo-agent/source-github @fyllo-agent/sandbox @fyllo-agent/workspace-git
+pnpm add @fyllo-agent/source-github @fyllo-agent/sandbox-local @fyllo-agent/workspace-git
 ```
 
 `createHarness` covers matching, stages and messages. To test a playbook that changes code and opens pull requests, run the real pieces around a scripted model: the GitHub Source on `fakeGitHub()`, a `gitWorkspace` on a local bare repository, and the GitHub tools. `loopRuntime` with `scriptedModel` drives the worker through the real tools, so every step runs as in production except the model and GitHub's servers.
@@ -104,11 +104,11 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { allowlistGate, createFramework, loopRuntime } from '@fyllo-agent/core';
+import { allowlistGate, createFramework, loopRuntime, withSandbox } from '@fyllo-agent/core';
 import { githubSource } from '@fyllo-agent/source-github';
 import { fakeGitHub } from '@fyllo-agent/source-github/testing';
 import { memoryStore, type ModelStep, scriptedModel } from '@fyllo-agent/testing';
-import { localSandbox, withSandbox } from '@fyllo-agent/sandbox';
+import { localSandbox } from '@fyllo-agent/sandbox-local';
 import { gitWorkspace } from '@fyllo-agent/workspace-git';
 import { expect, test } from 'vitest';
 import bugfix from './playbooks/bugfix.js';
@@ -199,4 +199,4 @@ test('a labelled issue becomes a pull request', async ({ onTestFinished }) => {
 
 ## Sandbox contracts
 
-When writing a backend or a Sandboxed Workspace, run the [Sandbox contract suites](reference/sandbox.md#contract-suites) in Vitest.
+When writing a backend or a Sandboxed Workspace, run the [Sandbox contract suites](reference/testing.md#sandbox-suites) in Vitest.

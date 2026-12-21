@@ -25,7 +25,7 @@ Fyllo is pronounced FEE-loh (/ˈfiːloʊ/).
 | [`@fyllo-agent/store-sqlite`](packages/store-sqlite/README.md) | Durable Store on `node:sqlite` |
 | [`@fyllo-agent/runtime-ai-sdk`](packages/runtime-ai-sdk/README.md) | ModelClient for AI SDK providers |
 | [`@fyllo-agent/source-github`](packages/source-github/README.md) | Issue Triggers, comments, branch and PR tools |
-| [`@fyllo-agent/sandbox`](packages/sandbox/README.md) | Sandbox composition, local execution and contracts |
+| [`@fyllo-agent/sandbox-local`](packages/sandbox-local/README.md) | A Sandbox backend on the host, without isolation |
 | [`@fyllo-agent/workspace-git`](packages/workspace-git/README.md) | Git mirrors and on-demand checkouts inside a Sandbox |
 | [`@fyllo-agent/kit-markdown`](packages/kit-markdown/README.md) | Markdown knowledge for Workers |
 | [`@fyllo-agent/kit-skills`](packages/kit-skills/README.md) | Agent Skills for Workers |

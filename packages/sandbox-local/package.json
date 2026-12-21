@@ -1,12 +1,12 @@
 {
-  "name": "@fyllo-agent/sandbox",
+  "name": "@fyllo-agent/sandbox-local",
   "version": "0.0.1-beta",
-  "description": "Fyllo Sandbox composition, local execution and contract suites.",
+  "description": "Fyllo SandboxBackend on the host: commands run as the engine user, without isolation.",
   "license": "Apache-2.0",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/Fioooooooo/fyllo-agent.git",
-    "directory": "packages/sandbox"
+    "directory": "packages/sandbox-local"
   },
   "type": "module",
   "sideEffects": false,
@@ -14,10 +14,6 @@
     ".": {
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
-    },
-    "./contract": {
-      "types": "./dist/contract/index.d.ts",
-      "default": "./dist/contract/index.js"
     }
   },
   "files": [
@@ -35,12 +31,7 @@
   "dependencies": {
     "@fyllo-agent/core": "workspace:*"
   },
-  "peerDependencies": {
-    "vitest": ">=5"
-  },
-  "peerDependenciesMeta": {
-    "vitest": {
-      "optional": true
-    }
+  "devDependencies": {
+    "@fyllo-agent/testing": "workspace:*"
   }
 }

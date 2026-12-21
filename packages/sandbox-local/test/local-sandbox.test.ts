@@ -2,9 +2,11 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { TicketInfo } from '@fyllo-agent/core';
+import { withSandbox } from '@fyllo-agent/core';
+import type { SandboxedWorkspace } from '@fyllo-agent/core/spi';
+import { sandboxBackendContract } from '@fyllo-agent/testing/contract';
 import { expect, test } from 'vitest';
-import { sandboxBackendContract } from '../src/contract/index.js';
-import { localSandbox, type SandboxedWorkspace, withSandbox } from '../src/index.js';
+import { localSandbox, SANDBOX_OUTPUT_MAX } from '../src/index.js';
 
 async function fixture() {
   const root = await mkdtemp(join(tmpdir(), 'fyllo-sandbox-'));
@@ -17,6 +19,7 @@ async function fixture() {
 sandboxBackendContract('localSandbox', fixture);
 const ticket = { shortName: 'test' } as TicketInfo;
 const signal = new AbortController().signal;
+const run = { signal, timeoutMs: 5000 };
 test('acquire reuses preexisting files', async ({ onTestFinished }) => {
   const { root, backend, cleanup } = await fixture();
   onTestFinished(cleanup);
@@ -67,4 +70,16 @@ test('withSandbox composes without owning state or wrapping errors', async ({ on
   };
   await expect(provider.prepare(ticket, signal)).rejects.toBe(failure);
   expect(calls.at(-1)).toBe('acquire');
+});
+
+test('long output retains both ends and the full count', async ({ onTestFinished }) => {
+  const { root, cleanup } = await fixture();
+  onTestFinished(cleanup);
+  const n = SANDBOX_OUTPUT_MAX + 100;
+  const result = await (await localSandbox({ root }).acquire(ticket, signal)).exec(
+    ['sh', '-c', `printf "A%0${n}dZ" 0`],
+    run,
+  );
+  expect(result.totalChars).toBe(n + 2);
+  expect(result.output).toMatch(/^A0+\n… \(\d+ characters cut\) …\n0+Z$/);
 });

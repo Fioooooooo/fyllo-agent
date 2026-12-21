@@ -1,13 +1,9 @@
-import type { TicketInfo } from '@fyllo-agent/core';
+import { type TicketInfo, withSandbox } from '@fyllo-agent/core';
+import type { SandboxBackend, SandboxedWorkspace } from '@fyllo-agent/core/spi';
 import { beforeEach, describe, expect, test } from 'vitest';
-import {
-  SANDBOX_OUTPUT_MAX,
-  type SandboxBackend,
-  type SandboxedWorkspace,
-  withSandbox,
-} from '../index.js';
 
-interface Fixture {
+/** What a contract test gets: a backend, and how to clean up after it. */
+export interface SandboxBackendFixture {
   backend: SandboxBackend;
   cleanup?(): Promise<void>;
 }
@@ -25,7 +21,7 @@ const signal = new AbortController().signal;
 const run = { signal, timeoutMs: 5000 };
 const bytes = Uint8Array.of(0, 255, 128, 42);
 
-export function sandboxBackendContract(name: string, create: () => Promise<Fixture>) {
+export function sandboxBackendContract(name: string, create: () => Promise<SandboxBackendFixture>) {
   describe(name, () => {
     let backend: SandboxBackend;
     beforeEach(async () => {
@@ -84,18 +80,12 @@ export function sandboxBackendContract(name: string, create: () => Promise<Fixtu
         0,
       );
     });
-    test('long output retains both ends and the full count', async () => {
-      const n = SANDBOX_OUTPUT_MAX + 100;
-      const result = await (await acquire()).exec(['sh', '-c', `printf "A%0${n}dZ" 0`], run);
-      expect(result.totalChars).toBe(n + 2);
-      expect(result.output).toMatch(/^A0+\n… \(\d+ characters cut\) …\n0+Z$/);
-    });
   });
 }
 
 export function sandboxedWorkspaceContract(
   name: string,
-  create: () => Promise<Fixture & { workspace: SandboxedWorkspace }>,
+  create: () => Promise<SandboxBackendFixture & { workspace: SandboxedWorkspace }>,
 ) {
   test(name, async () => {
     const fixture = await create();

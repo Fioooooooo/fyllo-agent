@@ -20,7 +20,7 @@
       "path": "packages/workspace-git"
     },
     {
-      "path": "packages/sandbox"
+      "path": "packages/sandbox-local"
     },
     {
       "path": "packages/kit-markdown"
