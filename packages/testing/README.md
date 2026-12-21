@@ -10,8 +10,8 @@ They run Sources, playbooks and the Gate end to end, without tokens.
 
 ## Design
 
-- `docs/design/02-spi.md`: the interfaces that the fakes implement.
-- `docs/design/04-engine.md`: the engine that the harness drives.
+- `content/docs/design/02-spi.md`: the interfaces that the fakes implement.
+- `content/docs/design/04-engine.md`: the engine that the harness drives.
 
 ## Source layout
 
@@ -31,4 +31,4 @@ src/
 
 ## Docs
 
-API reference: [docs/usage/reference/testing.md](../../docs/usage/reference/testing.md).
+API reference: [content/docs/usage/reference/testing.md](../../content/docs/usage/reference/testing.md).

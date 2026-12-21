@@ -9,7 +9,7 @@
 
 ## Design
 
-[Playbook kits](../../docs/design/03-playbooks.md#kits)
+[Playbook kits](../../content/docs/design/03-playbooks.md#kits)
 
 ## Source layout
 
@@ -17,4 +17,4 @@
 
 ## Docs
 
-[API and example](../../docs/usage/reference/kit-markdown.md)
+[API and example](../../content/docs/usage/reference/kit-markdown.md)

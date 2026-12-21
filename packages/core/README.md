@@ -8,13 +8,13 @@ Every Fyllo application depends on this package.
 - No runtime dependencies. It imports no vendor SDK; adapters live in their own packages.
 - The engine core is pure: `decide(state, command, env)` returns changes, effects, events and a reply.
   Time and ids come in through `env`. All I/O happens in `shell/`.
-- Names follow `docs/design/01-domain-model.md`.
+- Names follow `content/docs/design/01-domain-model.md`.
 
 ## Design
 
-- `docs/design/01-domain-model.md`: Source, Trigger, Thread, Playbook, Ticket, Assignment, Stage.
-- `docs/design/02-spi.md`: the interfaces in `src/spi/`.
-- `docs/design/04-engine.md`: `decide`, effects, recovery.
+- `content/docs/design/01-domain-model.md`: Source, Trigger, Thread, Playbook, Ticket, Assignment, Stage.
+- `content/docs/design/02-spi.md`: the interfaces in `src/spi/`.
+- `content/docs/design/04-engine.md`: `decide`, effects, recovery.
 
 ## Entry points
 
@@ -38,5 +38,5 @@ src/
 
 ## Docs
 
-API reference: [docs/usage/reference/core.md](../../docs/usage/reference/core.md).
+API reference: [content/docs/usage/reference/core.md](../../content/docs/usage/reference/core.md).
 The published package ships all usage docs: `node_modules/@fyllo-agent/core/docs/README.md`.

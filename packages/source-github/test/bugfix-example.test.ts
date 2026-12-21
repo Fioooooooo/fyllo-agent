@@ -1,4 +1,4 @@
-// The example bug-fix playbook in docs/usage/connecting-github.md: it must be the tested file,
+// The example bug-fix playbook in content/docs/usage/connecting-github.md: it must be the tested file,
 // word for word, and it must behave as the guide says.
 import { readFileSync } from 'node:fs';
 import { allowlistGate, createFramework } from '@fyllo-agent/core';
@@ -12,7 +12,7 @@ const REPO = 'acme/app';
 
 test('the guide quotes the example playbook exactly', () => {
   const guide = readFileSync(
-    new URL('../../../docs/usage/connecting-github.md', import.meta.url),
+    new URL('../../../content/docs/usage/connecting-github.md', import.meta.url),
     'utf8',
   );
   const example = readFileSync(new URL('./helpers/bugfix-playbook.ts', import.meta.url), 'utf8');

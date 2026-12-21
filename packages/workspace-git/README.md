@@ -9,8 +9,8 @@ A `SandboxedWorkspace`. Wrap it with `withSandbox(backend, git, { kind: 'git' })
 
 ## Design
 
-- `docs/design/02-spi.md`: the `WorkspaceProvider` interface and pushing a branch.
-- `docs/design/05-safety.md`: credentials.
+- `content/docs/design/02-spi.md`: the `WorkspaceProvider` interface and pushing a branch.
+- `content/docs/design/05-safety.md`: credentials.
 
 ## Source layout
 
@@ -26,4 +26,4 @@ src/
 
 ## Docs
 
-API reference: [docs/usage/reference/workspace-git.md](../../docs/usage/reference/workspace-git.md).
+API reference: [content/docs/usage/reference/workspace-git.md](../../content/docs/usage/reference/workspace-git.md).

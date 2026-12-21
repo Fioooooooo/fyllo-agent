@@ -1,5 +1,5 @@
 // Public API of @fyllo-agent/core, for applications. Adapter authors: @fyllo-agent/core/spi.
-// See docs/usage/reference/core.md.
+// See content/docs/usage/reference/core.md.
 
 export { activityOf } from './core/activity.js';
 export type { Command, CommandType } from './core/commands.js';

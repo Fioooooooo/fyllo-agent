@@ -8,13 +8,13 @@ Fyllo is pronounced FEE-loh (/ˈfiːloʊ/).
 
 ## Using Fyllo
 
-- [Run your first Ticket](docs/usage/getting-started.md) without a model, tokens or GitHub.
-- [Build an application](docs/usage/README.md): supported features, guides and API reference.
+- [Run your first Ticket](content/docs/usage/getting-started.md) without a model, tokens or GitHub.
+- [Build an application](content/docs/usage/README.md): supported features, guides and API reference.
 - After installing `@fyllo-agent/core`, point your coding agent at `node_modules/@fyllo-agent/core/docs/README.md`.
 
 ## Design
 
-[Technical design](docs/design/README.md) explains the domain model, trade-offs and target behavior. The engine separates pure decisions (`decide`) from I/O. Integrations implement core interfaces without introducing vendor dependencies into core.
+[Technical design](content/docs/design/README.md) explains the domain model and its trade-offs. The engine separates pure decisions (`decide`) from I/O. Integrations implement core interfaces without introducing vendor dependencies into core.
 
 ## Layout
 
@@ -57,11 +57,11 @@ Run `pnpm run prepare` if install scripts were skipped or the hook command chang
 
 Upgrading from Fyllo's previous installer? If `git config --local --get core.hooksPath` prints `.githooks`, run `git config --local --unset core.hooksPath` before `pnpm install` to return to Git's default hooks directory.
 
-Edit `docs/usage/`, not the copy in `packages/core/docs/` made at pack time. Keep its links self-contained. Use a first line like `// playbooks/bugfix.ts` in a complete TypeScript block to check it as a file. Named files share a project; `*.test.ts` examples run without credentials. Leave partial snippets unnamed.
+Edit `content/docs/usage/`, not the copy in `packages/core/docs/` made at pack time. Keep its links self-contained. Use a first line like `// playbooks/bugfix.ts` in a complete TypeScript block to check it as a file. Named files share a project; `*.test.ts` examples run without credentials. Leave partial snippets unnamed.
 
 ### Adding a package
 
 1. Create `packages/<name>/` with `package.json` (name `@fyllo-agent/<name>`, same version as the other packages), `tsconfig.json` (copy one from an existing package), `src/index.ts` and a short `README.md` (copy the shape of an existing one).
 2. Add it to `references` in the root `tsconfig.json`, and to the package's own `references` for each workspace package it depends on.
-3. Link its README above and add its API reference to [Using Fyllo](docs/usage/README.md).
+3. Link its README above and add its API reference to [Using Fyllo](content/docs/usage/README.md).
 4. Run `pnpm install` and `pnpm check`.

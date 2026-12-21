@@ -10,7 +10,7 @@ A `Store` on Node.js's built-in `node:sqlite`, for an application that runs on o
 
 ## Design
 
-- `docs/design/02-spi.md`: the `Store` interface (`packages/core/src/spi/store.ts`) and the lease.
+- `content/docs/design/02-spi.md`: the `Store` interface (`packages/core/src/spi/store.ts`) and the lease.
 
 ## Source layout
 
@@ -23,4 +23,4 @@ src/
 
 ## Docs
 
-API reference: [docs/usage/reference/store-sqlite.md](../../docs/usage/reference/store-sqlite.md).
+API reference: [content/docs/usage/reference/store-sqlite.md](../../content/docs/usage/reference/store-sqlite.md).

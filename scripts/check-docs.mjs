@@ -14,11 +14,11 @@ import {
 import { dirname, join, resolve } from 'node:path';
 
 const read = (path) => readFileSync(path, 'utf8');
-const files = globSync(['*.md', 'docs/**/*.md', 'packages/*/README.md']);
+const files = globSync(['*.md', 'content/**/*.md', 'packages/*/README.md']);
 const examples = new Map();
 const pages = new Map();
 const imports = [];
-const usage = 'docs/usage/';
+const usage = 'content/docs/usage/';
 for (const file of files) {
   const text = read(file);
   const prose = text.replace(/^```([^\n]*)\n([\s\S]*?)^```$/gm, (_, lang, code) => {

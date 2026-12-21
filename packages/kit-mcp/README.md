@@ -10,7 +10,7 @@
 
 ## Design
 
-[Playbook kits](../../docs/design/03-playbooks.md#kits) and [risk levels](../../docs/design/05-safety.md#risk-levels)
+[Playbook kits](../../content/docs/design/03-playbooks.md#kits) and [risk levels](../../content/docs/design/05-safety.md#risk-levels)
 
 ## Source layout
 
@@ -18,4 +18,4 @@
 
 ## Docs
 
-[API and example](../../docs/usage/reference/kit-mcp.md)
+[API and example](../../content/docs/usage/reference/kit-mcp.md)

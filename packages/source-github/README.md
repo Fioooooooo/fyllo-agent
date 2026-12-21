@@ -10,8 +10,8 @@ A `Source` for GitHub issues, and host tools that push a ticket's branch and ope
 
 ## Design
 
-- `docs/design/02-spi.md`: the `Source` and `ToolDefinition` interfaces.
-- `docs/design/06-scenario-bugfix.md`: what this Source and its tools do in the bug-fix walkthrough.
+- `content/docs/design/02-spi.md`: the `Source` and `ToolDefinition` interfaces.
+- `content/docs/design/06-scenario-bugfix.md`: what this Source and its tools do in the bug-fix walkthrough.
 
 ## Source layout
 
@@ -29,4 +29,4 @@ src/
 
 ## Docs
 
-API reference: [docs/usage/reference/source-github.md](../../docs/usage/reference/source-github.md).
+API reference: [content/docs/usage/reference/source-github.md](../../content/docs/usage/reference/source-github.md).

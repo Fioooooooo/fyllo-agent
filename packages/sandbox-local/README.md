@@ -8,7 +8,7 @@
 
 ## Design
 
-See [Sandbox](../../docs/design/02-spi.md#sandbox) and [Isolation](../../docs/design/05-safety.md#isolation).
+See [Sandbox](../../content/docs/design/02-spi.md#sandbox) and [Isolation](../../content/docs/design/05-safety.md#isolation).
 
 ## Source layout
 
@@ -17,4 +17,4 @@ See [Sandbox](../../docs/design/02-spi.md#sandbox) and [Isolation](../../docs/de
 
 ## Docs
 
-[API](../../docs/usage/reference/sandbox-local.md)
+[API](../../content/docs/usage/reference/sandbox-local.md)

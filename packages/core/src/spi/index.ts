@@ -1,5 +1,5 @@
 // Public API of @fyllo-agent/core/spi: the interfaces and helpers for writing a Source, Store,
-// AgentRuntime, ModelClient or WorkspaceProvider. See docs/usage/reference/core.md.
+// AgentRuntime, ModelClient or WorkspaceProvider. See content/docs/usage/reference/core.md.
 
 export { itemPreview, READ_ITEMS_LIMIT, READ_ITEMS_MAX, textPage } from '../shell/read.js';
 export { decodeDocument, encodeDocument } from './codec.js';

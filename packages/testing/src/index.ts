@@ -1,4 +1,4 @@
-// Public API of @fyllo-agent/testing. See docs/usage/reference/testing.md.
+// Public API of @fyllo-agent/testing. See content/docs/usage/reference/testing.md.
 
 export type { CliSource, CliSourceOptions } from './cli-source.js';
 export { cliSource } from './cli-source.js';

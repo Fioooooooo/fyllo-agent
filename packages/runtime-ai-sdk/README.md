@@ -10,7 +10,7 @@ It lets `loopRuntime` from `@fyllo-agent/core` use any AI SDK provider as its mo
 
 ## Design
 
-- `docs/design/02-spi.md`: the `ModelClient` interface (`packages/core/src/spi/model.ts`).
+- `content/docs/design/02-spi.md`: the `ModelClient` interface (`packages/core/src/spi/model.ts`).
 
 ## Source layout
 
@@ -22,4 +22,4 @@ src/
 
 ## Docs
 
-API reference: [docs/usage/reference/runtime-ai-sdk.md](../../docs/usage/reference/runtime-ai-sdk.md).
+API reference: [content/docs/usage/reference/runtime-ai-sdk.md](../../content/docs/usage/reference/runtime-ai-sdk.md).
