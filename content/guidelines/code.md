@@ -31,6 +31,9 @@ Every agent that writes code in this repository follows these rules.
 
 ## Packages
 
+- **`core` is Fyllo, and `testing` belongs with it.** Everything Fyllo is and does lives in `core`. `testing` holds the fakes and contract suites that test `core` and check every integration. The other packages add no features to Fyllo. They are ready-made integrations, so an application can start without writing its own.
+- An application can replace any integration with its own code without changing `core`. If it can't, the integration holds something that belongs in `core`.
+- An integration only implements an SPI or a `WorkerKit`. It adds no concept, rule or engine behavior. When an integration needs one, that is a change to `core` and a design change.
 - `@fyllo-agent/core` and `@fyllo-agent/testing` are the framework.
   - `core` holds the domain model, the SPI and the engine.
   - `testing` holds the token-free harness: the in-memory Store, fake runtime and Workspace, scripted model, CLI Source, scenario harness and contract suites.
@@ -38,7 +41,7 @@ Every agent that writes code in this repository follows these rules.
 - An SPI's types live in `core`, and each implementation is its own package. When `testing` has a contract suite for the SPI, every implementation runs it.
 - `core` has **no runtime dependencies** and imports no vendor SDK. Anything that wraps a third-party library is its own package.
 - AI SDK types never leave `@fyllo-agent/runtime-ai-sdk`. Core and the SPI use Fyllo's own types.
-- Keep Fyllo's concepts, types and behavior in `core`. One integration's details never leak into `core` or `testing`, and `core` never depends on an integration.
+- One integration's details never leak into `core` or `testing`, and `core` never depends on an integration.
 - The repository stays generic. No content for one application.
 - All `@fyllo-agent/*` packages share one version number.
 
