@@ -1,0 +1,5 @@
+#!/usr/bin/perl
+# `setsid` for hosts without it, such as macOS: run a command in its own session and process group.
+use POSIX;
+POSIX::setsid() != -1 or die "setsid: $!";
+exec { $ARGV[0] } @ARGV or die "exec: $!";

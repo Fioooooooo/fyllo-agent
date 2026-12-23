@@ -16,6 +16,9 @@ import {
 
 type Options = Pick<SandboxOpts, 'apiKey' | 'domain' | 'metadata' | 'timeoutMs' | 'lifecycle'>;
 
+/** The host's programs, then `bin/setsid` for a host without `setsid`, such as macOS. */
+const PATH = `${process.env.PATH}:${join(import.meta.dirname, 'bin')}`;
+
 export const sandboxes = new Map<string, FakeSandbox>();
 
 /** What `list` answers while the list is frozen, as a real cloud's list lags. */
@@ -102,7 +105,7 @@ export class FakeSandbox {
       const [program, ...args] = options.shell as string[];
       const child = spawn(program as string, [...args, line], {
         cwd: this.path('.'),
-        env: { PATH: process.env.PATH, HOME: this.home, ...options.envs },
+        env: { PATH, HOME: this.home, ...options.envs },
         stdio: ['ignore', 'pipe', 'ignore'],
       });
       child.stdout.setEncoding('utf8').on('data', (s: string) => options.onStdout?.(s));
