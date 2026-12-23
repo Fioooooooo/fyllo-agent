@@ -68,6 +68,7 @@ Rules:
 | Workspace kind | Isolation |
 |---|---|
 | Git on `localSandbox` | Kit tool grants control exposure, not isolation. No container: commands run on the host, in the checkout, as the engine's user, with a clean environment and no secrets. A command can read what that user can and reach what the host can, so the deployment runs the engine as a dedicated user on a machine that holds nothing the model shouldn't read and has no route to production ([02](02-spi.md#workspace)). |
+| Git on `e2bSandbox` | Commands run in a cloud sandbox, one per Ticket, not on the engine's host. The engine keeps the cloud's API key; the sandbox never gets it. What a command can reach on the network is the template's and the cloud's setting. |
 | `observability` (incident) | No shell. Only host-side read tools against read-only accounts. |
 
 The framework process itself holds secrets, and workspace commands run next to it: a command can't read the engine's environment, but it can read the engine's files, so keep secrets out of files that user can read.

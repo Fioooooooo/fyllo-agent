@@ -15,6 +15,15 @@ export interface LocalSandboxOptions {
 
 /** Output kept by `localSandbox` per command; beyond it, the middle is cut. */
 export const SANDBOX_OUTPUT_MAX = 200_000;
+
+/** Collects output for a backend: keeps the first and last `max / 2` characters. */
+export class BoundedText {
+  constructor(max: number);
+  /** The whole length added, also the part that was cut. */
+  total: number;
+  add(s: string): void;
+  text(): string;
+}
 ```
 
 ## `localSandbox`

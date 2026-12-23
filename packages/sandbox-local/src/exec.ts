@@ -84,7 +84,7 @@ export function execOnHost(
 }
 
 /** Text that keeps its first and last `max / 2` characters. */
-class BoundedText {
+export class BoundedText {
   private head = '';
   private tail = '';
   total = 0;

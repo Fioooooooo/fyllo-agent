@@ -1,0 +1,54 @@
+# @fyllo-agent/sandbox-e2b
+
+`e2bSandbox` is a `SandboxBackend` on [E2B](https://e2b.dev) and on clouds compatible with the E2B SDK. Install `@fyllo-agent/sandbox-e2b` alongside `@fyllo-agent/core`, and combine it with a Workspace through `withSandbox` from `@fyllo-agent/core` ([Sandbox](core/workspace.md#sandbox)). It needs Node.js 22.19 or later.
+
+```ts
+/** One cloud sandbox per Ticket, on E2B or a cloud compatible with the E2B SDK. */
+export function e2bSandbox(options: E2bSandboxOptions): SandboxBackend;
+
+export interface E2bSandboxOptions {
+  /** The API key of E2B or of the compatible cloud. */
+  apiKey: string;
+  /** The template to start a Sandbox from. */
+  template: string;
+  /** The cloud's domain, without `https://`. Default: `e2b.app`. */
+  domain?: string;
+  /** How long a Sandbox runs after its last use before it pauses. Default: 5 minutes. */
+  timeoutMs?: number;
+}
+```
+
+## Example
+
+```ts
+import { withSandbox } from '@fyllo-agent/core';
+import { e2bSandbox } from '@fyllo-agent/sandbox-e2b';
+import { gitWorkspace } from '@fyllo-agent/workspace-git';
+
+const git = gitWorkspace({ root: './git', repository: 'https://github.com/acme/shop.git' });
+const backend = e2bSandbox({ apiKey: process.env.E2B_API_KEY as string, template: 'base' });
+const provider = withSandbox(backend, git, { kind: 'git' });
+```
+
+## Choosing a cloud
+
+Set `domain` to the domain that the cloud's documentation gives for `E2B_DOMAIN`, and use that cloud's API key and template. The SDK reaches the cloud's API at `https://api.<domain>`.
+
+The cloud must support these SDK features: listing sandboxes by metadata, `connect`, pausing a sandbox, and pausing at the time limit.
+
+## The template
+
+- It needs `sh` and `setsid` (from `util-linux` or BusyBox).
+- [`workspace-git`](workspace-git.md) also needs `git` and `grep`.
+- Commands run as the template's default user, with the template's environment.
+
+## `e2bSandbox`
+
+- **Finding the sandbox:** the metadata entry `fyllo-ticket` holds the Ticket's id, so a restarted engine finds the sandbox again. The cloud's list can lag by a few seconds, so the backend also remembers the ids in memory. Use one `e2bSandbox` per engine.
+- **Layout:** the Sandbox root is `work/` in the template's working directory.
+- **`acquire`:** connect to the Ticket's sandbox, which resumes a paused one, or create one from `template` when there is none or it was deleted.
+- **Time limit:** each call resumes a paused sandbox and moves its time limit to at least `timeoutMs` from now. `exec` adds the command's own `timeoutMs`, so the sandbox does not pause while a command runs. Keep the sum below the longest run time your cloud plan allows.
+- **`exec`:** the command runs in its own process group. When it exits, what it left running is killed. At the time limit or on abort, the group gets `SIGTERM`, then `SIGKILL` 2 s later.
+- **Exit codes:** a command that a signal ended reports the shell's exit code, 128 plus the signal's number, with `signal: null`. Only a command stopped by the time limit or an abort reports `exitCode: null` and its signal.
+- **Output:** cut like `localSandbox`'s, at [`SANDBOX_OUTPUT_MAX`](sandbox-local.md).
+- **`release('destroy')`:** delete the sandbox. **`release('keep')`:** pause it. The cloud may charge for a paused sandbox, and Fyllo never deletes it.

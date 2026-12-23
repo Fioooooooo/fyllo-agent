@@ -23,6 +23,9 @@
       "path": "packages/sandbox-local"
     },
     {
+      "path": "packages/sandbox-e2b"
+    },
+    {
       "path": "packages/kit-skills"
     },
     {

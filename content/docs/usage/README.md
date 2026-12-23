@@ -41,6 +41,7 @@ These pages ship in `@fyllo-agent/core`. Tell a coding agent: “Read `node_modu
 | [`@fyllo-agent/source-github`](reference/source-github.md) | `githubSource`: GitHub issues as Triggers, messages as comments, `tools()` for the ticket's branch and pull request; `fakeGitHub` for tests |
 | [`@fyllo-agent/store-sqlite`](reference/store-sqlite.md) | `sqliteStore`: the Store on `node:sqlite` for one machine |
 | [`@fyllo-agent/sandbox-local`](reference/sandbox-local.md) | `localSandbox`: a Sandbox backend on the host |
+| [`@fyllo-agent/sandbox-e2b`](reference/sandbox-e2b.md) | `e2bSandbox`: a Sandbox backend on E2B and compatible clouds |
 | [`@fyllo-agent/workspace-git`](reference/workspace-git.md) | `gitWorkspace`: on-demand Git checkouts in a Sandbox, file tools, commands and push |
 | [`@fyllo-agent/testing`](reference/testing.md) | `createHarness`, `fakeRuntime`, `scriptedModel`, `cliSource`, `echoPlaybook`, `memoryStore`, the store and model client contract suites |
 | [`@fyllo-agent/kit-skills`](reference/kit-skills.md) | `agentSkills` |

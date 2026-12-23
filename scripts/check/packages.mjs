@@ -9,6 +9,7 @@ const approved = [
   'kit-mcp',
   'kit-skills',
   'runtime-ai-sdk',
+  'sandbox-e2b',
   'sandbox-local',
   'source-github',
   'store-sqlite',

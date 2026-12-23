@@ -15,6 +15,7 @@ This document defines the contracts between the framework and the application. I
 @fyllo-agent/kit-skills        agentSkills WorkerKit
 @fyllo-agent/kit-mcp           MCP tools as a WorkerKit
 @fyllo-agent/sandbox-local     Sandbox backend on the host, without isolation
+@fyllo-agent/sandbox-e2b       Sandbox backend on E2B and clouds compatible with its SDK
 @fyllo-agent/workspace-git     Git checkouts in a Sandbox, host-side mirrors
 @fyllo-agent/web-ui            a panel (optional; later, name not final)
 ```
@@ -605,7 +606,7 @@ export interface SandboxExecResult {
 |---|---|
 | Core | The `Sandbox`, `SandboxBackend` and `SandboxedWorkspace` types, `withSandbox`, and the Workspace lifecycle. |
 | `@fyllo-agent/testing` | The contract tests (`@fyllo-agent/testing/contract`). |
-| A backend package (`sandbox-local`; later `sandbox-docker`, …) | One `SandboxBackend`: creating, reconnecting and releasing a Sandbox per Ticket; `exec` and file operations inside it; cleaning up everything inside it on `destroy`. |
+| A backend package (`sandbox-local`, `sandbox-e2b`; later `sandbox-docker`, …) | One `SandboxBackend`: creating, reconnecting and releasing a Sandbox per Ticket; `exec` and file operations inside it; cleaning up everything inside it on `destroy`. |
 | A Workspace package (`workspace-git`) | One `SandboxedWorkspace`: what goes into the Sandbox, its host-side records, its tools. |
 | The application | Choosing a backend and a Workspace and combining them with `withSandbox(…, { kind })`. |
 

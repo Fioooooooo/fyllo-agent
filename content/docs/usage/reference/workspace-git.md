@@ -1,6 +1,6 @@
 # @fyllo-agent/workspace-git
 
-Install `@fyllo-agent/workspace-git` and a Sandbox backend such as [`@fyllo-agent/sandbox-local`](sandbox-local.md). Git manages repositories. The backend manages where commands run.
+Install `@fyllo-agent/workspace-git` and a Sandbox backend such as [`@fyllo-agent/sandbox-local`](sandbox-local.md) or [`@fyllo-agent/sandbox-e2b`](sandbox-e2b.md). Git manages repositories. The backend manages where commands run.
 
 ```ts
 import { gitWorkspace } from '@fyllo-agent/workspace-git';
