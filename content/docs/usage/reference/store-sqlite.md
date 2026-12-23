@@ -6,7 +6,7 @@ A `Store` on Node.js's built-in `node:sqlite`, for an application that runs on o
 pnpm add @fyllo-agent/core @fyllo-agent/store-sqlite
 ```
 
-Requires Node.js 22.13 or later.
+Requires Node.js 22.19 or later.
 
 ## `sqliteStore(options): Store`
 

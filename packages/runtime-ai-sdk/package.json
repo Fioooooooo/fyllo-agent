@@ -26,7 +26,7 @@
     "access": "public"
   },
   "engines": {
-    "node": ">=22.13"
+    "node": ">=22.19"
   },
   "dependencies": {
     "@fyllo-agent/core": "workspace:*"

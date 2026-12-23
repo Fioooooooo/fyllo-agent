@@ -4,7 +4,7 @@ This test sends `!echo hello`, checks that a Worker replies, then ends the Ticke
 
 ## 1. Install
 
-Use Node.js 22.13 or later (24 recommended) and pnpm. In an empty directory:
+Use Node.js 22.19 or later (24 recommended) and pnpm. In an empty directory:
 
 ```bash
 pnpm init

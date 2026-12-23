@@ -4,7 +4,7 @@ A `Store` on Node.js's built-in `node:sqlite`, for an application that runs on o
 
 ## Rules
 
-- No third-party dependencies. Requires Node.js 22.13 or later.
+- No third-party dependencies. Requires Node.js 22.19 or later.
 - The engine and any standby share one database file, so they must run on the same machine.
 - It must pass the store contract tests from `@fyllo-agent/testing/contract`.
 

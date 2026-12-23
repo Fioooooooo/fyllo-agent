@@ -33,7 +33,7 @@ Fyllo is pronounced FEE-loh (/ˈfiːloʊ/).
 
 ## Development
 
-Requires Node.js 22.13 or later (24 recommended, see `.nvmrc`) and pnpm.
+Requires Node.js 22.19 or later (24 recommended, see `.nvmrc`) and pnpm.
 
 ```bash
 pnpm install

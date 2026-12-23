@@ -1,6 +1,6 @@
 # @fyllo-agent/sandbox-e2b
 
-`e2bSandbox` is a `SandboxBackend` on [E2B](https://e2b.dev) and on clouds compatible with the E2B SDK. Install `@fyllo-agent/sandbox-e2b` alongside `@fyllo-agent/core`, and combine it with a Workspace through `withSandbox` from `@fyllo-agent/core` ([Sandbox](core/workspace.md#sandbox)). It needs Node.js 22.19 or later.
+`e2bSandbox` is a `SandboxBackend` on [E2B](https://e2b.dev) and on clouds compatible with the E2B SDK. Install `@fyllo-agent/sandbox-e2b` alongside `@fyllo-agent/core`, and combine it with a Workspace through `withSandbox` from `@fyllo-agent/core` ([Sandbox](core/workspace.md#sandbox)).
 
 ```ts
 /** One cloud sandbox per Ticket, on E2B or a cloud compatible with the E2B SDK. */
