@@ -1,6 +1,6 @@
 {
   "name": "@fyllo-agent/kit-skills",
-  "version": "0.0.2",
+  "version": "0.0.3",
   "description": "Agent Skills for Fyllo Workers.",
   "license": "Apache-2.0",
   "repository": {

@@ -1,6 +1,6 @@
 {
   "name": "@fyllo-agent/kit-mcp",
-  "version": "0.0.2",
+  "version": "0.0.3",
   "description": "Model Context Protocol tools as a Fyllo WorkerKit.",
   "license": "Apache-2.0",
   "repository": {

@@ -1,6 +1,6 @@
 {
   "name": "@fyllo-agent/sandbox-e2b",
-  "version": "0.0.2",
+  "version": "0.0.3",
   "description": "Fyllo SandboxBackend on E2B and clouds compatible with the E2B SDK.",
   "license": "Apache-2.0",
   "repository": {
