@@ -44,6 +44,12 @@ export type CredentialBinding =
   | { type: 'https'; authorization: string }
   | { type: 'ssh'; identityFile: string };
 
+/**
+ * `notStarted`: the callback never ran. `returned`: check the value for command failure.
+ * `threw`: the command may have run; verify the outcome before retrying a write.
+ * A failed cleanup can leave access active, regardless of the operation's outcome.
+ * Errors and their causes are for the host only. Never log or return them verbatim.
+ */
 export interface CredentialResult<T> {
   operation:
     | { status: 'notStarted'; error: unknown }

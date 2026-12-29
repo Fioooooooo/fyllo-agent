@@ -15,8 +15,8 @@ export interface E2bSandboxOptions {
   domain?: string;
   /** How long a Sandbox runs after its last use before it pauses. Default: 5 minutes. */
   timeoutMs?: number;
-  /** Both are off by default. temporaryFile puts the private key itself in the sandbox. */
-  credentials?: { https?: 'egress'; ssh?: 'temporaryFile' };
+  /** Off by default. HTTPS owns egress. SSH writes the private key into the sandbox. */
+  credentials?: readonly ('https' | 'ssh')[];
 }
 ```
 
@@ -34,7 +34,7 @@ const provider = withSandbox(backend, git, { kind: 'git' });
 
 ## Credentials
 
-Enable only the methods your host tools use. E2B implements [`withCredentials`](core/workspace.md#credentials-for-one-operation) even when both methods are off. A request for a disabled method returns `notStarted` without calling `use`. This does not change how `gitWorkspace` fetches or pushes.
+List only the methods your host tools use. Omit `credentials` to disable both, or set `credentials: ['https', 'ssh']` to enable both. E2B implements [`withCredentials`](core/workspace.md#credentials-for-one-operation) even when both are off. Disabled methods return `notStarted`. This does not change how `gitWorkspace` fetches or pushes.
 
 ```ts
 import { e2bSandbox } from '@fyllo-agent/sandbox-e2b';
@@ -42,23 +42,25 @@ import { e2bSandbox } from '@fyllo-agent/sandbox-e2b';
 const backend = e2bSandbox({
   apiKey: process.env.E2B_API_KEY as string,
   template: 'base',
-  credentials: { https: 'egress' },
+  credentials: ['https'],
 });
 ```
 
-**HTTPS Basic.** Use a trusted DNS host on port 443. The rule applies to the whole host, not a repository. The cloud must support [randomized placeholders](https://docs.e2b.dev/secrets/inject#randomized-placeholders) and [network updates](https://docs.e2b.dev/network/internet-access#updating-network-settings-on-a-running-sandbox). Clients must trust the proxy CA. The backend stores the encoded Basic value in a temporary E2B Secret. Only a single matching `Authorization` header gets the real value at egress. Other processes with the placeholder can also use it.
+**HTTPS Basic.** Pass `new URL(url).origin` for a trusted DNS host on port 443. The rule applies to the whole host, not a repository. The cloud must support [randomized placeholders](https://docs.e2b.dev/secrets/inject#randomized-placeholders) and [network updates](https://docs.e2b.dev/network/internet-access#updating-network-settings-on-a-running-sandbox). Clients must trust the proxy CA. The backend stores the encoded Basic value in a temporary E2B Secret. Only a single matching `Authorization` header gets the real value at egress. Other processes with the placeholder can also use it.
 
 **Network ownership.** Enable HTTPS only when this backend is the sole manager of the sandbox's outbound network policy. It creates sandboxes with default internet access. It installs just the header rule with `updateNetwork({ rules })`, so other hosts remain reachable. Cleanup resets egress with `updateNetwork({})`. Both calls replace the whole policy. Do not enable HTTPS on a cloud that needs custom restrictions, DNS servers, a proxy or other rules to survive these updates.
 
-**SSH.** Set `credentials: { ssh: 'temporaryFile' }` only if the entire sandbox can be trusted with the private key. The backend stages it outside `work/` in a private directory (0700) with file mode 0600. It needs `mkdir`, `chmod` and `rm`. Other processes running as the same user can copy the key. Removing the file cannot revoke copies.
+**SSH.** Set `credentials: ['ssh']` only if the entire sandbox can be trusted with the private key. The backend stages it outside `work/` in a private directory (0700) with file mode 0600. It needs `mkdir`, `chmod` and `rm`. Other processes running as the same user can copy the key. Removing the file cannot revoke copies.
 
 Prefer a deploy key scoped to one repository over a personal key. Grant write access only for pushes. Use a key without a passphrase: the non-interactive command cannot answer a passphrase prompt.
 
 **Cancellation.** During setup, cancellation stops the next step. A remote write already in progress has its own 10-second deadline. The backend waits for it to finish or time out before cleanup.
 
-**Cleanup.** The backend resumes a paused sandbox before resetting egress or removing the SSH key directory. Each cleanup step has its own 10-second deadline. HTTPS retries a failed reset once within that deadline, then attempts to destroy the Secret even if the reset failed. If the cloud refused to create the Secret, there is nothing to delete. If the outcome is unknown, the backend attempts deletion by the unique name and reports `failed` unless it can confirm deletion. Check both `operation` and `cleanup`.
+**Cleanup.** The backend resumes a paused sandbox before resetting egress or removing the SSH key directory. Each step gets 10 seconds. HTTPS retries a failed reset once within that deadline, then attempts to delete the Secret by its unique name even if the reset failed. A missing Secret counts as deleted. A late create can still leave an unused Secret after deletion.
 
-**Recovery.** On every `acquire` of an existing sandbox, including after an engine restart, the backend waits for earlier credential operations and their cleanup. With SSH enabled, it removes reserved `.fyllo-ssh-*` directories next to `work/`. With HTTPS enabled, it resets egress. It attempts both enabled steps and rejects `acquire` if either fails. A host crash can still leave a Secret in E2B: resetting egress removes the rule, not the Secret. Inside `use`, use the current handle rather than waiting for another `acquire` or `release('keep')` on the same sandbox.
+**Recovery.** Use one backend per sandbox. On reconnect, including after a restart, `acquire` waits for earlier credential operations and their cleanup. It removes reserved `.fyllo-ssh-*` directories next to `work/` for SSH and resets egress for HTTPS. It attempts each enabled step and rejects if any fails. Resetting egress cannot delete a Secret left behind by a host crash.
+
+Inside `use`, run commands on the current handle. Waiting for another `withCredentials`, `acquire` or `release('keep')` on the same sandbox would deadlock.
 
 ## Choosing a cloud
 

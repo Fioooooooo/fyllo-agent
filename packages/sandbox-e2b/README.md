@@ -14,11 +14,9 @@ See [Sandbox](../../content/docs/design/02-spi.md#sandbox) and [Isolation](../..
 
 ## Source layout
 
-- `src/e2b-sandbox.ts`: the backend and its file operations.
+- `src/e2b-sandbox.ts`: the backend, its per-sandbox queue and file operations.
 - `src/exec.ts`: running a command in the sandbox.
-- `src/credential-queue.ts`: serialization and cancellation per sandbox id.
-- `src/credential-steps.ts`: setup deadlines and cleanup in reverse order.
-- `src/credentials.ts`: opt-in credential lifecycle and temporary SSH files.
+- `src/credentials.ts`: credential setup, temporary SSH files, cleanup and recovery.
 - `src/egress.ts`: HTTPS Basic through E2B's egress proxy.
 
 ## Tests

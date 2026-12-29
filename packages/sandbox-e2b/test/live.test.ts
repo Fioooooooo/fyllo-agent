@@ -2,9 +2,8 @@
 import { randomUUID } from 'node:crypto';
 import type { TicketInfo } from '@fyllo-agent/core';
 import { sandboxBackendContract } from '@fyllo-agent/testing/contract';
-import { describe, test, vi } from 'vitest';
+import { assert, describe, expect, test, vi } from 'vitest';
 import { e2bSandbox } from '../src/index.js';
-import { checkBasic } from './helpers/basic.js';
 
 const {
   FYLLO_LIVE_E2B_API_KEY: apiKey = '',
@@ -21,7 +20,7 @@ describe.skipIf(!apiKey || !template)('live', () => {
     apiKey,
     template,
     domain,
-    credentials: { https: 'egress', ssh: 'temporaryFile' },
+    credentials: ['https', 'ssh'],
   });
   // Keep recovery and deletion scoped to this run, even on a shared cloud account.
   const ticket = { id: `contract-${randomUUID()}` } as TicketInfo;
@@ -37,10 +36,44 @@ describe.skipIf(!apiKey || !template)('live', () => {
     'HTTPS header matching leaves a second host reachable',
     async ({ onTestFinished }) => {
       onTestFinished(cleanup);
-      const sandbox = await backend.acquire(ticket, new AbortController().signal);
+      const signal = new AbortController().signal;
+      const sandbox = await backend.acquire(ticket, signal);
       const { origin, hostname } = new URL(url);
       const other = hostname === 'example.com' ? 'https://example.org/' : 'https://example.com/';
-      await checkBasic(sandbox, origin, url, other);
+      assert(sandbox.withCredentials);
+      const result = await sandbox.withCredentials(
+        {
+          type: 'https',
+          origin,
+          auth: { type: 'basic', username: 'alice', password: 'test-password' },
+        },
+        { signal },
+        async ({ authorization }) => {
+          const codes = [];
+          for (const [target, ...headers] of [
+            [url],
+            [url, authorization],
+            [url, authorization, authorization],
+            [url, `${authorization}-wrong`],
+            [other],
+          ] as const) {
+            const args = headers.flatMap((_, i) => ['-H', `"Authorization: $H${i}"`]);
+            const env = Object.fromEntries(headers.map((header, i) => [`H${i}`, header]));
+            const command = `curl -qs -o /dev/null -w '%{http_code}' ${args.join(' ')} -- "$1"`;
+            const response = await sandbox.exec(['sh', '-c', command, 'sh', target], {
+              signal,
+              env,
+              timeoutMs: 15_000,
+            });
+            codes.push(response.output);
+          }
+          return codes;
+        },
+      );
+      expect(result).toEqual({
+        operation: { status: 'returned', value: ['401', '200', '401', '401', '200'] },
+        cleanup: { status: 'completed' },
+      });
     },
   );
 });

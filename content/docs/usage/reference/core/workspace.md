@@ -149,9 +149,8 @@ export async function checkRemote({ workspace, secrets, signal }: ToolContext): 
 ```
 
 - **Scope:** await the command inside `use`. Pass it the same signal. Never retain or return the binding. Requests on the same Sandbox queue through cleanup, even across handles. Do not nest them. Ordinary commands inherit no binding.
-- **Operation:** `notStarted` means no callback (including cancellation while waiting or preparing). `returned` preserves the value, including failed command results. `threw` preserves the original error; the command may have run. Check the remote before repeating a write.
-- **Cleanup:** `completed` means cleanup finished or nothing needed cleaning. On `failed`, access may remain. Decide whether to keep using the Sandbox. Cleanup never retries the operation. A host crash can leave resources behind.
-- **Disclosure:** keep requests, bindings, temporary paths and raw errors out of logs, tool results and Workspace handles. Sanitize before throwing: the framework can log errors before redacting results.
+- **Results:** check both fields. A thrown callback may have completed a write. Verify it before retrying. If cleanup failed, decide whether the Sandbox is safe to reuse.
+- **Disclosure:** error causes can contain sensitive data. Keep raw errors, requests, bindings and temporary paths out of logs, tool results and Workspace handles. Sanitize before throwing.
 
 ### Backends and Sandboxed Workspaces
 

@@ -635,9 +635,9 @@ export interface SandboxExecResult {
 
 **Credentials for one operation.** The application selects the destination, account and delivery method. A host tool requests a binding for an HTTPS origin or an SSH key. If the Sandbox lacks `withCredentials`, the tool must stop before starting an authenticated command. The backend never substitutes another method. Ordinary `exec` calls inherit no credentials.
 
-1. Serialize requests by Sandbox id across handles, including cleanup. A cancelled waiter leaves immediately. Different Sandboxes run independently. Never nest requests on the same Sandbox. Ordinary `exec` stays outside the queue.
+1. One backend owns a Sandbox. It serializes requests by Sandbox id across handles, including cleanup. A cancelled waiter returns immediately. Different Sandboxes run independently. Callers must not nest requests on the same Sandbox. Ordinary `exec` stays outside the queue.
 2. Prepare the binding. If preparation fails or the signal aborts before `use`, skip it (`notStarted`). Otherwise call `use` once and keep its value (`returned`) or original error (`threw`). The tool passes the same signal to `exec` and waits for it to finish inside `use`.
-3. In `finally`, clean up even resources whose creation was not acknowledged. Give independent steps their own deadlines and attempt each even if an earlier step failed. Wait for cleanup. Report `failed` for any failure, timeout or uncertain outcome, independently of the operation. Never retry the callback or retire the Sandbox automatically. See [Credentials](05-safety.md#credentials).
+3. Always clean up, including resources whose creation was not acknowledged. Give independent steps their own deadlines and attempt each even if an earlier step failed. Wait for cleanup and report failures separately from the operation. Never retry the callback or retire the Sandbox automatically. See [Credentials](05-safety.md#credentials).
 
 | Who | Owns |
 |---|---|

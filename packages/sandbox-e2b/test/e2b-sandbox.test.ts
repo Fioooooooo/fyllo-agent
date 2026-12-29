@@ -10,7 +10,7 @@ const ticket = (id: string) => ({ id }) as TicketInfo;
 const signal = new AbortController().signal;
 
 sandboxBackendContract('e2bSandbox', async () => ({
-  backend: e2bSandbox({ ...options, credentials: { https: 'egress', ssh: 'temporaryFile' } }),
+  backend: e2bSandbox({ ...options, credentials: ['https', 'ssh'] }),
 }));
 
 test('options select the cloud, the template and the time limit', async () => {
