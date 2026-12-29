@@ -272,5 +272,7 @@ Install Vitest 5 or later. Import `sandboxBackendContract` and `sandboxedWorkspa
 
 | Suite | Async factory result | Checks |
 |---|---|---|
-| `sandboxBackendContract(name, create)` | `{ backend }` | Execution, files and lifecycle |
+| `sandboxBackendContract(name, create)` | `{ backend, credentialTypes? }` | Execution, files, lifecycle and optional credentials |
 | `sandboxedWorkspaceContract(name, create)` | `{ backend, workspace }` | Repeated preparation and release through `withSandbox` |
+
+If your Sandbox implements [`withCredentials`](core/workspace.md#credentials-for-one-operation), the suite checks both methods by default. For a fixture that enables only one, return `{ backend, credentialTypes: ['https'] }` or `{ backend, credentialTypes: ['ssh'] }`. The suite checks cancellation and the binding for each selected method. HTTPS uses a dummy account for `git.example.com`. SSH uses a temporary host file with a fake key and reads the staged file with a command inside the callback. No remote login is needed.

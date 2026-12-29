@@ -5,6 +5,7 @@
 ## Rules
 
 - One cloud sandbox per Ticket. The Ticket's id in the sandbox's metadata finds it again after a restart.
+- Reconnecting cleans up the enabled credential methods before returning the sandbox. HTTPS requires exclusive control of egress and resets it to the default.
 - E2B SDK types never leave this package.
 
 ## Design
@@ -13,8 +14,10 @@ See [Sandbox](../../content/docs/design/02-spi.md#sandbox) and [Isolation](../..
 
 ## Source layout
 
-- `src/e2b-sandbox.ts`: the backend and its file operations.
+- `src/e2b-sandbox.ts`: the backend, its per-sandbox queue and file operations.
 - `src/exec.ts`: running a command in the sandbox.
+- `src/credentials.ts`: credential setup, temporary SSH files, cleanup and recovery.
+- `src/egress.ts`: HTTPS Basic through E2B's egress proxy.
 
 ## Tests
 
@@ -25,7 +28,9 @@ FYLLO_LIVE_E2B_API_KEY=… FYLLO_LIVE_E2B_TEMPLATE=base \
   pnpm vitest run packages/sandbox-e2b/test/live.test.ts
 ```
 
-Set `FYLLO_LIVE_E2B_DOMAIN` for a cloud other than E2B.
+Set `FYLLO_LIVE_E2B_DOMAIN` for a cloud other than E2B. The contract creates a temporary Secret and stages a dummy SSH key. Each run uses a unique Ticket id.
+
+To exercise the proxy, set `FYLLO_LIVE_E2B_BASIC_URL` to a trusted HTTPS test endpoint that returns 200 for Basic `alice:test-password` and 401 for anonymous requests. While the rule is active, the test also checks anonymous access to `example.com` (or `example.org` if the endpoint uses `example.com`). The template needs `curl` for this check.
 
 ## Docs
 

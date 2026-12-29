@@ -29,6 +29,9 @@ export type {
 } from './runtime.js';
 export { renderSections } from './runtime.js';
 export type {
+  CredentialBinding,
+  CredentialRequest,
+  CredentialResult,
   Sandbox,
   SandboxBackend,
   SandboxExecOptions,

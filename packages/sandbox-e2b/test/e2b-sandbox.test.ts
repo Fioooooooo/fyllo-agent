@@ -1,20 +1,17 @@
+import './helpers/mock-e2b.js';
 import type { TicketInfo } from '@fyllo-agent/core';
 import { sandboxBackendContract } from '@fyllo-agent/testing/contract';
-import { afterEach, expect, test, vi } from 'vitest';
+import { expect, test } from 'vitest';
 import { e2bSandbox } from '../src/index.js';
-import { FakeSandbox, freezeList, removeSandboxes, sandboxes } from './helpers/fake-sandbox.js';
-
-vi.mock('e2b', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('e2b')>()),
-  Sandbox: (await import('./helpers/fake-sandbox.js')).FakeSandbox,
-}));
+import { FakeSandbox, freezeList, sandboxes } from './helpers/fake-sandbox.js';
 
 const options = { apiKey: 'key', template: 'node' };
 const ticket = (id: string) => ({ id }) as TicketInfo;
 const signal = new AbortController().signal;
 
-afterEach(removeSandboxes);
-sandboxBackendContract('e2bSandbox', async () => ({ backend: e2bSandbox(options) }));
+sandboxBackendContract('e2bSandbox', async () => ({
+  backend: e2bSandbox({ ...options, credentials: ['https', 'ssh'] }),
+}));
 
 test('options select the cloud, the template and the time limit', async () => {
   await e2bSandbox(options).acquire(ticket('a'), signal);

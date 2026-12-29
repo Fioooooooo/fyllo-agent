@@ -333,7 +333,7 @@ What the framework does with it:
 
 `ticket.shortName` (on `TicketInfo`) is made for directories, branches and project names: `<playbook>-<up to 4 title words>-<last 6 characters of the ticket id>`, e.g. `bugfix-null-pointer-on-login-7k2qpx`, lowercase ASCII letters, digits and `-`, at most 48 characters.
 
-**Never put secrets in a workspace.** A worker's commands run there; whatever is in its files or `env` can end up in the model's context. Tools that need credentials run on the host and use `ctx.secrets` (see [Secrets](#secrets)).
+**Keep secrets out of the checkout, Workspace description and `env`.** Host tools use [`ctx.secrets`](#secrets). To authenticate a single Sandbox command, use [`withCredentials`](reference/core/workspace.md#credentials-for-one-operation) only if the account's permissions are safe for every process in that Sandbox.
 
 Give each provider its own `kind`. The engine checks tool conflicts, not provider kinds. See [Workspace registration](reference/core/workspace.md#workspaces).
 

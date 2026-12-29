@@ -10,6 +10,7 @@ import {
   CommandExitError,
   type CommandStartOpts,
   FileNotFoundError,
+  type SandboxNetworkInfo,
   SandboxNotFoundError,
   type SandboxOpts,
 } from 'e2b';
@@ -46,6 +47,7 @@ export class FakeSandbox {
   timeoutMs: number | undefined;
   readonly template: string;
   readonly options: Options;
+  network: SandboxNetworkInfo = {};
 
   constructor(template: string, options: Options) {
     this.template = template;
@@ -83,6 +85,12 @@ export class FakeSandbox {
     return this;
   }
 
+  async updateNetwork(network: FakeSandbox['network'], { signal }: { signal: AbortSignal }) {
+    signal.throwIfAborted();
+    if (this.state === 'paused') throw new Error('The sandbox is paused');
+    this.network = network;
+  }
+
   private path(path: string) {
     if (this.state === 'paused') throw new Error('The sandbox is paused');
     return join(this.home, path);
@@ -94,7 +102,8 @@ export class FakeSandbox {
       readFile(this.path(path)).catch((e) => {
         throw new FileNotFoundError(e.message);
       }),
-    write: async (path: string, data: Blob) => {
+    write: async (path: string, data: Blob, { signal }: { signal?: AbortSignal } = {}) => {
+      signal?.throwIfAborted();
       await mkdir(dirname(this.path(path)), { recursive: true });
       await writeFile(this.path(path), await data.bytes());
     },
@@ -108,7 +117,11 @@ export class FakeSandbox {
         env: { PATH, HOME: this.home, ...options.envs },
         stdio: ['ignore', 'pipe', 'ignore'],
       });
-      child.stdout.setEncoding('utf8').on('data', (s: string) => options.onStdout?.(s));
+      let stdout = '';
+      child.stdout.setEncoding('utf8').on('data', (s: string) => {
+        if (options.retainOutput !== false) stdout += s;
+        options.onStdout?.(s);
+      });
       const handle = {
         exitCode: undefined as number | undefined,
         wait: () => ended,
@@ -121,7 +134,7 @@ export class FakeSandbox {
           else reject(new CommandExitError({ exitCode, stdout: '', stderr: '' }));
         });
       });
-      return options.background ? handle : ended;
+      return options.background ? handle : ended.then(() => ({ stdout }));
     },
   };
 }
