@@ -15,6 +15,8 @@ export interface E2bSandboxOptions {
   domain?: string;
   /** How long a Sandbox runs after its last use before it pauses. Default: 5 minutes. */
   timeoutMs?: number;
+  /** Both are off by default. temporaryFile puts the private key itself in the sandbox. */
+  credentials?: { https?: 'egress'; ssh?: 'temporaryFile' };
 }
 ```
 
@@ -29,6 +31,28 @@ const git = gitWorkspace({ root: './git', repository: 'https://github.com/acme/s
 const backend = e2bSandbox({ apiKey: process.env.E2B_API_KEY as string, template: 'base' });
 const provider = withSandbox(backend, git, { kind: 'git' });
 ```
+
+## Credentials
+
+Enable only the methods your host tools use. This does not change how `gitWorkspace` fetches or pushes. See [calling `withCredentials`](core/workspace.md#credentials-for-one-operation).
+
+```ts
+import { e2bSandbox } from '@fyllo-agent/sandbox-e2b';
+
+const backend = e2bSandbox({
+  apiKey: process.env.E2B_API_KEY as string,
+  template: 'base',
+  credentials: { https: 'egress' },
+});
+```
+
+**HTTPS Basic.** Use a trusted DNS host on port 443. The rule applies to the whole host, not a repository. The cloud must support [randomized placeholders](https://docs.e2b.dev/secrets/inject#randomized-placeholders) and [network updates](https://docs.e2b.dev/network/internet-access#updating-network-settings-on-a-running-sandbox). Clients must trust the proxy CA. The backend stores the encoded Basic value in a temporary E2B Secret. Only a single matching `Authorization` header gets the real value at egress. Other processes with the placeholder can also use it.
+
+Use one backend as the only network manager. It records the policy when it creates the sandbox and checks it again before each request. HTTPS returns `notStarted` for a sandbox discovered after a restart, an unknown or changed policy, existing transforms or an upstream proxy: E2B can hide settings needed for restoration. A restricted policy must already allow the host by name or wildcard. On an unrestricted sandbox, the temporary policy limits egress to the target domain and DNS. This affects other commands too.
+
+**SSH.** Set `credentials: { ssh: 'temporaryFile' }` only if the entire sandbox can be trusted with the private key. The backend stages it outside `work/` in a private directory (0700) with file mode 0600. It needs `mkdir`, `chmod` and `rm`. Other processes running as the same user can copy the key. Removing the file cannot revoke copies.
+
+**Cleanup.** HTTPS restores the original network policy, then attempts to destroy the Secret even if restoration failed. SSH removes the temporary directory and key. Each step has its own 10-second deadline independent of cancellation. Check both `operation` and `cleanup`.
 
 ## Choosing a cloud
 

@@ -1,0 +1,389 @@
+import './helpers/mock-e2b.js';
+import { readdir, readFile, stat, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { dirname, join } from 'node:path';
+import { inspect } from 'node:util';
+import type { TicketInfo } from '@fyllo-agent/core';
+import { Secret } from 'e2b';
+import { assert, expect, test, vi } from 'vitest';
+import { type E2bSandboxOptions, e2bSandbox } from '../src/index.js';
+import { auth, checkBasic } from './helpers/basic.js';
+import { FakeSandbox, sandboxes } from './helpers/fake-sandbox.js';
+import { secretInfo } from './helpers/mock-e2b.js';
+
+const ticket = { id: 'a' } as TicketInfo;
+const signal = new AbortController().signal;
+const run = { signal, timeoutMs: 5000 };
+const connection = { apiKey: 'test-key', domain: 'cloud.example.com' };
+const options = { ...connection, template: 'node' };
+const enabled = { https: 'egress', ssh: 'temporaryFile' } as const;
+const host = 'git.example.com';
+const https = {
+  type: 'https',
+  origin: `https://${host}`,
+  auth,
+} as const;
+const ssh = (path: string) => ({ type: 'ssh', auth: { type: 'privateKey', path } }) as const;
+const encoded = Buffer.from('alice:test-password').toString('base64');
+
+async function setup(credentials: E2bSandboxOptions['credentials'] = enabled) {
+  const backend = e2bSandbox({ ...options, credentials });
+  const sandbox = await backend.acquire(ticket, signal);
+  const [remote] = sandboxes.values();
+  assert(remote && sandbox.withCredentials);
+  return { backend, remote, sandbox, withCredentials: sandbox.withCredentials };
+}
+
+test('each mechanism needs explicit opt-in', async () => {
+  const { withCredentials, remote } = await setup({});
+  const use = vi.fn(async () => true);
+  for (const request of [https, ssh('unused')]) {
+    const result = await withCredentials(request, { signal }, use);
+    expect(result.operation.status).toBe('notStarted');
+    expect(result.cleanup.status).toBe('completed');
+  }
+  expect(use).not.toHaveBeenCalled();
+  expect(Secret.create).not.toHaveBeenCalled();
+  expect(await readdir(remote.home)).toEqual(['work']);
+});
+
+test.each([
+  'https://git.example.com:8443',
+  'http://git.example.com',
+  'https://*.example.com',
+  'https://127.0.0.1',
+  'https://git.example.com/repo',
+  'https://alice@git.example.com',
+])('rejects a non-origin or unsafe rule target: %s', async (origin) => {
+  const { withCredentials } = await setup();
+  const { operation } = await withCredentials({ ...https, origin }, { signal }, async () => true);
+  expect(operation.status).toBe('notStarted');
+  expect(Secret.create).not.toHaveBeenCalled();
+});
+
+test.each([
+  { denyOut: ['0.0.0.0/0'], allowOut: ['other.example.com'] },
+  { rules: { [host]: [{ transform: {} }] } },
+  { egressProxy: { address: 'proxy.example.com:1080' } },
+])('rejects a blocked destination or incomplete network snapshot: %j', async (network) => {
+  vi.spyOn(FakeSandbox.prototype, 'getInfo').mockResolvedValue({
+    network,
+    allowInternetAccess: undefined,
+  });
+  const { withCredentials } = await setup();
+  expect((await withCredentials(https, { signal }, async () => true)).operation.status).toBe(
+    'notStarted',
+  );
+  expect(Secret.create).not.toHaveBeenCalled();
+});
+
+test('does not overwrite a changed network or take over a discovered sandbox', async () => {
+  const { remote, withCredentials } = await setup();
+  remote.network.dnsServers = [];
+  expect((await withCredentials(https, { signal }, async () => true)).operation.status).toBe(
+    'notStarted',
+  );
+  const other = await setup();
+  expect((await other.withCredentials(https, { signal }, async () => true)).operation.status).toBe(
+    'notStarted',
+  );
+  expect(Secret.create).not.toHaveBeenCalled();
+});
+
+test('only one matching Authorization value authenticates at the mock service', async ({
+  onTestFinished,
+}) => {
+  const { sandbox, remote } = await setup();
+  const secret = secretInfo('test');
+  vi.mocked(Secret.create).mockResolvedValue(secret);
+  const server = createServer((request, response) => {
+    const headers = request.headersDistinct.authorization;
+    const rule = remote.network.rules?.[host]?.[0]?.transform?.headers?.Authorization;
+    const value = vi.mocked(Secret.create).mock.calls[0]?.[1];
+    const matched = headers?.length === 1 && headers[0] === rule;
+    const forwarded = matched ? rule?.replace(secret.placeholder, String(value)) : undefined;
+    response.writeHead(forwarded === `Basic ${encoded}` ? 200 : 401).end();
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  onTestFinished(() => {
+    server.close();
+  });
+  await checkBasic(
+    sandbox,
+    https.origin,
+    `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
+  );
+});
+
+test('only the explicit command gets the placeholder; preserve the original egress policy', async () => {
+  const network = { allowOut: ['*.example.com'], denyOut: ['0.0.0.0/0'], dnsServers: [] };
+  vi.spyOn(FakeSandbox.prototype, 'getInfo').mockResolvedValue({
+    network,
+    allowInternetAccess: false,
+  });
+  const { sandbox, remote, withCredentials } = await setup();
+  const secret = secretInfo('test');
+  vi.mocked(Secret.create).mockResolvedValue(secret);
+  const authorization = `Basic ${secret.placeholder}`;
+  const settings = { ...network, allowInternetAccess: false };
+  const result = await withCredentials(https, { signal }, async (binding) => {
+    expect(binding.authorization).toBe(authorization);
+    expect(remote.network).toEqual({
+      ...settings,
+      rules: { [host]: [{ transform: { headers: { Authorization: authorization } } }] },
+    });
+    const command = ['sh', '-c', 'printf %s "$HEADER"'];
+    const explicit = await sandbox.exec(command, {
+      ...run,
+      env: { HEADER: binding.authorization },
+    });
+    expect(explicit.output).toBe(authorization);
+    expect((await sandbox.exec(['env'], run)).output).not.toContain(authorization);
+    return true;
+  });
+  expect(result.operation).toEqual({ status: 'returned', value: true });
+  expect(Secret.create).toHaveBeenCalledWith(expect.any(String), encoded, {
+    ...connection,
+    randomizedPlaceholder: true,
+    signal,
+  });
+  expect(remote.network).toEqual(settings);
+  expect(Secret.destroy).toHaveBeenCalledWith(secret.secretId, expect.objectContaining(connection));
+});
+
+test.each([false, undefined])(
+  'requires confirmed randomization, got %s',
+  async (randomizedPlaceholder) => {
+    const { withCredentials, remote } = await setup();
+    vi.mocked(Secret.create).mockResolvedValue({ ...secretInfo('test'), randomizedPlaceholder });
+    const result = await withCredentials(https, { signal }, async () => true);
+    expect(result.operation.status).toBe('notStarted');
+    expect(Secret.destroy).toHaveBeenCalledOnce();
+    expect(remote.network).toEqual({});
+  },
+);
+
+test('a lost create response is cleaned up by unique name, without echoing platform errors', async () => {
+  const { withCredentials } = await setup();
+  const logs = [vi.spyOn(console, 'log'), vi.spyOn(console, 'warn'), vi.spyOn(console, 'error')];
+  const raw = new Error(`platform: ${encoded} ${https.auth.password} ${connection.apiKey}`);
+  vi.mocked(Secret.create).mockRejectedValue(raw);
+  vi.mocked(Secret.destroy).mockRejectedValue(raw);
+  const result = await withCredentials(https, { signal }, async () => true);
+  const name = vi.mocked(Secret.create).mock.calls[0]?.[0];
+  expect(name).toMatch(/^fyllo-/);
+  expect(Secret.destroy).toHaveBeenCalledWith(name, expect.objectContaining(connection));
+  expect(result.operation.status).toBe('notStarted');
+  expect(result.cleanup.status).toBe('failed');
+  for (const value of [encoded, https.auth.password, connection.apiKey]) {
+    expect(inspect(result)).not.toContain(value);
+  }
+  for (const log of logs) expect(log).not.toHaveBeenCalled();
+});
+
+for (const status of ['notStarted', 'returned', 'threw'] as const) {
+  test.each(['completed', 'failed'] as const)(
+    `${status} + %s: restore before destroy, never retry`,
+    async (cleanup) => {
+      const { remote, withCredentials } = await setup();
+      const events: string[] = [];
+      const original = remote.updateNetwork.bind(remote);
+      vi.spyOn(remote, 'updateNetwork').mockImplementation(async (network, opts) => {
+        events.push(network.rules ? 'install' : 'restore');
+        await original(network, opts);
+        if (network.rules ? status === 'notStarted' : cleanup === 'failed') {
+          throw new Error(`lost reply ${encoded}`);
+        }
+      });
+      vi.mocked(Secret.destroy).mockImplementation(async () => {
+        events.push('destroy');
+        return true;
+      });
+      const error = new Error('callback');
+      const value = { exitCode: 3 };
+      const use = vi.fn(async () => {
+        if (status === 'threw') throw error;
+        return value;
+      });
+      const result = await withCredentials(https, { signal }, use);
+      expect(events).toEqual(['install', 'restore', 'destroy']);
+      expect(use).toHaveBeenCalledTimes(status === 'notStarted' ? 0 : 1);
+      expect(result.operation.status).toBe(status);
+      if (result.operation.status === 'returned') expect(result.operation.value).toBe(value);
+      if (result.operation.status === 'threw') expect(result.operation.error).toBe(error);
+      expect(result.cleanup.status).toBe(cleanup);
+      if (result.cleanup.status === 'failed')
+        expect(result.cleanup.error.message).toMatch(/Restore/);
+      expect(inspect(result)).not.toContain(encoded);
+    },
+  );
+}
+
+test('abort during installation skips use and cleans up with independent signals', async () => {
+  const { remote, withCredentials } = await setup();
+  const controller = new AbortController();
+  const install = remote.updateNetwork.bind(remote);
+  vi.spyOn(remote, 'updateNetwork').mockImplementationOnce(async (...args) => {
+    await install(...args);
+    controller.abort();
+  });
+  const use = vi.fn(async () => true);
+  const result = await withCredentials(https, { signal: controller.signal }, use);
+  expect(use).not.toHaveBeenCalled();
+  expect(result.operation).toEqual({ status: 'notStarted', error: controller.signal.reason });
+  expect(result.cleanup.status).toBe('completed');
+  expect(remote.network.rules).toBeUndefined();
+  expect(vi.mocked(Secret.destroy).mock.calls[0]?.[1]?.signal?.aborted).toBe(false);
+});
+
+test('a stuck restore still gives deletion a fresh deadline', async ({ onTestFinished }) => {
+  const { remote, withCredentials } = await setup();
+  vi.useFakeTimers();
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
+  vi.mocked(Secret.destroy).mockResolvedValue(false);
+  const pending = withCredentials(https, { signal }, async () => {
+    vi.spyOn(remote, 'updateNetwork').mockImplementation(() => new Promise(() => {}));
+    return true;
+  });
+  await vi.advanceTimersByTimeAsync(10_000);
+  const result = await pending;
+  assert(result.cleanup.status === 'failed');
+  expect(result.cleanup.error.message).toMatch(/Restore.*timed out.*Destroy/);
+  expect(remote.network.rules).toBeDefined();
+  expect(vi.mocked(Secret.destroy).mock.calls[0]?.[1]?.signal?.aborted).toBe(false);
+});
+
+test('two handles serialize through cleanup; waiters can abort and other sandboxes run', async () => {
+  const { backend, remote, withCredentials } = await setup();
+  const second = await backend.acquire(ticket, signal);
+  const other = await backend.acquire({ id: 'b' } as TicketInfo, signal);
+  assert(second.withCredentials && other.withCredentials);
+  let release!: () => void;
+  const hold = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  vi.mocked(Secret.destroy).mockImplementationOnce(async () => {
+    await hold;
+    return true;
+  });
+  const events: string[] = [];
+  const first = withCredentials(https, { signal }, async () => {
+    events.push('first');
+  });
+  await vi.waitFor(() => expect(Secret.destroy).toHaveBeenCalledOnce());
+  const controller = new AbortController();
+  const cancelled = second.withCredentials(https, { signal: controller.signal }, async () => {
+    events.push('cancelled');
+  });
+  const next = second.withCredentials(
+    { ...https, auth: { ...https.auth, username: 'bob' } },
+    { signal },
+    async (binding) => {
+      events.push('next');
+      return (
+        remote.network.rules?.[host]?.[0]?.transform?.headers?.Authorization ===
+        binding.authorization
+      );
+    },
+  );
+  controller.abort();
+  expect((await cancelled).operation).toEqual({
+    status: 'notStarted',
+    error: controller.signal.reason,
+  });
+  await other.withCredentials(https, { signal }, async () => {
+    events.push('other');
+  });
+  expect(events).toEqual(['first', 'other']);
+  expect(Secret.create).toHaveBeenCalledTimes(2);
+  release();
+  await first;
+  expect((await next).operation).toEqual({ status: 'returned', value: true });
+  expect(events).toEqual(['first', 'other', 'next']);
+  const calls = vi.mocked(Secret.create).mock.calls;
+  expect(calls.map(([, value]) => value)).toEqual([
+    encoded,
+    encoded,
+    Buffer.from('bob:test-password').toString('base64'),
+  ]);
+  expect(new Set(calls.map(([name]) => name)).size).toBe(3);
+});
+
+test('nested requests fail without deadlocking the callback', async () => {
+  const { withCredentials } = await setup();
+  const outer = await withCredentials(
+    https,
+    { signal },
+    async () => (await withCredentials(https, { signal }, async () => true)).operation.status,
+  );
+  expect(outer.operation).toEqual({ status: 'returned', value: 'notStarted' });
+  expect(Secret.create).toHaveBeenCalledOnce();
+});
+
+test.each(['exit', 'timeout', 'aborted'] as const)(
+  'SSH modes and removal after %s',
+  async (reason) => {
+    const { sandbox, remote, withCredentials } = await setup();
+    const path = join(remote.home, 'host-key');
+    await writeFile(path, 'test key');
+    const controller = new AbortController();
+    const result = await withCredentials(
+      ssh(path),
+      { signal: controller.signal },
+      async ({ identityFile }) => {
+        expect((await stat(dirname(identityFile))).mode & 0o777).toBe(0o700);
+        expect((await stat(identityFile)).mode & 0o777).toBe(0o600);
+        expect(await readFile(identityFile, 'utf8')).toBe('test key');
+        expect(identityFile).not.toContain('/work/');
+        if (reason === 'aborted') setTimeout(() => controller.abort(), 100);
+        return sandbox.exec(['sh', '-c', reason === 'exit' ? 'exit 3' : 'sleep 20'], {
+          signal: controller.signal,
+          timeoutMs: reason === 'timeout' ? 100 : 5000,
+        });
+      },
+    );
+    expect(result.operation).toMatchObject({
+      status: 'returned',
+      value: reason === 'exit' ? { exitCode: 3 } : { stopped: reason },
+    });
+    expect(result.cleanup.status).toBe('completed');
+    expect(await readdir(remote.home)).toEqual(['host-key', 'work']);
+  },
+);
+
+test('abort after creating the SSH directory stops the upload and removes it', async () => {
+  const { remote, withCredentials } = await setup();
+  const path = join(remote.home, 'host-key');
+  await writeFile(path, 'test key');
+  const controller = new AbortController();
+  const command = remote.commands.run;
+  vi.spyOn(remote.commands, 'run').mockImplementationOnce(async (...args) => {
+    const result = await command(...args);
+    controller.abort();
+    return result;
+  });
+  const upload = vi.spyOn(remote.files, 'write');
+  const result = await withCredentials(ssh(path), { signal: controller.signal }, async () => true);
+  expect(result.operation).toEqual({ status: 'notStarted', error: controller.signal.reason });
+  expect(upload).not.toHaveBeenCalled();
+  expect(await readdir(remote.home)).toEqual(['host-key', 'work']);
+});
+
+test('an interrupted key upload leaves no file or directory and no sensitive error', async () => {
+  const { remote, withCredentials } = await setup();
+  const path = join(remote.home, 'host-key');
+  await writeFile(path, 'test key');
+  const upload = remote.files.write;
+  vi.spyOn(remote.files, 'write').mockImplementation(async (file, data) => {
+    await upload(file, data);
+    throw new Error(`failed: ${file} ${path} test key`);
+  });
+  const result = await withCredentials(ssh(path), { signal }, async () => true);
+  expect(result.operation.status).toBe('notStarted');
+  expect(result.cleanup.status).toBe('completed');
+  expect(await readdir(remote.home)).toEqual(['host-key', 'work']);
+  expect(inspect(result)).not.toMatch(/\.fyllo-ssh-|host-key|test key/);
+});

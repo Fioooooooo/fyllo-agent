@@ -4,7 +4,7 @@ import type { ToolDefinition } from './tools.js';
 
 /**
  * Where a ticket's worker works (design 02, "Workspace"): a checkout, a container, read-only
- * access to a monitoring system. A playbook names its `kind`. It never holds credentials.
+ * access to a monitoring system. A playbook names its `kind`. Its handle carries no secrets.
  */
 export interface WorkspaceProvider {
   /** What a playbook's `workspace` names, e.g. `'git'`. Unique among the providers. */

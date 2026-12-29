@@ -15,6 +15,9 @@ See [Sandbox](../../content/docs/design/02-spi.md#sandbox) and [Isolation](../..
 
 - `src/e2b-sandbox.ts`: the backend and its file operations.
 - `src/exec.ts`: running a command in the sandbox.
+- `src/credential-queue.ts`: serialization and cancellation per sandbox id.
+- `src/credentials.ts`: opt-in credential lifecycle and temporary SSH files.
+- `src/egress.ts`: HTTPS Basic through E2B's egress proxy.
 
 ## Tests
 
@@ -25,7 +28,7 @@ FYLLO_LIVE_E2B_API_KEY=… FYLLO_LIVE_E2B_TEMPLATE=base \
   pnpm vitest run packages/sandbox-e2b/test/live.test.ts
 ```
 
-Set `FYLLO_LIVE_E2B_DOMAIN` for a cloud other than E2B.
+Set `FYLLO_LIVE_E2B_DOMAIN` for a cloud other than E2B. The contract creates a temporary Secret and stages a dummy SSH key. To exercise the proxy, set `FYLLO_LIVE_E2B_BASIC_URL` to a trusted HTTPS test endpoint that returns 200 for Basic `alice:test-password` and 401 for anonymous requests. The template needs `curl` for this check.
 
 ## Docs
 

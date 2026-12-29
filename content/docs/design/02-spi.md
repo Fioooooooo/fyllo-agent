@@ -404,7 +404,7 @@ A workspace defines what the worker can touch without asking. It never contains 
 - **The provider's side:** `prepare` returns the same workspace for the same ticket, also after `keep` (the kept work); after `destroy` it makes a new one. `release` is idempotent in both modes and succeeds for a ticket that was never prepared. For Sandboxed Workspaces, `@fyllo-agent/testing/contract` tests this composition.
 - **Tools:** a worker gets its Playbook's tools, kit tools and Workspace tools in order, all through the same binding (validation of the arguments, risk, policy, ledger, redaction). A playbook doesn't list a workspace's tools in its own `tools`: they come with the workspace.
 
-**A workspace brings its tools.** With a runtime that has no built-in tools (the AI SDK runtime), reading, editing and running code are host tools. A `WorkspaceProvider` declares them in `tools`; every worker on a playbook with that `workspace` gets them, next to the playbook's own `tools`. Their `invoke` acts on `ctx.workspace` and never sees credentials.
+**A workspace brings its tools.** With a runtime that has no built-in tools (the AI SDK runtime), reading, editing and running code are host tools. A `WorkspaceProvider` declares them in `tools`; every worker on a playbook with that `workspace` gets them, next to the playbook's own `tools`. Their `invoke` acts on `ctx.workspace`. A host tool can request credentials for one [Sandbox](#sandbox) operation.
 
 **Git and the Sandbox.** The Git Workspace owns repository policy, host mirrors and checkout records. The Sandbox backend owns the files and processes. Git credentials stay with the host; only bundles cross the boundary. When a backend gives a Ticket a new Sandbox, the Workspace checks out its recorded repositories again, from the pushed Ticket branch or the base; unpushed edits are lost. See [the Git adapter reference](../usage/reference/workspace-git.md) for options and tools.
 
@@ -560,8 +560,8 @@ Import these types from `@fyllo-agent/core/spi`. A Workspace hands the same Sand
 ```ts
 /**
  * Where a Workspace's commands and file operations run: the host, a container, a remote
- * machine (design 02, "Sandbox"). Paths are POSIX paths relative to the Sandbox's root. A
- * Sandbox holds no credentials. A `SandboxBackend` creates and releases it; `withSandbox` hands it
+ * machine (design 02, "Sandbox"). File operations use POSIX paths relative to the root.
+ * A `SandboxBackend` creates and releases it; `withSandbox` hands it
  * to a `SandboxedWorkspace` and puts it on the Workspace's handle.
  */
 export interface Sandbox {
@@ -575,6 +575,37 @@ export interface Sandbox {
   readFile(path: string, options?: { signal?: AbortSignal }): Promise<Uint8Array>;
   /** Creates or replaces the file, creating missing parent directories. */
   writeFile(path: string, data: Uint8Array, options?: { signal?: AbortSignal }): Promise<void>;
+  /**
+   * Opt-in, one operation at a time per Sandbox. Await the command inside `use`; never
+   * retain the binding or nest calls on the same Sandbox. Check both results.
+   */
+  withCredentials?<R extends CredentialRequest, T>(
+    request: R,
+    options: { signal: AbortSignal },
+    use: (binding: Extract<CredentialBinding, { type: R['type'] }>) => Promise<T>,
+  ): Promise<CredentialResult<T>>;
+}
+
+/** From the host application, never from the model. The private key path is on the host. */
+export type CredentialRequest =
+  | {
+      type: 'https';
+      origin: string;
+      auth: { type: 'basic'; username: string; password: string };
+    }
+  | { type: 'ssh'; auth: { type: 'privateKey'; path: string } };
+
+/** The complete Authorization value, or an absolute path inside the Sandbox. */
+export type CredentialBinding =
+  | { type: 'https'; authorization: string }
+  | { type: 'ssh'; identityFile: string };
+
+export interface CredentialResult<T> {
+  operation:
+    | { status: 'notStarted'; error: unknown }
+    | { status: 'returned'; value: T }
+    | { status: 'threw'; error: unknown };
+  cleanup: { status: 'completed' } | { status: 'failed'; error: Error };
 }
 
 export interface SandboxExecOptions {
@@ -601,6 +632,12 @@ export interface SandboxExecResult {
   totalChars: number;
 }
 ```
+
+**Credentials for one operation.** The application selects the destination, account and delivery method. A host tool requests a binding for an HTTPS origin or an SSH key. If the Sandbox lacks `withCredentials`, the tool must stop before starting an authenticated command. The backend never substitutes another method. Ordinary `exec` calls inherit no credentials.
+
+1. Serialize requests by Sandbox id across handles, including cleanup. A cancelled waiter leaves immediately. Different Sandboxes run independently. Never nest requests on the same Sandbox. Ordinary `exec` stays outside the queue.
+2. Prepare the binding. If preparation fails or the signal aborts before `use`, skip it (`notStarted`). Otherwise call `use` once and keep its value (`returned`) or original error (`threw`). The tool passes the same signal to `exec` and waits for it to finish inside `use`.
+3. In `finally`, clean up even resources whose creation was not acknowledged. Give independent steps their own deadlines and attempt each even if an earlier step failed. Wait for cleanup. Report `failed` for any failure, timeout or uncertain outcome, independently of the operation. Never retry the callback or retire the Sandbox automatically. See [Credentials](05-safety.md#credentials).
 
 | Who | Owns |
 |---|---|

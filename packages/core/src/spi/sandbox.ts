@@ -4,8 +4,8 @@ import type { WorkspaceHandle, WorkspaceProvider, WorkspaceReleaseMode } from '.
 
 /**
  * Where a Workspace's commands and file operations run: the host, a container, a remote
- * machine (design 02, "Sandbox"). Paths are POSIX paths relative to the Sandbox's root. A
- * Sandbox holds no credentials. A `SandboxBackend` creates and releases it; `withSandbox` hands it
+ * machine (design 02, "Sandbox"). File operations use POSIX paths relative to the root.
+ * A `SandboxBackend` creates and releases it; `withSandbox` hands it
  * to a `SandboxedWorkspace` and puts it on the Workspace's handle.
  */
 export interface Sandbox {
@@ -19,6 +19,37 @@ export interface Sandbox {
   readFile(path: string, options?: { signal?: AbortSignal }): Promise<Uint8Array>;
   /** Creates or replaces the file, creating missing parent directories. */
   writeFile(path: string, data: Uint8Array, options?: { signal?: AbortSignal }): Promise<void>;
+  /**
+   * Opt-in, one operation at a time per Sandbox. Await the command inside `use`; never
+   * retain the binding or nest calls on the same Sandbox. Check both results.
+   */
+  withCredentials?<R extends CredentialRequest, T>(
+    request: R,
+    options: { signal: AbortSignal },
+    use: (binding: Extract<CredentialBinding, { type: R['type'] }>) => Promise<T>,
+  ): Promise<CredentialResult<T>>;
+}
+
+/** From the host application, never from the model. The private key path is on the host. */
+export type CredentialRequest =
+  | {
+      type: 'https';
+      origin: string;
+      auth: { type: 'basic'; username: string; password: string };
+    }
+  | { type: 'ssh'; auth: { type: 'privateKey'; path: string } };
+
+/** The complete Authorization value, or an absolute path inside the Sandbox. */
+export type CredentialBinding =
+  | { type: 'https'; authorization: string }
+  | { type: 'ssh'; identityFile: string };
+
+export interface CredentialResult<T> {
+  operation:
+    | { status: 'notStarted'; error: unknown }
+    | { status: 'returned'; value: T }
+    | { status: 'threw'; error: unknown };
+  cleanup: { status: 'completed' } | { status: 'failed'; error: Error };
 }
 
 export interface SandboxExecOptions {

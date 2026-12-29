@@ -38,8 +38,8 @@ Import these types from `@fyllo-agent/core/spi`. A Workspace hands the same Sand
 ```ts
 /**
  * Where a Workspace's commands and file operations run: the host, a container, a remote
- * machine (design 02, "Sandbox"). Paths are POSIX paths relative to the Sandbox's root. A
- * Sandbox holds no credentials. A `SandboxBackend` creates and releases it; `withSandbox` hands it
+ * machine (design 02, "Sandbox"). File operations use POSIX paths relative to the root.
+ * A `SandboxBackend` creates and releases it; `withSandbox` hands it
  * to a `SandboxedWorkspace` and puts it on the Workspace's handle.
  */
 export interface Sandbox {
@@ -53,6 +53,37 @@ export interface Sandbox {
   readFile(path: string, options?: { signal?: AbortSignal }): Promise<Uint8Array>;
   /** Creates or replaces the file, creating missing parent directories. */
   writeFile(path: string, data: Uint8Array, options?: { signal?: AbortSignal }): Promise<void>;
+  /**
+   * Opt-in, one operation at a time per Sandbox. Await the command inside `use`; never
+   * retain the binding or nest calls on the same Sandbox. Check both results.
+   */
+  withCredentials?<R extends CredentialRequest, T>(
+    request: R,
+    options: { signal: AbortSignal },
+    use: (binding: Extract<CredentialBinding, { type: R['type'] }>) => Promise<T>,
+  ): Promise<CredentialResult<T>>;
+}
+
+/** From the host application, never from the model. The private key path is on the host. */
+export type CredentialRequest =
+  | {
+      type: 'https';
+      origin: string;
+      auth: { type: 'basic'; username: string; password: string };
+    }
+  | { type: 'ssh'; auth: { type: 'privateKey'; path: string } };
+
+/** The complete Authorization value, or an absolute path inside the Sandbox. */
+export type CredentialBinding =
+  | { type: 'https'; authorization: string }
+  | { type: 'ssh'; identityFile: string };
+
+export interface CredentialResult<T> {
+  operation:
+    | { status: 'notStarted'; error: unknown }
+    | { status: 'returned'; value: T }
+    | { status: 'threw'; error: unknown };
+  cleanup: { status: 'completed' } | { status: 'failed'; error: Error };
 }
 
 export interface SandboxExecOptions {
@@ -79,6 +110,48 @@ export interface SandboxExecResult {
   totalChars: number;
 }
 ```
+
+### Credentials for one operation
+
+Import `CredentialRequest`, `CredentialBinding` and `CredentialResult` from `@fyllo-agent/core/spi`. For anonymous access, call `exec` directly. For authenticated access, check for `sandbox.withCredentials` first. [E2B](../sandbox-e2b.md#credentials) requires explicit opt-in. [Local Sandbox](../sandbox-local.md) does not implement this method.
+
+Build the request on the host from application settings, not Worker input. Pass an HTTPS URL's `origin`, not a repository path. For SSH, `auth.path` is on the host. Use the returned `identityFile` only for that command, with `ssh -i` and host key verification.
+
+This host tool checks a configured Git remote. The template needs Git. Set `gitUsername` and `gitPassword` in the application's [secrets](../../giving-workers-tools.md#secrets).
+
+```ts
+// check-remote.ts
+import type { ToolContext, ToolResult } from '@fyllo-agent/core';
+
+export async function checkRemote({ workspace, secrets, signal }: ToolContext): Promise<ToolResult> {
+  const sandbox = workspace?.sandbox;
+  if (!sandbox?.withCredentials) return { text: 'Sandbox credentials unavailable', isError: true };
+  const url = new URL('https://git.example.com/team/app.git');
+  const username = await secrets.get('gitUsername');
+  const password = await secrets.get('gitPassword');
+  const { operation, cleanup } = await sandbox.withCredentials(
+    { type: 'https', origin: url.origin, auth: { type: 'basic', username, password } },
+    { signal },
+    binding => sandbox.exec(
+      ['git', '--config-env=http.extraHeader=HEADER', 'ls-remote', url.href, 'HEAD'],
+      { env: { HEADER: 'Authorization: ' + binding.authorization, GIT_TERMINAL_PROMPT: '0' },
+        signal, timeoutMs: 30_000 },
+    ),
+  );
+  const ok = operation.status === 'returned' && !operation.value.stopped &&
+    !operation.value.signal && operation.value.exitCode === 0;
+  const text = operation.status === 'notStarted' ? 'Check did not start'
+    : operation.status === 'threw' ? 'Check outcome unknown'
+    : ok ? 'Remote reachable' : 'Check failed';
+  if (cleanup.status === 'failed') return { text: text + '; credential cleanup failed', isError: true };
+  return { text, isError: !ok };
+}
+```
+
+- **Scope:** await the command inside `use`. Pass it the same signal. Never retain or return the binding. Requests on the same Sandbox queue through cleanup, even across handles. Do not nest them. Ordinary commands inherit no binding.
+- **Operation:** `notStarted` means no callback (including cancellation while waiting or preparing). `returned` preserves the value, including failed command results. `threw` preserves the original error; the command may have run. Check the remote before repeating a write.
+- **Cleanup:** `completed` means cleanup finished or nothing needed cleaning. On `failed`, access may remain. Decide whether to keep using the Sandbox. Cleanup never retries the operation. A host crash can leave resources behind.
+- **Disclosure:** keep requests, bindings, temporary paths and raw errors out of logs, tool results and Workspace handles. Sanitize before throwing: the framework can log errors before redacting results.
 
 ### Backends and Sandboxed Workspaces
 

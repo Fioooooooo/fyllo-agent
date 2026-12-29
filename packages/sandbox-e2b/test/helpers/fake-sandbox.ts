@@ -10,6 +10,7 @@ import {
   CommandExitError,
   type CommandStartOpts,
   FileNotFoundError,
+  type SandboxNetworkInfo,
   SandboxNotFoundError,
   type SandboxOpts,
 } from 'e2b';
@@ -46,6 +47,7 @@ export class FakeSandbox {
   timeoutMs: number | undefined;
   readonly template: string;
   readonly options: Options;
+  network: SandboxNetworkInfo & { allowInternetAccess?: boolean } = {};
 
   constructor(template: string, options: Options) {
     this.template = template;
@@ -83,6 +85,16 @@ export class FakeSandbox {
     return this;
   }
 
+  async getInfo() {
+    const { allowInternetAccess, ...network } = this.network;
+    return { allowInternetAccess, network: structuredClone(network) };
+  }
+
+  async updateNetwork(network: FakeSandbox['network'], { signal }: { signal: AbortSignal }) {
+    signal.throwIfAborted();
+    this.network = network;
+  }
+
   private path(path: string) {
     if (this.state === 'paused') throw new Error('The sandbox is paused');
     return join(this.home, path);
@@ -108,7 +120,11 @@ export class FakeSandbox {
         env: { PATH, HOME: this.home, ...options.envs },
         stdio: ['ignore', 'pipe', 'ignore'],
       });
-      child.stdout.setEncoding('utf8').on('data', (s: string) => options.onStdout?.(s));
+      let stdout = '';
+      child.stdout.setEncoding('utf8').on('data', (s: string) => {
+        if (options.retainOutput !== false) stdout += s;
+        options.onStdout?.(s);
+      });
       const handle = {
         exitCode: undefined as number | undefined,
         wait: () => ended,
@@ -121,7 +137,7 @@ export class FakeSandbox {
           else reject(new CommandExitError({ exitCode, stdout: '', stderr: '' }));
         });
       });
-      return options.background ? handle : ended;
+      return options.background ? handle : ended.then(() => ({ stdout }));
     },
   };
 }
