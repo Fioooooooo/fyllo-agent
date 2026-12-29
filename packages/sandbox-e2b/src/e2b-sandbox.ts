@@ -7,8 +7,7 @@ import {
   SandboxNotFoundError,
 } from 'e2b';
 import { serialized } from './credential-queue.js';
-import { credentialsOn } from './credentials.js';
-import { type Egress, readEgress } from './egress.js';
+import { credentialsOn, recoverCredentials } from './credentials.js';
 import { execInSandbox } from './exec.js';
 
 export interface E2bSandboxOptions {
@@ -29,44 +28,47 @@ const ROOT = 'work';
 
 /** One cloud sandbox per Ticket, on E2B or a cloud compatible with the E2B SDK. */
 export function e2bSandbox(options: E2bSandboxOptions): SandboxBackend {
-  const { template, timeoutMs = 300_000 } = options;
+  const { template, timeoutMs = 300_000, credentials } = options;
   const connection = { apiKey: options.apiKey, domain: options.domain ?? 'e2b.app' };
 
   // The Ticket's id in the metadata says which sandbox belongs to it, also after a restart. The
   // cloud's list shows a change only seconds later, so this process also remembers the ids.
-  const known = new Map<string, { id: string; egress?: Egress | 'pending' }>();
+  const known = new Map<string, string>();
   const metadataOf = ({ id }: TicketInfo) => ({ 'fyllo-ticket': id });
   const find = async (ticket: TicketInfo, signal?: AbortSignal) => {
-    const id = known.get(ticket.id)?.id;
+    const id = known.get(ticket.id);
     if (id) return id;
     const query = { metadata: metadataOf(ticket) };
     const [found] = await RemoteSandbox.list({ ...connection, query }).nextItems({ signal });
     return found?.sandboxId;
   };
 
+  const open = async (ticket: TicketInfo, signal: AbortSignal, id?: string) => {
+    const existing =
+      id &&
+      (await RemoteSandbox.connect(id, { ...connection, timeoutMs, signal }).catch(whenDeleted));
+    const remote =
+      existing ||
+      (await RemoteSandbox.create(template, {
+        ...connection,
+        timeoutMs,
+        signal,
+        metadata: metadataOf(ticket),
+        lifecycle: { onTimeout: 'pause' },
+      }));
+    known.set(ticket.id, remote.sandboxId);
+    if (existing) await recoverCredentials(remote, credentials);
+    await remote.files.makeDir(ROOT, { signal });
+    return sandboxOn(remote, timeoutMs, connection, credentials);
+  };
+
   return {
     async acquire(ticket, signal) {
       const id = await find(ticket, signal);
-      const existing =
-        id &&
-        (await RemoteSandbox.connect(id, { ...connection, timeoutMs, signal }).catch(whenDeleted));
-      const remote =
-        existing ||
-        (await RemoteSandbox.create(template, {
-          ...connection,
-          timeoutMs,
-          signal,
-          metadata: metadataOf(ticket),
-          lifecycle: { onTimeout: 'pause' },
-        }));
-      // Only a sandbox we created has a known network owner. A cloud listing isn't enough.
-      const entry = (existing && known.get(ticket.id)) || { id: remote.sandboxId };
-      if (!existing && options.credentials?.https === 'egress') entry.egress = 'pending';
-      known.set(ticket.id, entry);
-      // A failed read leaves only our own sandbox pending for the next acquire.
-      if (entry.egress === 'pending') entry.egress = await readEgress(remote, signal);
-      await remote.files.makeDir(ROOT, { signal });
-      return sandboxOn(remote, timeoutMs, connection, options.credentials, entry.egress);
+      if (!id || (!credentials?.ssh && !credentials?.https)) return open(ticket, signal, id);
+      const sandbox = await serialized(id, () => open(ticket, signal, id), signal);
+      if (!sandbox) throw signal.reason;
+      return sandbox;
     },
     async release(ticket, mode) {
       const id = await find(ticket);
@@ -91,14 +93,13 @@ function sandboxOn(
   timeoutMs: number,
   connection: ConnectionOpts,
   credentials: E2bSandboxOptions['credentials'],
-  egress?: Egress,
 ): Sandbox {
   // A Worker can be idle for longer than `timeoutMs`, so each call first resumes the sandbox
   // when it is paused, and moves its time limit.
   const wake = (extraMs = 0, signal?: AbortSignal) =>
     remote.connect({ timeoutMs: timeoutMs + extraMs, signal });
   return {
-    withCredentials: credentialsOn(remote, connection, credentials, egress, wake),
+    withCredentials: credentialsOn(remote, connection, credentials, wake),
     async exec(command, run) {
       await wake(run.timeoutMs);
       return execInSandbox(remote, command, `${ROOT}/${run.cwd ?? '.'}`, run);

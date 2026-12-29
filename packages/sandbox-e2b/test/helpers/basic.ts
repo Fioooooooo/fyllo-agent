@@ -4,7 +4,7 @@ import { assert, expect } from 'vitest';
 export const auth = { type: 'basic', username: 'alice', password: 'test-password' } as const;
 
 // Use the same client against the local stand-in and a live HTTPS service. Keep only status codes.
-export async function checkBasic(sandbox: Sandbox, origin: string, url: string) {
+export async function checkBasic(sandbox: Sandbox, origin: string, url: string, other?: string) {
   assert(sandbox.withCredentials);
   const signal = new AbortController().signal;
   const result = await sandbox.withCredentials(
@@ -27,6 +27,13 @@ export async function checkBasic(sandbox: Sandbox, origin: string, url: string) 
           timeoutMs: 15_000,
         });
         codes.push(response.output);
+      }
+      if (other) {
+        const response = await sandbox.exec(
+          ['curl', '-qs', '-o', '/dev/null', '-w', '%{http_code}', '--', other],
+          { signal, timeoutMs: 15_000 },
+        );
+        expect(response.output).toBe('200');
       }
       return codes;
     },

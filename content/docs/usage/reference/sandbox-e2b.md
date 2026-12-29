@@ -48,15 +48,17 @@ const backend = e2bSandbox({
 
 **HTTPS Basic.** Use a trusted DNS host on port 443. The rule applies to the whole host, not a repository. The cloud must support [randomized placeholders](https://docs.e2b.dev/secrets/inject#randomized-placeholders) and [network updates](https://docs.e2b.dev/network/internet-access#updating-network-settings-on-a-running-sandbox). Clients must trust the proxy CA. The backend stores the encoded Basic value in a temporary E2B Secret. Only a single matching `Authorization` header gets the real value at egress. Other processes with the placeholder can also use it.
 
-Use one backend as the only network manager. With HTTPS enabled, it records the policy when it creates the sandbox. If the cloud omits both network settings and the internet access flag, the default is unrestricted. If the read fails, `acquire` rejects. The next `acquire` retries the read on the same sandbox.
-
-The backend checks the policy again before each HTTPS request. It returns `notStarted` for a sandbox discovered after a restart, an unknown or changed policy, existing transforms or an upstream proxy: E2B can hide settings needed for restoration. A restricted policy must already allow the host by name or wildcard. On an unrestricted sandbox, the temporary policy limits egress to the target domain and DNS. This affects other commands too.
+**Network ownership.** Enable HTTPS only when this backend is the sole manager of the sandbox's outbound network policy. It creates sandboxes with default internet access. It installs just the header rule with `updateNetwork({ rules })`, so other hosts remain reachable. Cleanup resets egress with `updateNetwork({})`. Both calls replace the whole policy. Do not enable HTTPS on a cloud that needs custom restrictions, DNS servers, a proxy or other rules to survive these updates.
 
 **SSH.** Set `credentials: { ssh: 'temporaryFile' }` only if the entire sandbox can be trusted with the private key. The backend stages it outside `work/` in a private directory (0700) with file mode 0600. It needs `mkdir`, `chmod` and `rm`. Other processes running as the same user can copy the key. Removing the file cannot revoke copies.
 
+Prefer a deploy key scoped to one repository over a personal key. Grant write access only for pushes. Use a key without a passphrase: the non-interactive command cannot answer a passphrase prompt.
+
 **Cancellation.** During setup, cancellation stops the next step. A remote write already in progress has its own 10-second deadline. The backend waits for it to finish or time out before cleanup.
 
-**Cleanup.** The backend resumes a paused sandbox before restoring the network policy or removing the SSH key directory. Each cleanup step has its own 10-second deadline. HTTPS retries a failed restore once within that deadline, then attempts to destroy the Secret even if restoration failed. If the cloud refused to create the Secret, there is nothing to delete. If the outcome is unknown, the backend attempts deletion by the unique name and reports `failed` unless it can confirm deletion. Check both `operation` and `cleanup`.
+**Cleanup.** The backend resumes a paused sandbox before resetting egress or removing the SSH key directory. Each cleanup step has its own 10-second deadline. HTTPS retries a failed reset once within that deadline, then attempts to destroy the Secret even if the reset failed. If the cloud refused to create the Secret, there is nothing to delete. If the outcome is unknown, the backend attempts deletion by the unique name and reports `failed` unless it can confirm deletion. Check both `operation` and `cleanup`.
+
+**Recovery.** On every `acquire` of an existing sandbox, including after an engine restart, the backend waits for earlier credential operations and their cleanup. With SSH enabled, it removes reserved `.fyllo-ssh-*` directories next to `work/`. With HTTPS enabled, it resets egress. It attempts both enabled steps and rejects `acquire` if either fails. A host crash can still leave a Secret in E2B: resetting egress removes the rule, not the Secret. Inside `use`, use the current handle rather than waiting for another `acquire` or `release('keep')` on the same sandbox.
 
 ## Choosing a cloud
 

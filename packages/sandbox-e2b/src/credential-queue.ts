@@ -21,16 +21,18 @@ function waitForTurn(queue: Set<() => void>, signal?: AbortSignal) {
   });
 }
 
-// Pausing joins the same queue as credential requests so a snapshot cannot race cleanup.
+// Recovery and pause join the same queue so neither can race a credential operation.
 export async function serialized<T>(
   id: string,
   run: () => Promise<T>,
   signal?: AbortSignal,
 ): Promise<T | undefined> {
+  if (signal?.aborted) return;
   const queue = waiting.get(id);
   if (!queue) waiting.set(id, new Set());
   else if (!(await waitForTurn(queue, signal))) return;
   try {
+    if (signal?.aborted) return;
     return await run();
   } finally {
     const next = waiting.get(id)?.values().next().value;
@@ -56,7 +58,6 @@ export async function inTurn<T>(
   const result = await serialized(
     id,
     async () => {
-      if (signal.aborted) return skipped(signal.reason);
       // Descendant async contexts can outlive this turn, including through another sandbox.
       const turn = { id, done: false };
       try {

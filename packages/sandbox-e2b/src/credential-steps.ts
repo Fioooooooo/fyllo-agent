@@ -19,7 +19,7 @@ export function setupSignal(caller: AbortSignal) {
 
 export async function cleanup(
   steps: CleanupStep[],
-  wake: Wake,
+  wake?: Wake,
 ): Promise<CredentialResult<unknown>['cleanup']> {
   const failures: string[] = [];
   for (const step of steps.reverse()) {
@@ -31,7 +31,7 @@ export async function cleanup(
       const deadline = new Promise<never>((_, reject) => {
         signal.addEventListener('abort', () => reject(signal.reason), { once: true });
       });
-      if (step.needsSandbox) await Promise.race([wake(stepMs, signal), deadline]);
+      if (step.needsSandbox && wake) await Promise.race([wake(stepMs, signal), deadline]);
       await Promise.race([step.run(signal), deadline]);
     } catch {
       failures.push(`${step.action} ${signal.aborted ? 'timed out' : 'failed'}`);

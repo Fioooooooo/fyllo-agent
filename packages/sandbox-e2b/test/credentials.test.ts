@@ -38,7 +38,7 @@ async function setup(credentials: E2bSandboxOptions['credentials'] = enabled) {
 
 test('the default policy works both before and after restoring an empty network', async () => {
   const { withCredentials, remote } = await setup();
-  expect(await remote.getInfo()).toStrictEqual({});
+  expect(remote.network).toStrictEqual({});
   for (let i = 0; i < 2; i++) {
     const result = await withCredentials(https, { signal }, async () => true);
     expect(result).toEqual({
@@ -48,18 +48,87 @@ test('the default policy works both before and after restoring an empty network'
   }
 });
 
-test('a failed initial policy read is retried only for a sandbox created here', async () => {
-  vi.spyOn(FakeSandbox.prototype, 'getInfo').mockRejectedValueOnce(new Error('private response'));
-  const backend = e2bSandbox({ ...options, credentials: enabled });
-  await expect(backend.acquire(ticket, signal)).rejects.toThrow(
-    /^Cannot read sandbox egress policy$/,
-  );
-  const sandbox = await backend.acquire(ticket, signal);
-  assert(sandbox.withCredentials);
-  expect(
-    (await sandbox.withCredentials(https, { signal }, async () => true)).operation.status,
-  ).toBe('returned');
+test('a restarted backend clears stale credentials and can use HTTPS on the same sandbox', async () => {
+  const { remote } = await setup();
+  await remote.files.write('.fyllo-ssh-leftover/identity', new Blob(['test key']));
+  await remote.files.write('.fyllo-ssh-config', new Blob(['keep']));
+  await remote.files.write('work/marker', new Blob(['keep']));
+  remote.network = { rules: { [host]: [{ transform: { headers: { Authorization: 'stale' } } }] } };
+
+  const restarted = await setup();
   expect(sandboxes.size).toBe(1);
+  expect(await readdir(remote.home)).toEqual(['.fyllo-ssh-config', 'work']);
+  expect(await restarted.sandbox.readFile('marker')).toEqual(Buffer.from('keep'));
+  expect(remote.network).toStrictEqual({});
+  expect(await restarted.withCredentials(https, { signal }, async () => true)).toEqual({
+    operation: { status: 'returned', value: true },
+    cleanup: { status: 'completed' },
+  });
+});
+
+test.each(['ssh', 'https'] as const)(
+  'reacquire only cleans the enabled %s mechanism',
+  async (type) => {
+    const { remote, backend } = await setup({ [type]: enabled[type] });
+    await remote.files.write('.fyllo-ssh-leftover/identity', new Blob(['test key']));
+    remote.network = { rules: { [host]: [{ transform: {} }] } };
+    await backend.acquire(ticket, signal);
+    expect((await readdir(remote.home)).includes('.fyllo-ssh-leftover')).toBe(type !== 'ssh');
+    expect(Boolean(remote.network.rules)).toBe(type !== 'https');
+  },
+);
+
+test.each(['ssh', 'https'] as const)(
+  'failed %s recovery rejects acquire but attempts both steps',
+  async (type) => {
+    const { remote, backend } = await setup();
+    const reset = vi.spyOn(remote, 'updateNetwork');
+    const remove = vi.spyOn(remote.commands, 'run');
+    const error = new Error('private response');
+    if (type === 'ssh') remove.mockRejectedValueOnce(error);
+    else reset.mockRejectedValue(error);
+    await expect(backend.acquire(ticket, signal)).rejects.toThrow(
+      type === 'ssh'
+        ? /^Remove temporary SSH directory failed$/
+        : /^Restore sandbox egress failed$/,
+    );
+    expect(reset).toHaveBeenCalled();
+    expect(remove).toHaveBeenCalled();
+  },
+);
+
+test('reacquire waits for the active key and its cleanup before recovery', async () => {
+  const { remote, backend, withCredentials } = await setup();
+  const path = join(remote.home, 'host-key');
+  await writeFile(path, 'test key');
+  const reset = vi.spyOn(remote, 'updateNetwork');
+  let next!: Promise<unknown>;
+  const result = await withCredentials(ssh(path), { signal }, async ({ identityFile }) => {
+    next = backend.acquire(ticket, signal);
+    await setImmediate();
+    expect(reset).not.toHaveBeenCalled();
+    return readFile(identityFile, 'utf8');
+  });
+  await next;
+  expect(result).toEqual({
+    operation: { status: 'returned', value: 'test key' },
+    cleanup: { status: 'completed' },
+  });
+  expect(reset).toHaveBeenCalledOnce();
+  expect(await readdir(remote.home)).toEqual(['host-key', 'work']);
+});
+
+test('cancelling a queued acquire does not reset an active HTTPS rule', async () => {
+  const { remote, backend, withCredentials } = await setup();
+  const controller = new AbortController();
+  const result = await withCredentials(https, { signal }, async () => {
+    const pending = backend.acquire(ticket, controller.signal);
+    await setImmediate();
+    controller.abort();
+    await expect(pending).rejects.toBe(controller.signal.reason);
+    return Boolean(remote.network.rules);
+  });
+  expect(result.operation).toEqual({ status: 'returned', value: true });
 });
 
 test('each mechanism needs explicit opt-in', async () => {
@@ -89,35 +158,6 @@ test.each([
   expect(Secret.create).not.toHaveBeenCalled();
 });
 
-test.each([
-  { denyOut: ['0.0.0.0/0'], allowOut: ['other.example.com'] },
-  { rules: { [host]: [{ transform: {} }] } },
-  { egressProxy: { address: 'proxy.example.com:1080' } },
-])('rejects a blocked destination or incomplete network snapshot: %j', async (network) => {
-  vi.spyOn(FakeSandbox.prototype, 'getInfo').mockResolvedValue({
-    network,
-    allowInternetAccess: undefined,
-  });
-  const { withCredentials } = await setup();
-  expect((await withCredentials(https, { signal }, async () => true)).operation.status).toBe(
-    'notStarted',
-  );
-  expect(Secret.create).not.toHaveBeenCalled();
-});
-
-test('does not overwrite a changed network or take over a discovered sandbox', async () => {
-  const { remote, withCredentials } = await setup();
-  remote.network.dnsServers = [];
-  expect((await withCredentials(https, { signal }, async () => true)).operation.status).toBe(
-    'notStarted',
-  );
-  const other = await setup();
-  expect((await other.withCredentials(https, { signal }, async () => true)).operation.status).toBe(
-    'notStarted',
-  );
-  expect(Secret.create).not.toHaveBeenCalled();
-});
-
 test('only one matching Authorization value authenticates at the mock service', async ({
   onTestFinished,
 }) => {
@@ -143,21 +183,14 @@ test('only one matching Authorization value authenticates at the mock service', 
   );
 });
 
-test('only the explicit command gets the placeholder; preserve the original egress policy', async () => {
-  const network = { allowOut: ['*.example.com'], denyOut: ['0.0.0.0/0'], dnsServers: [] };
-  vi.spyOn(FakeSandbox.prototype, 'getInfo').mockResolvedValue({
-    network,
-    allowInternetAccess: false,
-  });
+test('install just the exact-host rule and pass the placeholder only to the explicit command', async () => {
   const { sandbox, remote, withCredentials } = await setup();
   const secret = secretInfo('test');
   vi.mocked(Secret.create).mockResolvedValue(secret);
   const authorization = `Basic ${secret.placeholder}`;
-  const settings = { ...network, allowInternetAccess: false };
   const result = await withCredentials(https, { signal }, async (binding) => {
     expect(binding.authorization).toBe(authorization);
-    expect(remote.network).toEqual({
-      ...settings,
+    expect(remote.network).toStrictEqual({
       rules: { [host]: [{ transform: { headers: { Authorization: authorization } } }] },
     });
     const command = ['sh', '-c', 'printf %s "$HEADER"'];
@@ -176,7 +209,7 @@ test('only the explicit command gets the placeholder; preserve the original egre
     retries: 0,
     signal: expect.any(AbortSignal),
   });
-  expect(remote.network).toEqual(settings);
+  expect(remote.network).toStrictEqual({});
   expect(Secret.destroy).toHaveBeenCalledWith(secret.secretId, expect.objectContaining(connection));
 });
 

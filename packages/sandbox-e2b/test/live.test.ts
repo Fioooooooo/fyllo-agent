@@ -1,4 +1,5 @@
 // The Sandbox contract against a real cloud. Skipped unless both variables are set.
+import { randomUUID } from 'node:crypto';
 import type { TicketInfo } from '@fyllo-agent/core';
 import { sandboxBackendContract } from '@fyllo-agent/testing/contract';
 import { describe, test, vi } from 'vitest';
@@ -22,18 +23,24 @@ describe.skipIf(!apiKey || !template)('live', () => {
     domain,
     credentials: { https: 'egress', ssh: 'temporaryFile' },
   });
-  // The id of the contract's Ticket.
-  const cleanup = () => backend.release({ id: 'contract' } as TicketInfo, 'destroy');
-  sandboxBackendContract('e2bSandbox', async () => ({ backend, cleanup }));
+  // Keep recovery and deletion scoped to this run, even on a shared cloud account.
+  const ticket = { id: `contract-${randomUUID()}` } as TicketInfo;
+  const cleanup = () => backend.release(ticket, 'destroy');
+  sandboxBackendContract('e2bSandbox', async () => ({
+    backend: {
+      acquire: (_, signal) => backend.acquire(ticket, signal),
+      release: (_, mode) => backend.release(ticket, mode),
+    },
+    cleanup,
+  }));
   test.skipIf(!url)(
-    'HTTPS header matching through the egress proxy',
+    'HTTPS header matching leaves a second host reachable',
     async ({ onTestFinished }) => {
       onTestFinished(cleanup);
-      const sandbox = await backend.acquire(
-        { id: 'contract' } as TicketInfo,
-        new AbortController().signal,
-      );
-      await checkBasic(sandbox, new URL(url).origin, url);
+      const sandbox = await backend.acquire(ticket, new AbortController().signal);
+      const { origin, hostname } = new URL(url);
+      const other = hostname === 'example.com' ? 'https://example.org/' : 'https://example.com/';
+      await checkBasic(sandbox, origin, url, other);
     },
   );
 });

@@ -47,7 +47,7 @@ export class FakeSandbox {
   timeoutMs: number | undefined;
   readonly template: string;
   readonly options: Options;
-  network: SandboxNetworkInfo & { allowInternetAccess?: boolean } = {};
+  network: SandboxNetworkInfo = {};
 
   constructor(template: string, options: Options) {
     this.template = template;
@@ -83,12 +83,6 @@ export class FakeSandbox {
     this.state = 'running';
     this.timeoutMs = timeoutMs;
     return this;
-  }
-
-  async getInfo() {
-    if (Object.keys(this.network).length === 0) return {};
-    const { allowInternetAccess, ...network } = this.network;
-    return { allowInternetAccess, network: structuredClone(network) };
   }
 
   async updateNetwork(network: FakeSandbox['network'], { signal }: { signal: AbortSignal }) {
