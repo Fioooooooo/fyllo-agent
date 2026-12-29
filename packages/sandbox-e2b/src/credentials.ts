@@ -3,36 +3,9 @@ import { readFile } from 'node:fs/promises';
 import type { CredentialBinding, CredentialResult, Sandbox } from '@fyllo-agent/core/spi';
 import type { ConnectionOpts, Sandbox as RemoteSandbox } from 'e2b';
 import { inTurn } from './credential-queue.js';
+import { type CleanupStep, cleanup, setupSignal, type Wake } from './credential-steps.js';
 import type { E2bSandboxOptions } from './e2b-sandbox.js';
 import { type Egress, prepareHttps } from './egress.js';
-
-export interface CleanupStep {
-  action: string;
-  run(signal: AbortSignal): Promise<unknown>;
-}
-
-async function cleanup(steps: CleanupStep[]): Promise<CredentialResult<unknown>['cleanup']> {
-  const failures: string[] = [];
-  for (const step of steps.reverse()) {
-    // A stuck restore must not consume the time for destroying the Secret.
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 10_000);
-    const { signal } = controller;
-    try {
-      const deadline = new Promise<never>((_, reject) => {
-        signal.addEventListener('abort', () => reject(signal.reason), { once: true });
-      });
-      await Promise.race([step.run(signal), deadline]);
-    } catch {
-      failures.push(`${step.action} ${signal.aborted ? 'timed out' : 'failed'}`);
-    } finally {
-      clearTimeout(timer);
-    }
-  }
-  return failures.length
-    ? { status: 'failed', error: new Error(failures.join('; ')) }
-    : { status: 'completed' };
-}
 
 async function prepareSsh(
   remote: RemoteSandbox,
@@ -47,16 +20,22 @@ async function prepareSsh(
   const dir = `.fyllo-ssh-${randomUUID()}`;
   const file = `${dir}/identity`;
   const shell = ['/bin/sh', '-c'];
+  const mkdir = { shell, signal: setupSignal(signal) };
   steps.push({
     action: 'Remove temporary SSH directory',
+    needsSandbox: true,
     run: (signal) => remote.commands.run(`rm -rf ${dir}`, { shell, signal }),
   });
   try {
-    await remote.commands.run(`umask 077; mkdir ${dir} && : > ${file}`, { shell, signal });
-    signal.throwIfAborted();
-    await remote.files.write(file, new Blob([new Uint8Array(key)]), { signal });
+    await remote.commands.run(`umask 077; mkdir ${dir} && : > ${file}`, mkdir);
+    await remote.files.write(file, new Blob([new Uint8Array(key)]), {
+      signal: setupSignal(signal),
+    });
     // An upload can replace the inode. Set the mode again before handing it to ssh.
-    const { stdout } = await remote.commands.run(`chmod 600 ${file} && pwd -P`, { shell, signal });
+    const { stdout } = await remote.commands.run(`chmod 600 ${file} && pwd -P`, {
+      shell,
+      signal: setupSignal(signal),
+    });
     return { type: 'ssh', identityFile: `${stdout.trimEnd()}/${file}` };
   } catch {
     throw new Error('Cannot stage the temporary SSH private key');
@@ -68,7 +47,7 @@ export function credentialsOn(
   connection: ConnectionOpts,
   enabled: E2bSandboxOptions['credentials'],
   egress: Egress | undefined,
-  wake: (extraMs: number, signal: AbortSignal) => Promise<RemoteSandbox>,
+  wake: Wake,
 ): NonNullable<Sandbox['withCredentials']> {
   return (request, { signal }, use) =>
     inTurn(remote.sandboxId, signal, async () => {
@@ -98,7 +77,7 @@ export function credentialsOn(
       } catch (error) {
         operation = { status: 'notStarted', error: signal.aborted ? signal.reason : error };
       } finally {
-        cleaned = await cleanup(steps);
+        cleaned = await cleanup(steps, wake);
       }
       return { operation, cleanup: cleaned };
     });

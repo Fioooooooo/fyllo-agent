@@ -4,12 +4,15 @@ import { isDeepStrictEqual } from 'node:util';
 import type { CredentialBinding, CredentialRequest } from '@fyllo-agent/core/spi';
 import {
   ALL_TRAFFIC,
+  AuthenticationError,
   type ConnectionOpts,
+  RateLimitError,
   type Sandbox,
   type SandboxNetworkInfo,
   Secret,
+  SecretError,
 } from 'e2b';
-import type { CleanupStep } from './credentials.js';
+import { type CleanupStep, setupSignal } from './credential-steps.js';
 
 export type Egress = Pick<SandboxNetworkInfo, 'allowOut' | 'denyOut' | 'dnsServers'> & {
   allowInternetAccess?: boolean;
@@ -21,11 +24,35 @@ export async function readEgress(
   remote: Sandbox,
   signal: AbortSignal,
 ): Promise<Egress | undefined> {
-  const info = await remote.getInfo({ signal }).catch(() => undefined);
-  if (!info || (!info.network && info.allowInternetAccess === undefined)) return;
+  const info = await remote.getInfo({ signal }).catch(() => {
+    signal.throwIfAborted();
+    throw new Error('Cannot read sandbox egress policy');
+  });
+  // A successful response with both fields omitted is E2B's unrestricted default.
   const { rules, egressProxy, allowOut, denyOut, dnsServers } = info.network ?? {};
   if (egressProxy || Object.keys(rules ?? {}).length) return;
   return { allowInternetAccess: info.allowInternetAccess, allowOut, denyOut, dnsServers };
+}
+
+// In e2b 2.68, SecretError carries its HTTP status only as a message prefix.
+// A 404 can follow a partial create. Treat it and unknown outcomes as needing cleanup.
+function refused(error: unknown) {
+  return (
+    error instanceof AuthenticationError ||
+    error instanceof RateLimitError ||
+    (error instanceof SecretError && /^(400|403|409|413):/.test(error.message))
+  );
+}
+
+function destroySecret(target: string, connection: ConnectionOpts): CleanupStep {
+  return {
+    action: 'Destroy temporary Secret',
+    needsSandbox: false,
+    async run(signal) {
+      const destroyed = await Secret.destroy(target, { ...connection, signal });
+      if (!destroyed) throw new Error('Secret deletion not confirmed');
+    },
+  };
 }
 
 function destination(origin: string) {
@@ -71,42 +98,44 @@ export async function prepareHttps(
     throw new Error('Sandbox egress does not allow the HTTPS destination');
   }
 
-  signal.throwIfAborted();
   const { username, password } = request.auth;
   const value = Buffer.from(`${username}:${password}`).toString('base64');
   const name = `fyllo-${randomUUID()}`;
-  // destroy accepts a name as well as an id, including when create lost its response.
-  let target = name;
-  steps.push({
-    action: 'Destroy temporary Secret',
-    async run(signal) {
-      const destroyed = await Secret.destroy(target, { ...connection, signal });
-      if (!destroyed) throw new Error('Secret deletion not confirmed');
-    },
-  });
   const secret = await Secret.create(name, value, {
     ...connection,
     randomizedPlaceholder: true,
-    signal,
-  }).catch(() => {
+    // A retry could turn a lost successful response into a misleading name conflict.
+    retries: 0,
+    signal: setupSignal(signal),
+  }).catch((error) => {
+    if (!refused(error)) steps.push(destroySecret(name, connection));
     throw new Error('Cannot create the temporary Secret');
   });
-  target = secret.secretId;
+  steps.push(destroySecret(secret.secretId, connection));
   if (secret.randomizedPlaceholder !== true || !secret.placeholder) {
     throw new Error('E2B did not confirm a randomized placeholder');
   }
-  signal.throwIfAborted();
   const authorization = `Basic ${Secret.fill(secret)}`;
   const rules = { [host]: [{ transform: { headers: { Authorization: authorization } } }] };
+  const install = { signal: setupSignal(signal) };
   steps.push({
     action: 'Restore sandbox egress',
-    run: (signal) => remote.updateNetwork(original, { signal }),
+    needsSandbox: true,
+    async run(signal) {
+      // A full replacement can be applied but not persisted. Repeat it once on the same deadline.
+      try {
+        await remote.updateNetwork(original, { signal });
+      } catch {
+        signal.throwIfAborted();
+        await remote.updateNetwork(original, { signal });
+      }
+    },
   });
   // E2B requires a domain in allowOut and a deny-all rule when filtering by domain.
   const network = unrestricted
     ? { ...original, allowOut: [host], denyOut: [ALL_TRAFFIC] }
     : original;
-  await remote.updateNetwork({ ...network, rules }, { signal }).catch(() => {
+  await remote.updateNetwork({ ...network, rules }, install).catch(() => {
     throw new Error('Cannot install the HTTPS credential rule');
   });
   return { type: 'https', authorization };

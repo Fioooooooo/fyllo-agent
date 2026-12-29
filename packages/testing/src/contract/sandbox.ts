@@ -2,12 +2,14 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { type TicketInfo, withSandbox } from '@fyllo-agent/core';
-import type { SandboxBackend, SandboxedWorkspace } from '@fyllo-agent/core/spi';
+import type { CredentialRequest, SandboxBackend, SandboxedWorkspace } from '@fyllo-agent/core/spi';
 import { beforeEach, describe, expect, expectTypeOf, test } from 'vitest';
 
 /** What a contract test gets: a backend, and how to clean up after it. */
 export interface SandboxBackendFixture {
   backend: SandboxBackend;
+  /** Methods enabled on this fixture. Defaults to both when withCredentials is present. */
+  credentialTypes?: readonly CredentialRequest['type'][];
   cleanup?(): Promise<void>;
 }
 const ticket: TicketInfo = {
@@ -27,9 +29,11 @@ const bytes = Uint8Array.of(0, 255, 128, 42);
 export function sandboxBackendContract(name: string, create: () => Promise<SandboxBackendFixture>) {
   describe(name, () => {
     let backend: SandboxBackend;
+    let credentialTypes: readonly CredentialRequest['type'][];
     beforeEach(async () => {
       const fixture = await create();
       backend = fixture.backend;
+      credentialTypes = fixture.credentialTypes ?? ['https', 'ssh'];
       return () => fixture.cleanup?.();
     });
     const acquire = () => backend.acquire(ticket, signal);
@@ -37,47 +41,53 @@ export function sandboxBackendContract(name: string, create: () => Promise<Sandb
       onTestFinished,
     }) => {
       const s = await acquire();
-      if (!s.withCredentials) return;
-      const https = {
-        type: 'https',
-        origin: 'https://git.example.com',
-        auth: { type: 'basic', username: 'alice', password: 'example' },
-      } as const;
-      const cancelled = AbortSignal.abort(new Error('cancelled'));
-      const skipped = await s.withCredentials(
-        https,
-        { signal: cancelled },
-        async () => 'unexpected',
-      );
-      expect(skipped.operation).toEqual({ status: 'notStarted', error: cancelled.reason });
-      expect(skipped.cleanup.status).toBe('completed');
-
-      const result = await s.withCredentials(https, { signal }, async (binding) => {
-        expectTypeOf(binding).toEqualTypeOf<{ type: 'https'; authorization: string }>();
-        return binding.type === 'https' && binding.authorization.startsWith('Basic ');
-      });
-      expect(result).toEqual({
+      const withCredentials = s.withCredentials?.bind(s);
+      if (!withCredentials) return;
+      const checkCancellation = async (request: CredentialRequest) => {
+        const cancelled = AbortSignal.abort(new Error('cancelled'));
+        const skipped = await withCredentials(
+          request,
+          { signal: cancelled },
+          async () => 'unexpected',
+        );
+        expect(skipped.operation).toEqual({ status: 'notStarted', error: cancelled.reason });
+        expect(skipped.cleanup.status).toBe('completed');
+      };
+      const success = {
         operation: { status: 'returned', value: true },
         cleanup: { status: 'completed' },
-      });
+      };
 
-      const dir = await mkdtemp(join(tmpdir(), 'fyllo-key-'));
-      onTestFinished(() => rm(dir, { recursive: true, force: true }));
-      const path = join(dir, 'identity');
-      await writeFile(path, 'test key');
-      const ssh = await s.withCredentials(
-        { type: 'ssh', auth: { type: 'privateKey', path } },
-        { signal },
-        async (binding) => {
+      if (credentialTypes.includes('https')) {
+        const https = {
+          type: 'https',
+          origin: 'https://git.example.com',
+          auth: { type: 'basic', username: 'alice', password: 'example' },
+        } as const;
+        await checkCancellation(https);
+        const result = await withCredentials(https, { signal }, async (binding) => {
+          expectTypeOf(binding).toEqualTypeOf<{ type: 'https'; authorization: string }>();
+          return binding.type === 'https' && binding.authorization.startsWith('Basic ');
+        });
+        expect(result).toEqual(success);
+      }
+      if (credentialTypes.includes('ssh')) {
+        const dir = await mkdtemp(join(tmpdir(), 'fyllo-key-'));
+        onTestFinished(() => rm(dir, { recursive: true, force: true }));
+        const path = join(dir, 'identity');
+        await writeFile(path, 'test key');
+        const ssh = { type: 'ssh', auth: { type: 'privateKey', path } } as const;
+        await checkCancellation(ssh);
+        const result = await withCredentials(ssh, { signal }, async (binding) => {
           expectTypeOf(binding).toEqualTypeOf<{ type: 'ssh'; identityFile: string }>();
           const { identityFile } = binding;
           const read = await s.exec(['cat', identityFile], run);
           return (
             identityFile.startsWith('/') && identityFile !== path && read.output === 'test key'
           );
-        },
-      );
-      expect(ssh).toEqual(result);
+        });
+        expect(result).toEqual(success);
+      }
     });
     test('reacquire and keep preserve files; destroy starts empty', async () => {
       for (const mode of ['keep', 'destroy', 'destroy'] as const)

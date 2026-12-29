@@ -86,12 +86,14 @@ export class FakeSandbox {
   }
 
   async getInfo() {
+    if (Object.keys(this.network).length === 0) return {};
     const { allowInternetAccess, ...network } = this.network;
     return { allowInternetAccess, network: structuredClone(network) };
   }
 
   async updateNetwork(network: FakeSandbox['network'], { signal }: { signal: AbortSignal }) {
     signal.throwIfAborted();
+    if (this.state === 'paused') throw new Error('The sandbox is paused');
     this.network = network;
   }
 
@@ -106,7 +108,8 @@ export class FakeSandbox {
       readFile(this.path(path)).catch((e) => {
         throw new FileNotFoundError(e.message);
       }),
-    write: async (path: string, data: Blob) => {
+    write: async (path: string, data: Blob, { signal }: { signal?: AbortSignal } = {}) => {
+      signal?.throwIfAborted();
       await mkdir(dirname(this.path(path)), { recursive: true });
       await writeFile(this.path(path), await data.bytes());
     },

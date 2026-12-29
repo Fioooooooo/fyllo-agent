@@ -34,7 +34,7 @@ const provider = withSandbox(backend, git, { kind: 'git' });
 
 ## Credentials
 
-Enable only the methods your host tools use. This does not change how `gitWorkspace` fetches or pushes. See [calling `withCredentials`](core/workspace.md#credentials-for-one-operation).
+Enable only the methods your host tools use. E2B implements [`withCredentials`](core/workspace.md#credentials-for-one-operation) even when both methods are off. A request for a disabled method returns `notStarted` without calling `use`. This does not change how `gitWorkspace` fetches or pushes.
 
 ```ts
 import { e2bSandbox } from '@fyllo-agent/sandbox-e2b';
@@ -48,11 +48,15 @@ const backend = e2bSandbox({
 
 **HTTPS Basic.** Use a trusted DNS host on port 443. The rule applies to the whole host, not a repository. The cloud must support [randomized placeholders](https://docs.e2b.dev/secrets/inject#randomized-placeholders) and [network updates](https://docs.e2b.dev/network/internet-access#updating-network-settings-on-a-running-sandbox). Clients must trust the proxy CA. The backend stores the encoded Basic value in a temporary E2B Secret. Only a single matching `Authorization` header gets the real value at egress. Other processes with the placeholder can also use it.
 
-Use one backend as the only network manager. It records the policy when it creates the sandbox and checks it again before each request. HTTPS returns `notStarted` for a sandbox discovered after a restart, an unknown or changed policy, existing transforms or an upstream proxy: E2B can hide settings needed for restoration. A restricted policy must already allow the host by name or wildcard. On an unrestricted sandbox, the temporary policy limits egress to the target domain and DNS. This affects other commands too.
+Use one backend as the only network manager. With HTTPS enabled, it records the policy when it creates the sandbox. If the cloud omits both network settings and the internet access flag, the default is unrestricted. If the read fails, `acquire` rejects. The next `acquire` retries the read on the same sandbox.
+
+The backend checks the policy again before each HTTPS request. It returns `notStarted` for a sandbox discovered after a restart, an unknown or changed policy, existing transforms or an upstream proxy: E2B can hide settings needed for restoration. A restricted policy must already allow the host by name or wildcard. On an unrestricted sandbox, the temporary policy limits egress to the target domain and DNS. This affects other commands too.
 
 **SSH.** Set `credentials: { ssh: 'temporaryFile' }` only if the entire sandbox can be trusted with the private key. The backend stages it outside `work/` in a private directory (0700) with file mode 0600. It needs `mkdir`, `chmod` and `rm`. Other processes running as the same user can copy the key. Removing the file cannot revoke copies.
 
-**Cleanup.** HTTPS restores the original network policy, then attempts to destroy the Secret even if restoration failed. SSH removes the temporary directory and key. Each step has its own 10-second deadline independent of cancellation. Check both `operation` and `cleanup`.
+**Cancellation.** During setup, cancellation stops the next step. A remote write already in progress has its own 10-second deadline. The backend waits for it to finish or time out before cleanup.
+
+**Cleanup.** The backend resumes a paused sandbox before restoring the network policy or removing the SSH key directory. Each cleanup step has its own 10-second deadline. HTTPS retries a failed restore once within that deadline, then attempts to destroy the Secret even if restoration failed. If the cloud refused to create the Secret, there is nothing to delete. If the outcome is unknown, the backend attempts deletion by the unique name and reports `failed` unless it can confirm deletion. Check both `operation` and `cleanup`.
 
 ## Choosing a cloud
 
@@ -75,4 +79,4 @@ The cloud must support these SDK features: listing sandboxes by metadata, `conne
 - **`exec`:** the command runs in its own process group. When it exits, what it left running is killed. At the time limit or on abort, the group gets `SIGTERM`, then `SIGKILL` 2 s later.
 - **Exit codes:** a command that a signal ended reports the shell's exit code, 128 plus the signal's number, with `signal: null`. Only a command stopped by the time limit or an abort reports `exitCode: null` and its signal.
 - **Output:** cut like `localSandbox`'s, at [`SANDBOX_OUTPUT_MAX`](sandbox-local.md).
-- **`release('destroy')`:** delete the sandbox. **`release('keep')`:** pause it. The cloud may charge for a paused sandbox, and Fyllo never deletes it.
+- **`release('destroy')`:** delete the sandbox. **`release('keep')`:** wait for earlier credential requests and their cleanup, then pause the sandbox. The cloud may charge for a paused sandbox, and Fyllo never deletes it.
