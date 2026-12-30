@@ -55,7 +55,28 @@ The `commit-msg` hook checks the first line: `<type>(<scope>): <subject>`, at mo
   - several packages: no scope.
 - **Docs:** docs that change with code use the code's type and scope. A docs-only change uses `docs`, with a package scope, `design`, `usage`, `guidelines` or no scope.
 
-Examples: `feat(core): add the read protocol tool`, `chore(repo): check commit messages`, `docs(design): describe Sandbox recovery`.
+First lines: `feat(core): add the read protocol tool`, `chore(repo): check commit messages`, `docs(design): describe Sandbox recovery`.
+
+One package:
+
+```text
+test(sandbox-e2b): run the tests on hosts without setsid
+
+The fake sandbox runs the backend's shell scripts on the host, and macOS
+has no setsid. A small Perl script now stands in for it there.
+```
+
+Several packages: leave out the scope, and list what changed in each package in the body.
+
+```text
+feat: add per-operation sandbox credentials
+
+A Git operation can now use a credential that exists only while it runs.
+
+- core: add optional credential bindings to the Sandbox SPI
+- sandbox-e2b: support HTTPS egress rules and temporary SSH keys
+- testing: let contract fixtures select the credential types they enable
+```
 
 ## Reports
 
