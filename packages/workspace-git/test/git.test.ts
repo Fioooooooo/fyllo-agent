@@ -32,7 +32,7 @@ test('clone only the selected repository, with independent directories and shall
         from: { branch: 'next' },
       })
     ).text,
-  ).toContain('repos/first copy on next');
+  ).toBe('Cloned app into repos/first copy on next.');
   expect(readdirSync(ws.repos)).toEqual(['first copy']);
   expect(sh('git', ['rev-list', '--count', 'HEAD'], join(ws.repos, 'first copy')).trim()).toBe('1');
   expect((await ws.git({ action: 'clone', repository: 'app', dir: '' })).text).toContain(
@@ -107,7 +107,7 @@ test('fetch once; a conflicting switch keeps edits, then tracking and local swit
   expect(readFileSync(join(tree, 'b'), 'utf8')).toBe('edited');
   expect(
     exec.mock.calls.filter(([argv]) => argv.includes('fetch')).map(([argv]) => argv.slice(-2)),
-  ).toEqual([[url, 'refs/heads/next:refs/remotes/origin/next']]);
+  ).toEqual([[url, '+refs/heads/next:refs/remotes/origin/next']]);
 }, 15000);
 
 test('switching to a just-pushed branch preserves local ancestry in a shallow clone', async () => {
@@ -122,6 +122,24 @@ test('switching to a just-pushed branch preserves local ancestry in a shallow cl
   expect((await ws.git({ action: 'switch', to })).isError).toBeUndefined();
   expect(sh('git', ['rev-list', '--count', 'trunk'], tree).trim()).toBe('3');
   expect(sh('git', ['merge-base', 'origin/trunk', 'HEAD'], tree)).toBe(base);
+});
+
+test('fetch follows a rewritten remote branch without moving the local branch', async () => {
+  const { path, url } = remote();
+  const ws = await local({ app: { url } });
+  const from = { branch: 'next' };
+  const tree = join(ws.repos, 'app');
+  const original = sh('git', ['rev-parse', 'next'], path);
+  expect((await ws.git({ action: 'clone', from })).isError).toBeUndefined();
+
+  // The bare remote rewinds next to its parent, as after a force push.
+  sh('git', ['update-ref', 'refs/heads/next', 'trunk'], path);
+  expect((await ws.git({ action: 'fetch', from })).isError).toBeUndefined();
+  expect(sh('git', ['rev-parse', 'origin/next'], tree)).toBe(
+    sh('git', ['rev-parse', 'trunk'], path),
+  );
+  expect(sh('git', ['rev-parse', 'HEAD'], tree)).toBe(original);
+  expect(sh('git', ['rev-parse', 'next'], tree)).toBe(original);
 });
 
 test('fetch refreshes a diverged remote branch without changing local work', async () => {
@@ -232,11 +250,13 @@ test('failed checkout and failed cleanup are reported together', async () => {
   const ws = await local({ app: { url: remote().url } });
   const run = ws.sandbox.exec;
   ws.sandbox.exec = async (args, opts) => {
-    if (args.includes('checkout') || args[0] === 'rm')
-      return { exitCode: 1, signal: null, durationMs: 1, output: '', totalChars: 0 };
-    return run(args, opts);
+    if (!args.includes('checkout') && args[0] !== 'rm') return run(args, opts);
+    const output = args[0] === 'rm' ? 'cleanup diagnostics' : 'checkout diagnostics';
+    return { exitCode: 1, signal: null, durationMs: 1, output, totalChars: output.length };
   };
   const failed = await ws.git({ action: 'clone' });
-  expect(failed.text).toMatch(/Checkout: Exit code 1.*cleanup failed/s);
+  expect(failed.text).toBe(
+    'Checkout: Exit code 1.\nTemporary clone cleanup failed.\ncheckout diagnostics',
+  );
   expect(readdirSync(ws.repos)).toEqual([]);
 });

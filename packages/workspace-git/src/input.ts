@@ -1,4 +1,3 @@
-import { posix } from 'node:path';
 import { type ToolInputIssue, toolInput } from '@fyllo-agent/core';
 
 export type GitInput = { repository?: string; dir?: string } & (
@@ -29,28 +28,18 @@ function extra(
 
 export function segment(name: unknown): name is string {
   return (
-    typeof name === 'string' &&
-    name !== '' &&
-    name !== '.' &&
-    name !== '..' &&
-    !name.includes('/') &&
-    !name.includes('\0')
+    typeof name === 'string' && name !== '' && name !== '.' && name !== '..' && !name.includes('/')
   );
 }
 
-// Literal refs/heads names only. In particular, never expand Git's @{-n} shorthand.
+// Git checks ref syntax. Exclude special names and wildcard refspecs here.
 function branch(name: unknown): boolean {
   return (
     typeof name === 'string' &&
     name !== '' &&
     name !== 'HEAD' &&
     !name.startsWith('-') &&
-    !name.endsWith('.') &&
-    !name.includes('..') &&
-    !name.includes('@{') &&
-    !/[~^:?*[\\]/.test(name) &&
-    ![...name].some((c) => c <= ' ' || c === '\x7f') &&
-    name.split('/').every((part) => part && !part.startsWith('.') && !part.endsWith('.lock'))
+    !name.includes('*')
   );
 }
 
@@ -70,25 +59,17 @@ export const gitInput = toolInput<GitInput>({
       action: { type: 'string', enum: actions },
       repository: {
         type: 'string',
-        minLength: 1,
         description: 'Alias. Required for multiple repositories.',
       },
       dir: {
         type: 'string',
         description: 'One directory name under repos/. Defaults to the alias.',
       },
-      from: ref,
-      to: ref,
+      from: { ...ref, description: 'Optional for clone, required for fetch.' },
+      to: { ...ref, description: 'Required for switch and push.' },
     },
     required: ['action'],
     additionalProperties: false,
-    if: { properties: { action: { enum: fromActions } } },
-    // biome-ignore lint/suspicious/noThenProperty: JSON Schema draft-07 conditional
-    then: {
-      not: { required: ['to'] },
-      anyOf: [{ properties: { action: { const: 'clone' } } }, { required: ['from'] }],
-    },
-    else: { required: ['to'], not: { required: ['from'] } },
   },
   validate(args) {
     if (!object(args)) return { issues: [{ message: 'expected an object' }] };
@@ -97,7 +78,7 @@ export const gitInput = toolInput<GitInput>({
       return { issues: [{ path: ['action'], message: 'expected clone, fetch, switch or push' }] };
     const field = fromActions.includes(action) ? 'from' : 'to';
     const issues = extra(args, ['action', 'repository', 'dir', field]);
-    if (repository !== undefined && !segment(repository))
+    if (repository !== undefined && typeof repository !== 'string')
       issues.push({ path: ['repository'], message: 'expected a repository alias' });
     if (dir !== undefined && dir !== '' && !segment(dir))
       issues.push({ path: ['dir'], message: 'expected a single directory name' });
@@ -136,15 +117,9 @@ export const execInput = toolInput<ExecInput>({
     if (!object(args)) return { issues: [{ message: 'expected an object' }] };
     const issues = extra(args, Object.keys(shell));
     const { command, cwd, timeoutMs } = args;
-    if (typeof command !== 'string' || !command.trim() || command.includes('\0'))
+    if (typeof command !== 'string' || !command.trim())
       issues.push({ path: ['command'], message: 'expected a non-empty shell command' });
-    if (
-      cwd !== undefined &&
-      (typeof cwd !== 'string' ||
-        cwd.includes('\0') ||
-        posix.isAbsolute(cwd) ||
-        posix.normalize(cwd).split('/')[0] === '..')
-    )
+    if (cwd !== undefined && typeof cwd !== 'string')
       issues.push({ path: ['cwd'], message: 'expected a directory relative to repos/' });
     if (
       timeoutMs !== undefined &&

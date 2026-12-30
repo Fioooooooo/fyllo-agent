@@ -43,9 +43,6 @@ test('the example playbook on GitHub Triggers: labelled issues in observe mode, 
       workspace: {
         repositoryName: () => 'app',
         checkout: async () => undefined,
-        push: async () => {
-          throw new Error('not in observe mode');
-        },
       },
     }),
     clock,

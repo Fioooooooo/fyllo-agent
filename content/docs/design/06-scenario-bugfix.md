@@ -9,7 +9,7 @@ A tester opens a GitHub issue labelled `bug`. The system checks whether it is a 
 | Source | `@fyllo-agent/source-github`: a poll of the REST API; see [The GitHub Source](#the-github-source). It reads issues; pull requests, reviews and checks are not built yet |
 | Gate | Allowlist: QA and dev accounts are `explicit` when they mention the agent, `inferred` otherwise; `dependabot[bot]` is `inferred`; everyone else `none` |
 | Workspace | `withSandbox(backend, gitWorkspace({ resolve }), { kind: 'git' })`. The application supplies a repository plan and tells the Worker to push to `fyllo/<short-name>`. |
-| Host tools | `github_open_pr` with the application's pull request target; see [The GitHub tools](#the-github-tools). People are answered with `report` and `ack`, not a comment tool. |
+| Host tools | `github_open_pr` with the application's pull request target; see [Opening a pull request](#opening-a-pull-request). People are answered with `report` and `ack`, not a comment tool. |
 | Workspace tools | `workspace_git` (clone, fetch, switch, push) and `workspace_exec` (Shell). Only remote Git operations request credentials. |
 
 ## Threads and triggers
@@ -64,14 +64,11 @@ They show the issue as it is now: GitHub records no event for an edited body or 
 
 **Labels set at creation (checked against github.com):** GitHub records a `labeled` issue event for every label chosen when an issue is created, from the web form and from the API alike (about 2 s after `created_at`). So `issue.labeled` alone tells a playbook that an issue got a label, once per label, whether it was set at creation or later. `issue.opened`'s `data.labels` are the labels when the Source fetched the issue and may already include them; a playbook that starts on both would count every new labelled issue twice. The `bugfix` playbook therefore starts on `issue.labeled` only.
 
-## The GitHub tools
+## Opening a pull request
 
-`githubSource(…).tools({ workspace, repoOf? })` returns `github_open_pr` and includes `github_push_branch` only when `workspace.push` is supplied. The tools use the Source's client (its one-request-at-a-time queue, the agent's identity). `workspace` is an application-provided `GitHubToolsWorkspace`, separate from [the Git Workspace](02-spi.md#workspace). This Playbook registers only `github_open_pr` and pushes through `workspace_git`; the GitHub package doesn't depend on the workspace package. The repository is the workspace's, `repoOf(checkout.url)`, by default the watched repository its HTTPS URL names; a URL that names none makes the tools refuse. They act only on what the ticket's work created, its branch and the pull request whose head is that branch, so they need no list of the ticket's threads.
+`workspace_git` pushes the branch. `githubSource(…).tools({ workspace, repoOf? })` provides `github_open_pr` at `draft` risk. The application supplies the repository, base and branch through `GitHubToolsWorkspace`, separate from [the Git Workspace](02-spi.md#workspace). The Source uses its own client and identity and accepts only repositories it watches.
 
-| Tool | Risk | Arguments | Does |
-|---|---|---|---|
-| `github_push_branch` | `draft` | `repository?` | `workspace.push`: the ticket's branch, fast-forward only. The result names the commit and a compare link; a `GitPushError` becomes a tool error with its reason. |
-| `github_open_pr` | `draft` | `repository?`, `title`, `body`, `base?`, `draft?` | A pull request from the ticket's branch into `base` (default: the branch the work started from). If one is already open for that head, it is returned instead, so a call repeated after a crash opens nothing twice. Title and body go through `ctx.redact`. GitHub's validation errors (no commits between the branches, the branch not pushed) come back as tool errors with GitHub's messages. |
+The tool returns the open pull request for that branch if one exists, so repeating a call after a crash does not open a second one. It redacts the title and body before sending them to GitHub and returns GitHub's validation errors to the Worker.
 
 The pull request opened by the agent becomes the ticket's thread only when the Source reads pull requests and the work's own threads become `owner` Subscriptions. Until then the worker reports the number, and the walkthrough stops at `pr_open`.
 

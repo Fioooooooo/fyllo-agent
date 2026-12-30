@@ -48,11 +48,11 @@ export interface GitWorkspaceOptions {
 export declare function gitWorkspace(options: GitWorkspaceOptions): SandboxedWorkspace;
 ```
 
-Return at least one repository. Keys are aliases and default directory names. Use a URL without passwords or tokens. `depth` is a positive integer, default `1`, for the initial clone only. Fetches do not reapply this limit: doing so could hide the parents of a local commit. Fetching a branch with little shared history can download more than `depth` commits. `resolve` runs at each preparation and on each `workspace_git` invocation. Use its signal for lookups. The Workspace does not cache the plan or credentials.
+Return at least one repository. Keys are aliases and default directory names. Use a URL without passwords or tokens. `depth` is a positive integer, default `1`, for the initial clone only. Fetching a branch with little shared history can download more than `depth` commits. `resolve` runs at each preparation and on each `workspace_git` invocation. Use its signal for lookups. The Workspace does not cache the plan or credentials.
 
 ## Preparation and release
 
-`prepare` creates or reuses `repos/` without contacting Git. The handle has `id: ticket.id`, `cwd: 'repos'` and `env: {}`. Its description lists the aliases and tools. Repeated preparation preserves branches, the index, edits and new files. A fresh Sandbox starts empty: inspect the directory before cloning. Configuration errors raise `PermanentError`; temporary preparation failures follow the engine's retry policy. If the resolver or Sandbox throws during preparation, the host can inspect `cause`. Keep it out of logs and tool results.
+`prepare` creates or reuses `repos/` without contacting Git. The handle has `id: ticket.id`, `cwd: 'repos'` and `env: {}`. Its description lists the aliases and tools. Repeated preparation preserves branches, the index, edits and new files. A fresh Sandbox starts empty: inspect the directory before cloning. An empty plan, invalid alias or invalid repository URL raises `PermanentError`; temporary preparation failures follow the engine's retry policy. If the resolver or Sandbox throws during preparation, the host can inspect `cause`. Keep it out of logs and tool results.
 
 One Workspace instance serializes preparation, both tools and release per Ticket, including credential cleanup. Different Tickets can run in parallel. A cancelled waiter leaves the queue. Release waits for active work. The backend keeps the Sandbox on `failed` or `stopped` and destroys it on `done`, `dropped` or `closed`.
 
@@ -63,7 +63,7 @@ One Workspace instance serializes preparation, both tools and release per Ticket
 | Action | Risk | Branch | Effect |
 |---|---|---|---|
 | `clone` | `read` | `from.branch` optional | Shallow clone of one branch, defaulting to the remote default branch. No tags. |
-| `fetch` | `read` | `from.branch` required | Update `origin/<branch>` from the configured remote. Leave HEAD, local branches, the index and files alone. |
+| `fetch` | `read` | `from.branch` required | Update `origin/<branch>` even if the remote branch was rewritten. Leave HEAD, local branches, the index and files alone. |
 | `switch` | `draft` | `to.branch` required | Switch to the local branch, or create one from its remote-tracking ref. Fetch that branch only if both refs are absent. |
 | `push` | `draft` | `to.branch` required | Ordinary push of `HEAD` to the named remote branch. No automatic commit, merge or force. |
 
@@ -77,16 +77,18 @@ workspace_exec({ cwd: 'app', command: 'git status --short' });
 workspace_git({ action: 'push', repository: 'app', to: { branch: 'fix/app' } });
 ```
 
-Clones are independent. The destination must be absent or an empty directory, not a symlink. Git downloads into a temporary directory under `.fyllo/`. After credential cleanup the Workspace verifies a branch with a commit, checks out files, checks the destination again and moves the directory into place.
+Clones are independent. The destination must be absent or an empty directory, not a symlink. Git downloads into a temporary directory under `.fyllo/`. After credential cleanup the Workspace verifies a branch with a commit, checks out files and moves the directory into place.
 
 Fetch, switch and push check the worktree root and its local `remote.origin.url` against the selected URL. Switching does not update an existing branch. Git keeps nonconflicting edits and refuses to overwrite conflicting ones. Push excludes staged and unstaged changes. It reports a new branch, an update, an unchanged branch or Git's refusal. If interrupted with an unknown result, check the remote before retrying.
 
-If a push is rejected because someone else updated the branch, fetch that branch and inspect the difference before deciding how to integrate it. Fetch does not merge, rebase or switch branches.
+If a push is rejected because someone else updated the branch, fetch that branch and inspect the difference before deciding how to integrate it.
 
 ```ts
 workspace_git({ action: 'fetch', repository: 'app', from: { branch: 'fix/app' } });
 workspace_exec({ cwd: 'app', command: 'git log --oneline --left-right HEAD...origin/fix/app' });
 ```
+
+Clone, fetch and push have a 10-minute limit per remote command. Local Git steps have a 2-minute limit. A successful call returns a summary. A failed call is a tool error and includes output only from the failed step, if available.
 
 ### `workspace_exec`
 
@@ -98,7 +100,7 @@ workspace_exec({ cwd: 'app', command: 'pnpm test', timeoutMs: 300000 });
 
 Risk: `draft`. Each invocation runs a fresh `/bin/sh -c` with a non-empty `command`. `cwd` is relative to `repos/`, including subdirectories. Shell state does not carry over. Use this tool for files, search, tests and local commits. Set the Git author and committer in the Sandbox or on the commit command. A normal nonzero exit is information, not a tool error.
 
-Both tools use a 120000 ms limit per command. Shell calls accept an integer `timeoutMs` from `1` to `2147483647`. Results include the outcome and merged output, with a notice at the start if the backend truncated it. For results longer than 4,000 characters the model sees the first and last 2,000 and a `read` pointer to the stored output in order. Cancellation, timeout, termination by signal and failed Git operations are tool errors.
+Shell calls accept an integer `timeoutMs` from `1` to `2147483647` (default: `120000`). Results include the outcome and merged output, with a notice if the backend truncated it. Cancellation, timeout and termination by signal are tool errors.
 
 ## Credentials
 
@@ -124,7 +126,7 @@ const provider = withSandbox(backend, gitWorkspace({
 }), { kind: 'git' });
 ```
 
-For HTTPS, use a non-secret username and put the secret in `password`. Git diagnostics mask the password and encoded credentials, not standalone usernames.
+For HTTPS, use a non-secret username and put the secret in `password`.
 
 Only clone, fetch and push request the selected repository's credentials. With no credentials the command runs directly. A missing or disabled binding fails before the authenticated command starts. The backend supplies an HTTPS authorization value or an SSH identity file for that command alone. An SSH `privateKeyPath` is on the application host. The backend reads it. The Workspace waits for cleanup and reports a failed cleanup separately from the Git outcome. Check the Sandbox before reusing it after a cleanup failure.
 

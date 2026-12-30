@@ -96,7 +96,7 @@ Install Git and the adapters below, and copy [the PR helper](connecting-github.m
 pnpm add @fyllo-agent/source-github @fyllo-agent/sandbox-local @fyllo-agent/workspace-git
 ```
 
-`createHarness` covers matching, stages and messages. To test a playbook that changes code and opens pull requests, run the real pieces around a scripted model: the GitHub Source on `fakeGitHub()`, a `gitWorkspace` on a local bare repository, and the GitHub tools. `loopRuntime` with `scriptedModel` drives the worker through the real tools, so every step runs as in production except the model and GitHub's servers.
+`createHarness` covers matching, stages and messages. To test a playbook that changes code and opens pull requests, run the real pieces around a scripted model: the GitHub Source on `fakeGitHub()`, a `gitWorkspace` on a local bare repository, and `github_open_pr`. `loopRuntime` with `scriptedModel` drives the worker through the real tools, so every step runs as in production except the model and GitHub's servers.
 
 ```ts
 // bugfix.test.ts

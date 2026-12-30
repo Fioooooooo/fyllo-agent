@@ -1,6 +1,7 @@
 import type { SandboxExecResult } from '@fyllo-agent/core/spi';
 
 export const timeoutMs = 120_000;
+export const remoteTimeoutMs = 600_000;
 
 export function interruption(result: SandboxExecResult) {
   if (result.stopped === 'timeout') return 'Timed out';

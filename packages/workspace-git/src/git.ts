@@ -1,12 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import type { ToolContext, ToolResult } from '@fyllo-agent/core';
 import type { Sandbox, SandboxExecResult } from '@fyllo-agent/core/spi';
-import { interruption, status, timeoutMs, truncated } from './command.js';
+import { interruption, remoteTimeoutMs, status, timeoutMs, truncated } from './command.js';
 import { authenticated, redactGit, sensitiveValues } from './credentials.js';
 import type { GitInput } from './input.js';
 import type { GitPlan, GitRepository } from './workspace.js';
 
-// All path arguments are positional, including the second check immediately before rename.
 const checkTarget = `
 if [ -L "$1" ]; then exit 1; fi
 if [ -e "$1" ]; then
@@ -14,12 +13,19 @@ if [ -e "$1" ]; then
   contents=$(ls -Aq "$1") || exit 1
   [ -z "$contents" ] || exit 1
 fi`;
-const install = `${checkTarget}
+const install = `
 if [ -d "$1" ]; then rmdir "$1" || exit 1; fi
 mv "$2" "$1"`;
 
 // Only step failures constructed here are safe to return; Sandbox errors can include secrets.
-class GitFailure extends Error {}
+class GitFailure extends Error {
+  readonly result?: SandboxExecResult;
+
+  constructor(message: string, result?: SandboxExecResult) {
+    super(message);
+    this.result = result;
+  }
+}
 
 function pushStatus(output: string) {
   if (/^\*\t/m.test(output)) return 'new branch';
@@ -40,15 +46,16 @@ export async function runGit(
   const git = ['git', '-C', tree];
   const secrets = sensitiveValues(Object.values(repos));
   const details: string[] = [];
-  let cut = false;
 
   async function step(
     label: string,
     command: string[],
     options: { remote?: boolean; probe?: boolean; cleanup?: boolean; unknown?: string } = {},
   ) {
-    const run = { signal: options.cleanup ? AbortSignal.timeout(timeoutMs) : signal, timeoutMs };
-    if (run.signal.aborted) throw new GitFailure(`Cancelled before ${label}.`);
+    const run = {
+      signal: options.cleanup ? AbortSignal.timeout(timeoutMs) : signal,
+      timeoutMs: options.remote ? remoteTimeoutMs : timeoutMs,
+    };
     const unknown = options.unknown ?? '';
     let result: SandboxExecResult;
     let cleanup = '';
@@ -72,12 +79,10 @@ export async function runGit(
     } else {
       result = await sandbox.exec(command, run).catch(failed);
     }
-    cut ||= truncated(result);
     const stopped = interruption(result);
     const summary = `${label}: ${status(result)}.`;
-    if (result.output) details.push(`${summary}\n${result.output}`);
     if (stopped || (result.exitCode !== 0 && !(options.probe && result.exitCode === 1)))
-      throw new GitFailure(`${summary}${stopped ? unknown : ''}${cleanup}`);
+      throw new GitFailure(`${summary}${stopped ? unknown : ''}${cleanup}`, result);
     if (cleanup || run.signal.aborted) {
       const known =
         input.action === 'push' && options.remote
@@ -119,7 +124,7 @@ export async function runGit(
       const at = ['git', '-C', tmp];
       const head = await step('Check branch HEAD', [...at, 'symbolic-ref', '--quiet', 'HEAD']);
       const ref = head.output.trimEnd();
-      if (!ref.startsWith('refs/heads/') || (branch && ref !== `refs/heads/${branch}`))
+      if (!ref.startsWith('refs/heads/'))
         throw new GitFailure('Clone did not select the requested branch.');
       await step('Check HEAD commit', [...at, 'rev-parse', '--verify', 'HEAD^{commit}']);
       await step('Checkout', [...at, 'checkout']);
@@ -155,7 +160,7 @@ export async function runGit(
         '--no-write-fetch-head',
         '--',
         url,
-        `refs/heads/${branch}:${tracking}`,
+        `+refs/heads/${branch}:${tracking}`,
       ],
       { remote: true },
     );
@@ -207,18 +212,17 @@ export async function runGit(
     return `Pushed ${tree} HEAD to ${branch} (${pushStatus(result.output)}).`;
   }
 
-  function report(summary: string) {
-    return redactGit((cut ? 'Output truncated. ' : '') + [summary, ...details].join('\n'), secrets);
-  }
-
   try {
-    return { text: report(await execute()) };
+    return { text: redactGit(await execute(), secrets) };
   } catch (error) {
-    const summary = error instanceof GitFailure ? error.message : 'Git operation failed.';
+    const failure = error instanceof GitFailure ? error : new GitFailure('Git operation failed.');
+    const { message: summary, result } = failure;
+    if (result?.output) details.push(result.output);
+    const prefix = result && truncated(result) ? 'Output truncated. ' : '';
     ctx.log.warn('Git operation failed', {
       action: input.action,
       step: ctx.redact(redactGit(summary, secrets)),
     });
-    return { isError: true, text: report(summary) };
+    return { isError: true, text: redactGit(prefix + [summary, ...details].join('\n'), secrets) };
   }
 }

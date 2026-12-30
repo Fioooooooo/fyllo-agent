@@ -65,7 +65,7 @@ const shown = (body: string | undefined) =>
 
 /**
  * The application of the guide: the example playbook in `auto` mode, the GitHub Source, a git
- * workspace, the GitHub tools. `steps` script the worker.
+ * workspace and `github_open_pr`. `steps` script the worker.
  */
 async function run(options: {
   steps: (h: { branch(): string; comment(text: string): Promise<void> }) => ModelStep[];

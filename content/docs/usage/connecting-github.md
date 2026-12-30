@@ -2,13 +2,13 @@
 
 `@fyllo-agent/source-github` turns activity on GitHub issues into Triggers and posts the agent's messages as issue comments. This guide sets it up, explains what reaches your playbooks, and ends with an example bug-fix playbook to copy.
 
-> **Status:** issues, and the GitHub tools a worker uses to push its branch and open its pull request. The Source doesn't read pull requests, reviews or CI checks yet.
+> **Status:** issue events, replies and opening pull requests. The Source doesn't read pull requests, reviews or CI checks yet.
 
 ## 1. Give the agent its own GitHub identity
 
 The Source drops everything its own identity does on GitHub, so it never reacts to its own comments. **Don't run it with your personal token:** your own issues and comments would be dropped as the agent's.
 
-Create a bot account: a separate GitHub user with access to the repositories. Create a fine-grained personal access token for it with **Issues: read and write** (for [the GitHub tools](#the-github-tools) also **Contents** and **Pull requests: read and write**). Pass it as the `token` option. The agent's comments appear as the bot account.
+Create a bot account: a separate GitHub user with access to the repositories. Create a fine-grained personal access token for it with **Issues: read and write** (for [the bug-fix example](#example-a-bug-fix-playbook) also **Contents** and **Pull requests: read and write**). Pass it as the `token` option. The agent's comments appear as the bot account.
 
 ## 2. Install and configure
 
@@ -75,7 +75,7 @@ const fyllo = createFyllo({
 await fyllo.start();
 ```
 
-Save this file alongside `src/runtime.ts`. The application provides GitHub's PR target. It registers only `github_open_pr` because `workspace_git` handles the push.
+Save this file alongside `src/runtime.ts`. The application supplies the pull request target. The Worker pushes the branch with `workspace_git` and opens the pull request with `github_open_pr`.
 
 ```ts
 // src/pull-request.ts
@@ -172,18 +172,13 @@ await store.close();
 
 Run this against the same database, from the project directory. In a running application use `fyllo.decisions({ playbook: 'bugfix' })` and `fyllo.trigger(id)`. An `ignore` Decision has no Playbook id. To inspect misses, call `fyllo.decisions()` **without** a filter, then look up the Trigger and check its Source and repository. For an event with no Decision, [inspect its disposition](reference/core.md#diagnosing-a-trigger).
 
-## The GitHub tools
+## Opening a pull request
 
-`github.tools({ workspace })` returns `github_open_pr`. If the application supplies `workspace.push`, it returns `github_push_branch` first, then `github_open_pr`.
+`github.tools({ workspace })` returns one tool, `github_open_pr` (risk: `draft`). Pass a `title` and `body`, and a `repository` if there is more than one. Set `draft: true` to open a draft. The tool redacts the title and body before sending them to GitHub.
 
-| Tool | Risk | Arguments | Does |
-|---|---|---|---|
-| `github_push_branch` | `draft` | `repository?` | Pushes the ticket's branch (`fyllo/<shortName>`), fast-forward only. Returns the commit and a compare link. A refused push (nothing committed, the branch changed on GitHub) is a tool error with the reason. |
-| `github_open_pr` | `draft` | `repository?`, `title`, `body`, `base?`, `draft?` | Opens a pull request from the ticket's branch into `base` (default: the branch the checkout started from). If one from that branch is already open, returns it, so a repeated call opens nothing twice. GitHub's validation errors (`No commits between …`) come back as tool errors. |
+The application's [GitHubToolsWorkspace](reference/source-github.md) selects the repository, branch and default `base`. The repository URL must map to one the Source watches. Use `repoOf` for a local test URL.
 
-Both tools take the application's [GitHubToolsWorkspace](reference/source-github.md). It selects the repository, base and branch. The repository URL must map to one the Source watches. Use `repoOf` for a local test URL. Titles and bodies pass through the framework's redaction before they reach GitHub.
-
-`gitWorkspace` is a Sandboxed Workspace, not a `GitHubToolsWorkspace`. In the [example](#2-install-and-configure) the application supplies just one target and omits `push` because `workspace_git` handles it.
+If a pull request from that branch is already open, the tool returns it. GitHub's validation errors (`No commits between …`) come back as tool errors.
 
 There is no tool to comment on an issue: the worker's messages go through `report` and the playbook's `communication`, where the framework checks, redacts and records them. The pull request the agent opens doesn't become a thread of the ticket yet; the worker reports its number.
 
@@ -306,7 +301,7 @@ await fyllo.settle();
 expect((await fyllo.decisions()).filter((d) => d.kind === 'would_accept')).toHaveLength(1);
 ```
 
-The fake also serves pull requests for the tools: `gh.pull(repo, number)` shows one, `gh.openPull(…)` opens one as a person, and `fakeGitHub({ checkPull })` refuses a new pull request with GitHub's message (for example after checking a local repository for the branch). See the [reference](reference/source-github.md) for the fake's full API.
+The fake also serves pull requests for `github_open_pr`: `gh.pull(repo, number)` shows one, `gh.openPull(…)` opens one as a person, and `fakeGitHub({ checkPull })` refuses a new pull request with GitHub's message (for example after checking a local repository for the branch). See the [reference](reference/source-github.md) for the fake's full API.
 
 ## GitHub as a code host only
 

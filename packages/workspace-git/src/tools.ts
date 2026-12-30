@@ -14,11 +14,8 @@ export function workspaceTools(
     ctx: ToolContext,
     run: (sandbox: Sandbox) => Promise<ToolResult>,
   ): Promise<ToolResult> {
-    const sandbox = ctx.workspace?.sandbox;
-    if (!sandbox) return { isError: true, text: 'Missing workspace sandbox.' };
     try {
-      const result = await enqueue(ctx.ticket.id, ctx.signal, () => run(sandbox));
-      return { ...result, text: ctx.redact(result.text) };
+      return await enqueue(ctx.ticket.id, ctx.signal, () => run(ctx.workspace?.sandbox as Sandbox));
     } catch {
       if (ctx.signal.aborted) return { isError: true, text: 'Cancelled.' };
       ctx.log.warn('Sandbox command failed.');

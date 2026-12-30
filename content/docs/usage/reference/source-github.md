@@ -4,9 +4,9 @@
 pnpm add @fyllo-agent/source-github
 ```
 
-A Source for GitHub issues, and host tools for a worker's branch and pull request. No SDK: it uses `fetch` and the GitHub REST API version `2026-03-10`. For setup and examples, read [Connecting GitHub](../connecting-github.md).
+A Source for GitHub issues and a tool to open pull requests. No SDK: it uses `fetch` and the GitHub REST API version `2026-03-10`. For setup and examples, read [Connecting GitHub](../connecting-github.md).
 
-> **Status:** the Source reads issues only; pull requests are skipped as Triggers. The tools push a branch and open a pull request.
+> **Status:** the Source reads issues only; pull requests are skipped as Triggers.
 
 ## `githubSource(options): GitHubSource`
 
@@ -31,15 +31,11 @@ interface GitHubToolsOptions {
   repoOf?(url: string): string | undefined;   // default: the watched repository an HTTPS URL on github.com names
 }
 export interface GitHubToolsWorkspace {
-  repositoryName(name: string | undefined): string;   // throws for an unknown or missing name
+  repositoryName(name: string | undefined): string;   // throws for an unknown name or an ambiguous omission
   checkout(
     ticket: Pick<TicketInfo, 'shortName'>,
     repository: string,
   ): Promise<{ url: string; base: string; branch: string } | undefined>;
-  push?(
-    ticket: Pick<TicketInfo, 'id' | 'shortName'>,
-    options: { repository: string; sandbox: Sandbox; signal: AbortSignal },
-  ): Promise<{ url: string; branch: string; commit: string; created: boolean; upToDate: boolean }>;
 }
 ```
 
@@ -65,11 +61,12 @@ GitHub records a `labeled` event also for labels chosen when an issue is created
 
 **`gitCredentials(url)`.** Call it in `gitWorkspace({ resolve })` and set `credentials: { type: 'https', ...auth }` if it returns a value. For an HTTPS clone URL of a watched repository on github.com (`https://github.com/owner/repo`, with or without `.git`, case aside), it returns `{ username: 'x-access-token', password }` with the token. Any other URL gets `undefined`: another repository or host, `http:`, SSH, a URL with a user name or a query. Pushing needs `contents: write` on the repository.
 
-**`tools({ workspace, repoOf? })`.** Returns `[github_open_pr]` or, if `workspace.push` is supplied, `[github_push_branch, github_open_pr]`. The tools use the Source's client and identity. Each call first resolves the ticket's target: `workspace.checkout(ctx.ticket, repository)` (no checkout → tool error) and `repoOf(checkout.url)` (`undefined` → tool error, before any request). Arguments are checked, and unknown ones are invalid.
+**`tools({ workspace, repoOf? })`.** Returns `[github_open_pr]`. The tool uses the Source's client and identity. It rejects unknown arguments.
+
+The application's `GitHubToolsWorkspace` resolves `repository` (optional for a single repository) and returns the ticket's target through `checkout(ctx.ticket, repository)`. A missing checkout or a URL that `repoOf` cannot map to a watched repository is a tool error before any request. See [Connecting GitHub](../connecting-github.md#opening-a-pull-request).
 
 | Tool | Risk | Arguments | Requests and results |
 |---|---|---|---|
-| `github_push_branch` | `draft` | `repository?` | `workspace.push(ctx.ticket, { repository, sandbox, signal })`. Text: `Pushed <branch> at <short commit> to <repo> (new branch).` or `<branch> is already at <short commit> on GitHub; nothing new to push.`, then `Compare: https://github.com/<repo>/compare/<base>...<branch>`. `data`: `{ repo, url, branch, commit, created, upToDate }`. An error named `GitPushError` → tool error `Not pushed: <message>`; anything else throws. |
 | `github_open_pr` | `draft` | `repository?`, `title` (1–256), `body` (≤ 60 000), `base?`, `draft?` | `GET /repos/<repo>/pulls?head=<owner>:<branch>&state=open`; if one is open, returns it (`data.existing: true`). Otherwise `POST /repos/<repo>/pulls` with `ctx.redact(title)`, `ctx.redact(body)`, `head: <branch>`, `base` (default the checkout's `base`), `draft` (default `false`). `data`: `{ number, url, existing }`. A `422` → tool error `No pull request opened. GitHub 422: Validation Failed: <GitHub's messages>`. |
 
 Other GitHub failures throw a `GitHubError`, and the model sees `The tool failed: <message>`.
@@ -123,7 +120,7 @@ interface FakeGitHub {
 }
 ```
 
-Besides the endpoints the poll uses, the fake serves `GET /repos/<repo>/issues/<n>` (with `comments`, the count, and `assignees`), `GET /repos/<repo>/issues/comments/<id>`, and for the tools:
+Besides the endpoints the poll uses, the fake serves `GET /repos/<repo>/issues/<n>` (with `comments`, the count, and `assignees`), `GET /repos/<repo>/issues/comments/<id>`, and for `github_open_pr`:
 
 - `GET /repos/<repo>/pulls` (`state`, `head=<owner>:<branch>`, `base` filters), `POST /repos/<repo>/pulls` (`422` for a missing title, an open pull request with the same head and base, or a `checkPull` refusal). A pull request is also an issue with `pull_request` set, sharing its number; it is opened by `tokenUser`. Its `html_url` ends in `/pull/<n>`.
 
@@ -145,5 +142,3 @@ pnpm vitest run packages/source-github/test/live-bugfix.test.ts
 - **Identity:** `FYLLO_GITHUB_BOT_TOKEN`, a bot account's token with **Contents** and **Pull requests: read and write** on the repository. Not a person's token: the agent acts as whoever the token belongs to.
 - **What it does:** creates a branch `fyllo-live-<time>` from the default branch with a small app whose greeting is misspelled, starts a ticket from a CLI message, and lets the model reproduce, fix, commit, push and open a pull request into that branch. It passes when the ticket reaches `pr_open` (or `done`) with a pull request from `fyllo/<short name>` whose `greet.js` is fixed, or when the worker asks a question (`needs_decision`). It prints the ticket's reports, tool calls and messages, and the pull request's URL.
 - **Afterwards:** the pull request and the branches stay for you to inspect; the default branch is never written. Delete the repository when you're done.
-
-Both tools resolve `repository` against the application's `GitHubToolsWorkspace`. See [Connecting GitHub](../connecting-github.md#the-github-tools) for a PR-only example with `workspace_git`. Omit it only for one allowed repository. The checkout must be ready and mapped to a watched GitHub repository. Push also requires the Sandbox on the handle.

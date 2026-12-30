@@ -53,10 +53,7 @@ export interface GitHubSource extends Source {
    * `{ username: 'x-access-token', password }`; `undefined` for any other URL.
    */
   gitCredentials(url: string): Promise<{ username: string; password: string } | undefined>;
-  /**
-   * Opens pull requests from the ticket's branch in a watched repository.
-   * Also offers `github_push_branch` when the application supplies `workspace.push`.
-   */
+  /** Open pull requests from the ticket's branch in a watched repository. */
   tools(options: GitHubToolsOptions): ToolDefinition[];
 }
 

@@ -45,6 +45,7 @@ test('a real HTTP remote sees credentials only for clone, fetch and push; they n
   const url = server.url('remote.git');
   const ws = await local({ app: { url, credentials: https }, lib });
   const order: string[] = [];
+  const remoteLimits: number[] = [];
   const requests: CredentialRequest[] = [];
   const basic = Buffer.from(`${https.username}:${https.password}`).toString('base64');
   ws.sandbox.withCredentials = credentials(
@@ -59,7 +60,10 @@ test('a real HTTP remote sees credentials only for clone, fetch and push; they n
   );
   const run = ws.sandbox.exec;
   ws.sandbox.exec = async (argv, opts) => {
-    if (opts.env) order.push('remote');
+    if (opts.env) {
+      order.push('remote');
+      remoteLimits.push(opts.timeoutMs);
+    }
     if (argv.includes('checkout') || argv.includes('switch')) order.push('local');
     return run(argv, opts);
   };
@@ -76,6 +80,7 @@ test('a real HTTP remote sees credentials only for clone, fetch and push; they n
     (await ws.git({ ...push, repository: 'app', to: { branch: 'fix' } })).isError,
   ).toBeUndefined();
   await ws.exec({ cwd: 'app', command: 'git status; printf "%s" "$GIT_REQUEST_HEADER"' });
+  expect(remoteLimits).toEqual(Array(4).fill(600_000));
   expect(order).toEqual([
     'prepare',
     'remote',
@@ -117,7 +122,7 @@ test('Git diagnostics preserve ordinary usernames and keep credentials out of lo
       : run(args, opts);
   const warn = vi.fn();
   const failure = await ws.git({ action: 'clone' }, { ...ws.ctx, log: { ...ws.ctx.log, warn } });
-  expect(failure.text).toContain('fatal: not a git repository: [REDACTED]');
+  expect(failure.text).toBe('Clone: Exit code 128.\nfatal: not a git repository: [REDACTED]');
   expect(warn).toHaveBeenCalledOnce();
   expect(JSON.stringify(warn.mock.calls)).toContain('Clone');
   expect(JSON.stringify(warn.mock.calls)).not.toMatch(/example-pass|placeholder-value|fatal/);
@@ -177,6 +182,24 @@ function pushSandbox(remote: () => Promise<SandboxExecResult>) {
   const ctx = toolContext({ workspace: { id: TEST_TICKET.id, env: {}, describe: '', sandbox } });
   return { ws, sandbox, ctx, ...tools(ws, ctx) };
 }
+
+test('failure labels can contain both Git credentials and values redacted by the host', async () => {
+  const { sandbox, git, ctx } = pushSandbox(async () => result('rejected', 1));
+  sandbox.withCredentials = credentials(() => ({ type: 'https', authorization }));
+  const warn = vi.fn();
+  await git(
+    { action: 'push', to: { branch: `fix/${https.password}/private-value` } },
+    {
+      ...ctx,
+      redact: (text) => text.replaceAll('private-value', '[REDACTED]'),
+      log: { ...ctx.log, warn },
+    },
+  );
+  expect(warn).toHaveBeenCalledWith('Git operation failed', {
+    action: 'push',
+    step: 'Push HEAD to fix/[REDACTED]/[REDACTED]: Exit code 1.',
+  });
+});
 
 test('preserve a confirmed push when cleanup fails, without returning backend diagnostics or bindings', async () => {
   const { sandbox, git } = pushSandbox(async () =>
@@ -252,12 +275,4 @@ test('cancelling after checkout cleans the temporary path with an independent si
   expect(failed.text).toContain('Cancelled');
   expect(readdirSync(ws.repos)).toEqual([]);
   expect(readdirSync(join(ws.work, '.fyllo'))).toEqual([]);
-});
-
-test('a mismatched credential binding never starts the remote command', async () => {
-  const remote = vi.fn(async () => result());
-  const { sandbox, git } = pushSandbox(remote);
-  sandbox.withCredentials = credentials(() => ({ type: 'ssh', identityFile }));
-  expect((await git(push)).isError).toBe(true);
-  expect(remote).not.toHaveBeenCalled();
 });

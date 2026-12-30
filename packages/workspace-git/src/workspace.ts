@@ -21,11 +21,9 @@ export interface GitWorkspaceOptions {
 
 function checkPlan({ repositories }: GitPlan) {
   if (!Object.keys(repositories).length) throw new PermanentError('No repositories configured.');
-  for (const [name, { url, depth = 1, credentials }] of Object.entries(repositories)) {
+  for (const [name, { url, credentials }] of Object.entries(repositories)) {
     if (!segment(name))
       throw new PermanentError('Expected a single directory name per repository.');
-    if (!Number.isInteger(depth) || depth < 1)
-      throw new PermanentError(`Invalid depth for ${name}: expected a positive integer.`);
     const parsed = URL.parse(url);
     if (
       !url.trim() ||

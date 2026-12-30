@@ -2,7 +2,7 @@
 
 A Tool lets a Worker read an issue, query metrics or open a pull request. Fyllo invokes the Tool on the host. The Tool can call an external API or run a command in a Sandbox. Keep credentials on the host and out of the result.
 
-> **Status:** this page covers defining a tool, its input schema, risk levels and the playbook's `actions`, capped results, the tool call ledger, secrets and redaction, workspaces with `@fyllo-agent/workspace-git`, and the GitHub tools (see [Connecting GitHub](connecting-github.md#the-github-tools)). Approvals (`approve` in `actions`) come later.
+> **Status:** this page covers defining a tool, its input schema, risk levels and the playbook's `actions`, capped results, the tool call ledger, secrets and redaction, workspaces with `@fyllo-agent/workspace-git`, and `github_open_pr` (see [Connecting GitHub](connecting-github.md#opening-a-pull-request)). Approvals (`approve` in `actions`) come later.
 
 ## A complete example
 

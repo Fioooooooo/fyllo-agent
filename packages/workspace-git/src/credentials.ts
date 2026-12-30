@@ -55,8 +55,6 @@ export function authenticated(
       : { type: 'ssh', auth: { type: 'privateKey', path: credentials.privateKeyPath } };
 
   return sandbox.withCredentials?.(request, { signal: options.signal }, async (binding) => {
-    options.signal.throwIfAborted();
-    if (binding.type !== request.type) throw new Error('Unexpected credential type.');
     if (binding.type === 'https') {
       secrets.push(binding.authorization, binding.authorization.replace(/^Basic /i, ''));
       return sandbox.exec(

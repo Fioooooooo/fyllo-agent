@@ -406,7 +406,7 @@ A workspace defines what the worker can touch without asking. It never contains 
 
 **A workspace brings its tools.** With a runtime that has no built-in tools (the AI SDK runtime), reading, editing and running code are host tools. A `WorkspaceProvider` declares them in `tools`; every worker on a playbook with that `workspace` gets them, next to the playbook's own `tools`. Their `invoke` acts on `ctx.workspace`. A host tool can request credentials for one [Sandbox](#sandbox) operation.
 
-**Git and the Sandbox.** `gitWorkspace({ resolve })` implements `SandboxedWorkspace`. The application resolves a Ticket to named repositories on every preparation and `workspace_git` call. Preparation creates `repos/` and lists the aliases. A Worker clones on demand, fetches a branch, switches branches or pushes HEAD with `workspace_git`. Only the initial clone applies `depth`. Fetch updates the remote-tracking ref without changing the local branch, index or worktree. Switch uses local refs when available. The Worker runs independent Shell commands with `workspace_exec`. Git runs in the Sandbox and transfers objects directly to or from the configured remote. The worktrees there are the only checkout state. Repeated preparation leaves them alone. A fresh Sandbox starts empty.
+**Git and the Sandbox.** `gitWorkspace({ resolve })` implements `SandboxedWorkspace`. The application resolves a Ticket to named repositories on every preparation and `workspace_git` call. Preparation creates `repos/` and lists the aliases. A Worker clones on demand, fetches a branch, switches branches or pushes HEAD with `workspace_git`. The Worker runs independent Shell commands with `workspace_exec`. Git runs in the Sandbox and transfers objects directly to or from the configured remote. The worktrees there are the only checkout state. Repeated preparation leaves them alone. A fresh Sandbox starts empty.
 
 The Workspace serializes preparation, tools and release per Ticket. Only a remote operation can request the selected repository's credentials. It waits for backend cleanup before local checkout or switching, and reports cleanup failures separately from the command outcome. See [the Git adapter reference](../usage/reference/workspace-git.md).
 
@@ -420,7 +420,7 @@ Tools run **host-side** in the framework process, not in the model's sandbox. Cr
 |---|---|---|
 | Protocol tools | Core; always present, never replaced ([04](04-engine.md#workers)) | `report`, `ack`, `handback`, `read` |
 | Host tools | The application, through `ToolDefinition` | anything specific to a deployment |
-| Host tools in Fyllo's packages | An adapter package, through the same `ToolDefinition`; the application grants them by name, definition or kit, or a workspace brings them | the GitHub tools in `@fyllo-agent/source-github`, the Git and Shell tools of `@fyllo-agent/workspace-git` |
+| Host tools in Fyllo's packages | An adapter package, through the same `ToolDefinition`; the application grants them by name, definition or kit, or a workspace brings them | `github_open_pr` in `@fyllo-agent/source-github`, the Git and Shell tools of `@fyllo-agent/workspace-git` |
 
 ```ts
 type Risk = 'read' | 'draft' | 'reversible' | 'irreversible';

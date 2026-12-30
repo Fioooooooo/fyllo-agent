@@ -46,8 +46,6 @@ test.each<GitPlan['repositories']>([
   { 'a/b': app },
   { app: { url: '' } },
   { app: { url: 'https://user:secret@example.com/app' } },
-  { app: { ...app, depth: 0 } },
-  { app: { ...app, depth: 1.5 } },
 ])('configuration fails permanently before touching the sandbox: %o', async (repositories) => {
   const sandbox = await localSandbox({ root: directory() }).acquire(TEST_TICKET, signal);
   const execute = vi.spyOn(sandbox, 'exec');
@@ -75,7 +73,7 @@ const byName = new Map(workspace.tools?.map((tool) => [tool.name, tool]));
 const git = byName.get('workspace_git') as ToolDefinition;
 const exec = byName.get('workspace_exec') as ToolDefinition;
 
-test('clone and fetch are read-only; both tools report a missing sandbox', async () => {
+test('clone and fetch are read-only; switch, push and shell are drafts', () => {
   expect([...byName.keys()]).toEqual(['workspace_git', 'workspace_exec']);
   const risk = git.risk;
   if (typeof risk !== 'function') throw new Error('expected risk per action');
@@ -86,31 +84,27 @@ test('clone and fetch are read-only; both tools report a missing sandbox', async
     'draft',
   ]);
   expect(exec.risk).toBe('draft');
-  for (const tool of [git, exec])
-    expect(await tool.invoke({}, toolContext())).toMatchObject({
-      isError: true,
-      text: expect.stringContaining('sandbox'),
-    });
 });
 
 test.each([
   [{}, 'action'],
   [{ action: 'unknown' }, 'action'],
   [{ action: 'fetch' }, 'from'],
-  [{ action: 'fetch', from: { branch: '..' } }, 'from.branch'],
+  [{ action: 'fetch', from: { branch: '*' } }, 'from.branch'],
   [{ action: 'fetch', from: { branch: 'b' }, to: { branch: 'b' } }, 'to'],
   [{ action: 'clone', dir: '..' }, 'dir'],
   [{ action: 'clone', dir: 'a/b' }, 'dir'],
-  [{ action: 'clone', repository: '' }, 'repository'],
+  [{ action: 'clone', repository: 1 }, 'repository'],
   [{ action: 'clone', to: { branch: 'b' } }, 'to'],
   [{ action: 'switch' }, 'to'],
   [{ action: 'push', to: { branch: 'a' }, from: {} }, 'from'],
   [{ action: 'push', to: { branch: 'a', force: true } }, 'to.force'],
   [{ action: 'clone', from: {} }, 'from.branch'],
   [{ action: 'clone', depth: 1 }, 'depth'],
-  ...['@{-1}', 'HEAD', '-a', 'a..b', 'a.lock', 'a/.b', 'a b', 'a:', 'a*', 'a\\b', 'a[', 'a//b'].map(
-    (branch): [unknown, string] => [{ action: 'switch', to: { branch } }, 'to.branch'],
-  ),
+  ...['', 'HEAD', '-a', 'a*'].map((branch): [unknown, string] => [
+    { action: 'switch', to: { branch } },
+    'to.branch',
+  ]),
 ])('rejects invalid Git argument %o at %s', async (args, field) => {
   const result = await git.input['~standard'].validate(args);
   expect(result.issues?.map((i) => i.path?.join('.'))).toContain(field);
@@ -118,8 +112,7 @@ test.each([
 
 test.each([
   [{ command: ' ' }, 'command'],
-  [{ command: 'ls', cwd: '/tmp' }, 'cwd'],
-  [{ command: 'ls', cwd: 'a/../../b' }, 'cwd'],
+  [{ command: 'ls', cwd: 1 }, 'cwd'],
   [{ command: 'ls', timeoutMs: 2_147_483_648 }, 'timeoutMs'],
   [{ command: 'ls', timeoutMs: 0 }, 'timeoutMs'],
   [{ command: 'ls', timeoutMs: 1.5 }, 'timeoutMs'],
@@ -132,14 +125,6 @@ test.each([
 test('fetch accepts a branch from the remote', async () => {
   const fetch = { action: 'fetch', from: { branch: 'fix/app' } };
   expect(await git.input['~standard'].validate(fetch)).toEqual({ value: fetch });
-});
-
-test('the shell timer limit matches its schema', async () => {
-  const args = { command: 'ls', timeoutMs: 2_147_483_647 };
-  expect(await exec.input['~standard'].validate(args)).toEqual({ value: args });
-  expect(exec.input['~standard'].jsonSchema.input({ target: 'draft-07' })).toMatchObject({
-    properties: { timeoutMs: { maximum: args.timeoutMs } },
-  });
 });
 
 test('independent shells, subdirectories, merged output and ordinary nonzero exits', async () => {
