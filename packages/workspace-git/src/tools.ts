@@ -20,16 +20,18 @@ export function workspaceTools(
       const result = await enqueue(ctx.ticket.id, ctx.signal, () => run(sandbox));
       return { ...result, text: ctx.redact(result.text) };
     } catch {
-      return { isError: true, text: ctx.signal.aborted ? 'Cancelled.' : 'Sandbox command failed.' };
+      if (ctx.signal.aborted) return { isError: true, text: 'Cancelled.' };
+      ctx.log.warn('Sandbox command failed.');
+      return { isError: true, text: 'Sandbox command failed.' };
     }
   }
 
   const git: ToolDefinition<GitInput> = {
     name: 'workspace_git',
     description:
-      'Clone into repos/<dir> (optional from.branch), switch branches or push HEAD (required to.branch). Each clone needs a new or empty directory.',
+      'Clone into a new or empty repos/<dir> (optional from.branch). Fetch from.branch to update origin/<branch> without switching or merging. Switch branches or push HEAD with to.branch.',
     input: gitInput,
-    risk: ({ action }) => (action === 'clone' ? 'read' : 'draft'),
+    risk: ({ action }) => (action === 'clone' || action === 'fetch' ? 'read' : 'draft'),
     invoke(args, ctx) {
       return queued(ctx, async (sandbox) => {
         let repos: GitPlan['repositories'];
@@ -37,13 +39,14 @@ export function workspaceTools(
           repos = await repositories(ctx.ticket, ctx.signal);
         } catch (error) {
           if (ctx.signal.aborted) throw error;
+          ctx.log.warn('Could not resolve Git repositories.');
           return { isError: true, text: (error as Error).message };
         }
         const names = Object.keys(repos);
         const name = args.repository ?? (names.length === 1 ? names[0] : undefined);
         if (!name || !Object.hasOwn(repos, name))
           return { isError: true, text: `Choose a repository. Available: ${names.join(', ')}.` };
-        return runGit(sandbox, ctx.signal, repos, name, args);
+        return runGit(sandbox, ctx, repos, name, args);
       });
     },
   };

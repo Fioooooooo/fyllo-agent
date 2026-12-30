@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import type { ToolResult } from '@fyllo-agent/core';
+import type { ToolContext, ToolResult } from '@fyllo-agent/core';
 import type { Sandbox, SandboxExecResult } from '@fyllo-agent/core/spi';
 import { interruption, status, timeoutMs, truncated } from './command.js';
 import { authenticated, redactGit, sensitiveValues } from './credentials.js';
@@ -29,11 +29,12 @@ function pushStatus(output: string) {
 
 export async function runGit(
   sandbox: Sandbox,
-  signal: AbortSignal,
+  ctx: ToolContext,
   repos: GitPlan['repositories'],
   name: string,
   input: GitInput,
 ): Promise<ToolResult> {
+  const { signal } = ctx;
   const { url, depth = 1, credentials } = repos[name] as GitRepository;
   const tree = `repos/${input.dir || name}`;
   const git = ['git', '-C', tree];
@@ -142,25 +143,29 @@ export async function runGit(
     return result.exitCode === 0;
   }
 
+  // Reapplying --depth here can mark a local commit shallow and hide its parents.
+  async function fetchBranch(branch: string) {
+    const tracking = `refs/remotes/origin/${branch}`;
+    await step(
+      `Fetch ${branch}`,
+      [
+        ...git,
+        'fetch',
+        '--no-tags',
+        '--no-write-fetch-head',
+        '--',
+        url,
+        `refs/heads/${branch}:${tracking}`,
+      ],
+      { remote: true },
+    );
+    return `Fetched ${branch}.`;
+  }
+
   async function switchBranch(branch: string) {
     const local = await has(`refs/heads/${branch}`);
     const tracking = `refs/remotes/origin/${branch}`;
-    if (!local && !(await has(tracking))) {
-      await step(
-        `Fetch ${branch}`,
-        [
-          ...git,
-          'fetch',
-          `--depth=${depth}`,
-          '--no-tags',
-          '--',
-          url,
-          `refs/heads/${branch}:${tracking}`,
-        ],
-        { remote: true },
-      );
-      details.unshift(`Fetched ${branch}.`);
-    }
+    if (!local && !(await has(tracking))) details.unshift(await fetchBranch(branch));
     try {
       await step(`Switch to ${branch}`, [
         ...git,
@@ -191,6 +196,7 @@ export async function runGit(
     const origin = await step(check, [...git, 'config', '--local', '--get', 'remote.origin.url']);
     if (origin.output.replace(/\n$/, '') !== url)
       throw new GitFailure(`${check}: origin URL does not match.`);
+    if (input.action === 'fetch') return fetchBranch(input.from.branch);
     const branch = input.to.branch;
     if (input.action === 'switch') return switchBranch(branch);
     const result = await step(
@@ -208,9 +214,11 @@ export async function runGit(
   try {
     return { text: report(await execute()) };
   } catch (error) {
-    return {
-      isError: true,
-      text: report(error instanceof GitFailure ? error.message : 'Git operation failed.'),
-    };
+    const summary = error instanceof GitFailure ? error.message : 'Git operation failed.';
+    ctx.log.warn('Git operation failed', {
+      action: input.action,
+      step: ctx.redact(redactGit(summary, secrets)),
+    });
+    return { isError: true, text: report(summary) };
   }
 }

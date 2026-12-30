@@ -22,7 +22,8 @@ export interface GitHubToolsWorkspace {
     ticket: Pick<TicketInfo, 'shortName'>,
     repository: string,
   ): Promise<{ url: string; base: string; branch: string } | undefined>;
-  push(
+  /** Omit this method to offer only github_open_pr. */
+  push?(
     ticket: Pick<TicketInfo, 'id' | 'shortName'>,
     options: { repository: string; sandbox: Sandbox; signal: AbortSignal },
   ): Promise<{ url: string; branch: string; commit: string; created: boolean; upToDate: boolean }>;
@@ -78,7 +79,8 @@ export function githubTools(env: GitHubToolsEnv, options: GitHubToolsOptions): T
     description:
       'Repository name assigned by the application. Required when more than one repository is available.',
   };
-  const pushBranch: ToolDefinition<{ repository?: string }> = {
+  const push = workspace.push?.bind(workspace);
+  const pushBranch: ToolDefinition<{ repository?: string }> | undefined = push && {
     name: 'github_push_branch',
     description:
       "Push this ticket's branch to GitHub (fast-forward only). Commit your changes in the workspace first. Returns the commit and a link to compare it with the base.",
@@ -87,9 +89,9 @@ export function githubTools(env: GitHubToolsEnv, options: GitHubToolsOptions): T
     async invoke(args, ctx) {
       const t = await target(ctx.ticket, args.repository);
       if ('problem' in t) return error(`Not pushed. ${t.problem}`);
-      let pushed: Awaited<ReturnType<GitHubToolsWorkspace['push']>>;
+      let pushed: Awaited<ReturnType<typeof push>>;
       try {
-        pushed = await workspace.push(ctx.ticket, {
+        pushed = await push(ctx.ticket, {
           repository: t.repository,
           sandbox: ctx.workspace?.sandbox as Sandbox,
           signal: ctx.signal,
@@ -170,7 +172,7 @@ export function githubTools(env: GitHubToolsEnv, options: GitHubToolsOptions): T
     },
   };
 
-  return [pushBranch, openPr];
+  return pushBranch ? [pushBranch, openPr] : [openPr];
 }
 
 function short(commit: string): string {

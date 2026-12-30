@@ -171,10 +171,12 @@ Every refusal and failure is a tool error the model reads and can act on; none o
 
 ## Long results
 
-A result longer than 4,000 characters reaches the model cut, ending with a pointer:
+For results over 4,000 characters, the model sees both ends so it can read a command's status and final diagnostics. The stored record keeps the original order.
 
 ```
-…first 4,000 characters…
+…first 2,000 characters…
+…
+…last 2,000 characters…
 … (48213 chars) The whole result: read ticket/01JD…/tool/7
 ```
 
@@ -239,7 +241,7 @@ A workspace is where a ticket's worker works: a checkout of a repository, a scra
 
 **`localSandbox` is not an isolation boundary.** Commands run as the engine user with access to that user's files and network. Read [Isolation](reference/workspace-git.md#isolation) before running the example.
 
-**For Git**, compose `@fyllo-agent/workspace-git` with a Sandbox. Return a plan from `resolve`. Workers use `workspace_git` to clone (`read`), switch branches or push (`draft`), and `workspace_exec` (`draft`) for files and commands.
+**For Git**, compose `@fyllo-agent/workspace-git` with a Sandbox. Return a plan from `resolve`. Workers use `workspace_git` to clone or fetch (`read`), switch branches or push (`draft`), and `workspace_exec` (`draft`) for files and commands.
 
 ```ts
 import { withSandbox } from '@fyllo-agent/core';

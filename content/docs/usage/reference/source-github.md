@@ -36,7 +36,7 @@ export interface GitHubToolsWorkspace {
     ticket: Pick<TicketInfo, 'shortName'>,
     repository: string,
   ): Promise<{ url: string; base: string; branch: string } | undefined>;
-  push(
+  push?(
     ticket: Pick<TicketInfo, 'id' | 'shortName'>,
     options: { repository: string; sandbox: Sandbox; signal: AbortSignal },
   ): Promise<{ url: string; branch: string; commit: string; created: boolean; upToDate: boolean }>;
@@ -65,7 +65,7 @@ GitHub records a `labeled` event also for labels chosen when an issue is created
 
 **`gitCredentials(url)`.** Call it in `gitWorkspace({ resolve })` and set `credentials: { type: 'https', ...auth }` if it returns a value. For an HTTPS clone URL of a watched repository on github.com (`https://github.com/owner/repo`, with or without `.git`, case aside), it returns `{ username: 'x-access-token', password }` with the token. Any other URL gets `undefined`: another repository or host, `http:`, SSH, a URL with a user name or a query. Pushing needs `contents: write` on the repository.
 
-**`tools({ workspace, repoOf? })`.** Two tools on the Source's client (its request queue, the agent's identity). Each call first resolves the ticket's target: `workspace.checkout(ctx.ticket, repository)` (no checkout → tool error) and `repoOf(checkout.url)` (`undefined` → tool error, before any request). Arguments are checked, and unknown ones are invalid.
+**`tools({ workspace, repoOf? })`.** Returns `[github_open_pr]` or, if `workspace.push` is supplied, `[github_push_branch, github_open_pr]`. The tools use the Source's client and identity. Each call first resolves the ticket's target: `workspace.checkout(ctx.ticket, repository)` (no checkout → tool error) and `repoOf(checkout.url)` (`undefined` → tool error, before any request). Arguments are checked, and unknown ones are invalid.
 
 | Tool | Risk | Arguments | Requests and results |
 |---|---|---|---|

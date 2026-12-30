@@ -8,21 +8,16 @@ export function pullRequestTools(
   base: string,
   repo: string,
 ) {
-  return github
-    .tools({
-      workspace: {
-        repositoryName(name = alias) {
-          if (name !== alias) throw new Error('Unknown repository');
-          return name;
-        },
-        async checkout(ticket) {
-          return { url, base, branch: `fyllo/${ticket.shortName}` };
-        },
-        async push() {
-          throw new Error('Use workspace_git to push.');
-        },
+  return github.tools({
+    workspace: {
+      repositoryName(name = alias) {
+        if (name !== alias) throw new Error('Unknown repository');
+        return name;
       },
-      repoOf: (target) => (target === url ? repo : undefined),
-    })
-    .filter((tool) => tool.name === 'github_open_pr');
+      async checkout(ticket) {
+        return { url, base, branch: `fyllo/${ticket.shortName}` };
+      },
+    },
+    repoOf: (target) => (target === url ? repo : undefined),
+  });
 }

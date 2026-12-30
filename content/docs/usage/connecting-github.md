@@ -92,11 +92,8 @@ export function pullRequestTools(github: GitHubSource, url: string, repoOf?: (ur
       async checkout(ticket) {
         return { url, base: 'main', branch: `fyllo/${ticket.shortName}` };
       },
-      async push() {
-        throw new Error('Use workspace_git to push.');
-      },
     },
-  }).filter(tool => tool.name === 'github_open_pr');
+  });
 }
 ```
 
@@ -177,7 +174,7 @@ Run this against the same database, from the project directory. In a running app
 
 ## The GitHub tools
 
-`github.tools({ workspace })` returns two host tools that act on the ticket's git workspace and its pull request, with the Source's client and identity:
+`github.tools({ workspace })` returns `github_open_pr`. If the application supplies `workspace.push`, it returns `github_push_branch` first, then `github_open_pr`.
 
 | Tool | Risk | Arguments | Does |
 |---|---|---|---|
@@ -186,7 +183,7 @@ Run this against the same database, from the project directory. In a running app
 
 Both tools take the application's [GitHubToolsWorkspace](reference/source-github.md). It selects the repository, base and branch. The repository URL must map to one the Source watches. Use `repoOf` for a local test URL. Titles and bodies pass through the framework's redaction before they reach GitHub.
 
-`gitWorkspace` is a Sandboxed Workspace, not a `GitHubToolsWorkspace`. In the [example](#2-install-and-configure) the application supplies just one target and exposes the PR tool. Register `github_push_branch` only if the application implements its own `push`.
+`gitWorkspace` is a Sandboxed Workspace, not a `GitHubToolsWorkspace`. In the [example](#2-install-and-configure) the application supplies just one target and omits `push` because `workspace_git` handles it.
 
 There is no tool to comment on an issue: the worker's messages go through `report` and the playbook's `communication`, where the framework checks, redacts and records them. The pull request the agent opens doesn't become a thread of the ticket yet; the worker reports its number.
 

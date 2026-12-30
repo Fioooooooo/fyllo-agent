@@ -80,7 +80,7 @@ export function gitWorkspace(options: GitWorkspaceOptions): SandboxedWorkspace {
     } catch (error) {
       // Resolver diagnostics can contain the application's credentials.
       const Failure = error instanceof PermanentError ? PermanentError : TransientError;
-      throw new Failure('Could not resolve Git repositories.');
+      throw new Failure('Could not resolve Git repositories.', { cause: error });
     }
     signal.throwIfAborted();
     return checkPlan(plan);
@@ -93,8 +93,8 @@ export function gitWorkspace(options: GitWorkspaceOptions): SandboxedWorkspace {
         const names = Object.keys(await repositories(ticket, signal));
         const result = await sandbox
           .exec(['mkdir', '-p', 'repos'], { signal, timeoutMs })
-          .catch(() => {
-            throw new TransientError('Cannot create repos/ in the sandbox.');
+          .catch((cause) => {
+            throw new TransientError('Cannot create repos/ in the sandbox.', { cause });
           });
         signal.throwIfAborted();
         if (result.stopped || result.signal || result.exitCode !== 0)

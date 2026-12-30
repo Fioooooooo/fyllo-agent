@@ -70,6 +70,9 @@ test('a real HTTP remote sees credentials only for clone, fetch and push; they n
     (await ws.git({ action: 'switch', repository: 'app', to: { branch: 'next' } })).isError,
   ).toBeUndefined();
   expect(
+    (await ws.git({ action: 'fetch', repository: 'app', from: { branch: 'next' } })).isError,
+  ).toBeUndefined();
+  expect(
     (await ws.git({ ...push, repository: 'app', to: { branch: 'fix' } })).isError,
   ).toBeUndefined();
   await ws.exec({ cwd: 'app', command: 'git status; printf "%s" "$GIT_REQUEST_HEADER"' });
@@ -85,9 +88,12 @@ test('a real HTTP remote sees credentials only for clone, fetch and push; they n
     'prepare',
     'remote',
     'cleanup',
+    'prepare',
+    'remote',
+    'cleanup',
   ]);
   expect(requests).toEqual(
-    Array(3).fill({
+    Array(4).fill({
       type: 'https',
       origin: new URL(url).origin,
       auth: { type: 'basic', username: https.username, password: https.password },
@@ -99,6 +105,23 @@ test('a real HTTP remote sees credentials only for clone, fetch and push; they n
     /extraheader|example-pass|alice/i,
   );
 }, 15000);
+
+test('Git diagnostics preserve ordinary usernames and keep credentials out of logs', async () => {
+  const credentialsForApp = { ...https, username: 'git' };
+  const ws = await local({ app: { ...app, credentials: credentialsForApp } });
+  ws.sandbox.withCredentials = credentials(() => ({ type: 'https', authorization }));
+  const run = ws.sandbox.exec;
+  ws.sandbox.exec = (args, opts) =>
+    args.includes('clone')
+      ? Promise.resolve(result(`fatal: not a git repository: ${https.password}`, 128))
+      : run(args, opts);
+  const warn = vi.fn();
+  const failure = await ws.git({ action: 'clone' }, { ...ws.ctx, log: { ...ws.ctx.log, warn } });
+  expect(failure.text).toContain('fatal: not a git repository: [REDACTED]');
+  expect(warn).toHaveBeenCalledOnce();
+  expect(JSON.stringify(warn.mock.calls)).toContain('Clone');
+  expect(JSON.stringify(warn.mock.calls)).not.toMatch(/example-pass|placeholder-value|fatal/);
+});
 
 test('SSH binds one quoted identity; both host and sandbox paths are redacted on failure', async () => {
   const ws = await local({ app, lib });

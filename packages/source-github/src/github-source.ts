@@ -54,10 +54,8 @@ export interface GitHubSource extends Source {
    */
   gitCredentials(url: string): Promise<{ username: string; password: string } | undefined>;
   /**
-   * The GitHub host tools for workers, on this Source's client: `github_push_branch` and
-   * `github_open_pr`. They act on the ticket's
-   * branch in `workspace` and the pull request from it, in the watched repository its checkout
-   * was cloned from.
+   * Opens pull requests from the ticket's branch in a watched repository.
+   * Also offers `github_push_branch` when the application supplies `workspace.push`.
    */
   tools(options: GitHubToolsOptions): ToolDefinition[];
 }

@@ -82,6 +82,14 @@ describe('the GitHub tools', () => {
     ]);
   });
 
+  test('only offers the pull request tool when the application omits push', () => {
+    const { source, workspace } = setup();
+    const { repositoryName, checkout } = workspace;
+    expect(source.tools({ workspace: { repositoryName, checkout } }).map((t) => t.name)).toEqual([
+      'github_open_pr',
+    ]);
+  });
+
   test('a checkout from a repository the Source does not watch is refused, before any request', async () => {
     for (const url of ['https://github.com/acme/other.git', '/srv/repos/app.git']) {
       const { tools, gh, pushes } = setup({ url });

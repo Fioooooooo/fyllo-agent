@@ -10,7 +10,7 @@ A tester opens a GitHub issue labelled `bug`. The system checks whether it is a 
 | Gate | Allowlist: QA and dev accounts are `explicit` when they mention the agent, `inferred` otherwise; `dependabot[bot]` is `inferred`; everyone else `none` |
 | Workspace | `withSandbox(backend, gitWorkspace({ resolve }), { kind: 'git' })`. The application supplies a repository plan and tells the Worker to push to `fyllo/<short-name>`. |
 | Host tools | `github_open_pr` with the application's pull request target; see [The GitHub tools](#the-github-tools). People are answered with `report` and `ack`, not a comment tool. |
-| Workspace tools | `workspace_git` (clone, switch, push) and `workspace_exec` (Shell). Only remote Git operations request credentials. |
+| Workspace tools | `workspace_git` (clone, fetch, switch, push) and `workspace_exec` (Shell). Only remote Git operations request credentials. |
 
 ## Threads and triggers
 
@@ -66,7 +66,7 @@ They show the issue as it is now: GitHub records no event for an edited body or 
 
 ## The GitHub tools
 
-`githubSource(…).tools({ workspace, repoOf? })` returns them; they use the Source's client (its one-request-at-a-time queue, the agent's identity). `workspace` is an application-provided `GitHubToolsWorkspace`, separate from [the Git Workspace](02-spi.md#workspace). This Playbook registers only `github_open_pr` and pushes through `workspace_git`; the GitHub package doesn't depend on the workspace package. The repository is the workspace's, `repoOf(checkout.url)`, by default the watched repository its HTTPS URL names; a URL that names none makes the tools refuse. They act only on what the ticket's work created, its branch and the pull request whose head is that branch, so they need no list of the ticket's threads.
+`githubSource(…).tools({ workspace, repoOf? })` returns `github_open_pr` and includes `github_push_branch` only when `workspace.push` is supplied. The tools use the Source's client (its one-request-at-a-time queue, the agent's identity). `workspace` is an application-provided `GitHubToolsWorkspace`, separate from [the Git Workspace](02-spi.md#workspace). This Playbook registers only `github_open_pr` and pushes through `workspace_git`; the GitHub package doesn't depend on the workspace package. The repository is the workspace's, `repoOf(checkout.url)`, by default the watched repository its HTTPS URL names; a URL that names none makes the tools refuse. They act only on what the ticket's work created, its branch and the pull request whose head is that branch, so they need no list of the ticket's threads.
 
 | Tool | Risk | Arguments | Does |
 |---|---|---|---|

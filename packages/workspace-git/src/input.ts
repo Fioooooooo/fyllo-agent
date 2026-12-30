@@ -3,6 +3,7 @@ import { type ToolInputIssue, toolInput } from '@fyllo-agent/core';
 
 export type GitInput = { repository?: string; dir?: string } & (
   | { action: 'clone'; from?: { branch: string } }
+  | { action: 'fetch'; from: { branch: string } }
   | { action: 'switch' | 'push'; to: { branch: string } }
 );
 
@@ -60,7 +61,8 @@ const ref = {
   additionalProperties: false,
 };
 
-const actions = ['clone', 'switch', 'push'];
+const fromActions = ['clone', 'fetch'];
+const actions = [...fromActions, 'switch', 'push'];
 export const gitInput = toolInput<GitInput>({
   jsonSchema: {
     type: 'object',
@@ -80,24 +82,27 @@ export const gitInput = toolInput<GitInput>({
     },
     required: ['action'],
     additionalProperties: false,
-    if: { properties: { action: { const: 'clone' } } },
+    if: { properties: { action: { enum: fromActions } } },
     // biome-ignore lint/suspicious/noThenProperty: JSON Schema draft-07 conditional
-    then: { not: { required: ['to'] } },
+    then: {
+      not: { required: ['to'] },
+      anyOf: [{ properties: { action: { const: 'clone' } } }, { required: ['from'] }],
+    },
     else: { required: ['to'], not: { required: ['from'] } },
   },
   validate(args) {
     if (!object(args)) return { issues: [{ message: 'expected an object' }] };
     const { action, repository, dir } = args;
     if (typeof action !== 'string' || !actions.includes(action))
-      return { issues: [{ path: ['action'], message: 'expected clone, switch or push' }] };
-    const field = action === 'clone' ? 'from' : 'to';
+      return { issues: [{ path: ['action'], message: 'expected clone, fetch, switch or push' }] };
+    const field = fromActions.includes(action) ? 'from' : 'to';
     const issues = extra(args, ['action', 'repository', 'dir', field]);
     if (repository !== undefined && !segment(repository))
       issues.push({ path: ['repository'], message: 'expected a repository alias' });
     if (dir !== undefined && dir !== '' && !segment(dir))
       issues.push({ path: ['dir'], message: 'expected a single directory name' });
     const target = args[field];
-    if (target !== undefined || field === 'to') {
+    if (target !== undefined || action !== 'clone') {
       if (!object(target)) issues.push({ path: [field], message: 'expected { branch: string }' });
       else {
         issues.push(...extra(target, ['branch'], [field]));
@@ -115,6 +120,7 @@ const shell = {
   timeoutMs: {
     type: 'integer',
     minimum: 1,
+    maximum: 2_147_483_647, // Node timers use a signed 32-bit delay.
     description: 'Time limit in milliseconds. Default: 120000.',
   },
 };
@@ -142,9 +148,15 @@ export const execInput = toolInput<ExecInput>({
       issues.push({ path: ['cwd'], message: 'expected a directory relative to repos/' });
     if (
       timeoutMs !== undefined &&
-      (typeof timeoutMs !== 'number' || !Number.isInteger(timeoutMs) || timeoutMs < 1)
+      (typeof timeoutMs !== 'number' ||
+        !Number.isInteger(timeoutMs) ||
+        timeoutMs < shell.timeoutMs.minimum ||
+        timeoutMs > shell.timeoutMs.maximum)
     )
-      issues.push({ path: ['timeoutMs'], message: 'expected a positive integer' });
+      issues.push({
+        path: ['timeoutMs'],
+        message: `expected an integer from ${shell.timeoutMs.minimum} to ${shell.timeoutMs.maximum}`,
+      });
     return issues.length ? { issues } : { value: args as unknown as ExecInput };
   },
 });

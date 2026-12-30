@@ -110,6 +110,48 @@ test('fetch once; a conflicting switch keeps edits, then tracking and local swit
   ).toEqual([[url, 'refs/heads/next:refs/remotes/origin/next']]);
 }, 15000);
 
+test('switching to a just-pushed branch preserves local ancestry in a shallow clone', async () => {
+  const ws = await local({ app: { url: remote().url } });
+  await ws.git({ action: 'clone' });
+  const tree = join(ws.repos, 'app');
+  const base = sh('git', ['rev-parse', 'origin/trunk'], tree);
+  for (const message of ['one', 'two'])
+    sh('git', ['commit', '-qm', message, '--allow-empty'], tree);
+  const to = { branch: 'fix/app' };
+  expect((await ws.git({ action: 'push', to })).isError).toBeUndefined();
+  expect((await ws.git({ action: 'switch', to })).isError).toBeUndefined();
+  expect(sh('git', ['rev-list', '--count', 'trunk'], tree).trim()).toBe('3');
+  expect(sh('git', ['merge-base', 'origin/trunk', 'HEAD'], tree)).toBe(base);
+});
+
+test('fetch refreshes a diverged remote branch without changing local work', async () => {
+  const { path, url } = remote();
+  const ws = await local({ app: { url } });
+  const from = { branch: 'next' };
+  await ws.git({ action: 'clone', from });
+  const tree = join(ws.repos, 'app');
+  const git = (...args: string[]) => sh('git', args, tree);
+  const base = git('rev-parse', 'HEAD');
+  git('commit', '-qm', 'local', '--allow-empty');
+  const head = git('rev-parse', 'HEAD');
+  writeFileSync(join(tree, 'b'), 'staged');
+  git('add', 'b');
+  writeFileSync(join(tree, 'b'), 'unstaged');
+
+  const peer = directory();
+  sh('git', ['clone', '-q', '-b', 'next', path, peer]);
+  sh('git', ['commit', '-qm', 'peer', '--allow-empty'], peer);
+  sh('git', ['push', '-q', 'origin', 'next'], peer);
+  expect((await ws.git({ action: 'push', to: from })).isError).toBe(true);
+  expect((await ws.git({ action: 'fetch', from })).isError).toBeUndefined();
+  expect(git('rev-parse', 'origin/next')).toBe(sh('git', ['rev-parse', 'next'], path));
+  expect(git('merge-base', 'HEAD', 'origin/next')).toBe(base);
+  expect(git('rev-parse', 'HEAD')).toBe(head);
+  expect(git('branch', '--show-current').trim()).toBe('next');
+  expect(git('show', ':b')).toBe('staged');
+  expect(readFileSync(join(tree, 'b'), 'utf8')).toBe('unstaged');
+});
+
 test('prepare preserves HEAD, index, edits and new files; clone never resets a checkout', async () => {
   const ws = await local({ app: { url: remote().url } });
   await ws.git({ action: 'clone', from: { branch: 'next' } });

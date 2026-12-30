@@ -27,7 +27,6 @@ export function sensitiveValues(repositories: readonly GitRepository[]) {
     else {
       const { username, password } = credentials;
       values.push(
-        username,
         password,
         encodeURIComponent(password),
         Buffer.from(`${username}:${password}`).toString('base64'),
