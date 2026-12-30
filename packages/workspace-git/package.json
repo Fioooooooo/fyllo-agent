@@ -1,6 +1,6 @@
 {
   "name": "@fyllo-agent/workspace-git",
-  "version": "0.0.3",
+  "version": "0.0.4",
   "description": "Clone, fetch, switch branches and push in a Fyllo Sandbox.",
   "license": "Apache-2.0",
   "repository": {
