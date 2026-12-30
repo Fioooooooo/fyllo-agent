@@ -13,7 +13,7 @@ These pages ship in `@fyllo-agent/core`. Tell a coding agent: “Read `node_modu
 | Intake | Deduplication, `owner` and `context` subscriptions, Gate, Playbook matching and Router `accept` / `ignore` | Cross-Thread correlation, Router `attach` / `stop` |
 | Work | Stages, evidence, Reports, tool policies, kits, per-Ticket Workspaces and [Worker limits](writing-a-playbook.md#worker-limits) | Approvals, hooks, child Tickets and spending budgets |
 | Lifecycle | Worker slots, terminal stages, [`endOn` and human resume](writing-a-playbook.md#ending-and-resuming-a-ticket), effect retries, lease and recovery of open Tickets | Pause and the panel |
-| GitHub | Issue events, replies, pushing a branch and opening a PR | PR, review and CI Triggers |
+| GitHub | Issue events, replies and opening a PR | PR, review and CI Triggers |
 
 **Approvals:** a tool call requiring `approve` is denied; no approval request is sent.
 
@@ -38,11 +38,11 @@ These pages ship in `@fyllo-agent/core`. Tell a coding agent: “Read `node_modu
 |---|---|
 | [`@fyllo-agent/core`](reference/core.md) | `createFyllo`, domain types, Playbooks, tools, protocol, SPI and engine |
 | [`@fyllo-agent/runtime-ai-sdk`](reference/runtime-ai-sdk.md) | `aiSdkClient`: a `ModelClient` for any AI SDK provider |
-| [`@fyllo-agent/source-github`](reference/source-github.md) | `githubSource`: GitHub issues as Triggers, messages as comments, `tools()` for the ticket's branch and pull request; `fakeGitHub` for tests |
+| [`@fyllo-agent/source-github`](reference/source-github.md) | `githubSource`: GitHub issues as Triggers, messages as comments, `github_open_pr` for pull requests; `fakeGitHub` for tests |
 | [`@fyllo-agent/store-sqlite`](reference/store-sqlite.md) | `sqliteStore`: the Store on `node:sqlite` for one machine |
 | [`@fyllo-agent/sandbox-local`](reference/sandbox-local.md) | `localSandbox`: a Sandbox backend on the host |
 | [`@fyllo-agent/sandbox-e2b`](reference/sandbox-e2b.md) | `e2bSandbox`: a Sandbox backend on E2B and compatible clouds |
-| [`@fyllo-agent/workspace-git`](reference/workspace-git.md) | `gitWorkspace`: on-demand Git checkouts in a Sandbox, file tools, commands and push |
+| [`@fyllo-agent/workspace-git`](reference/workspace-git.md) | `gitWorkspace`: on-demand clone, fetch, switch, push and Shell commands in a Sandbox |
 | [`@fyllo-agent/testing`](reference/testing.md) | `createHarness`, `fakeRuntime`, `scriptedModel`, `cliSource`, `echoPlaybook`, `memoryStore`, the store and model client contract suites |
 | [`@fyllo-agent/kit-skills`](reference/kit-skills.md) | `agentSkills` |
 | [`@fyllo-agent/kit-mcp`](reference/kit-mcp.md) | `mcpServer` |

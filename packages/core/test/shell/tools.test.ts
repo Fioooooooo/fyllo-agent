@@ -378,13 +378,13 @@ describe('bindTool: the ledger and the cap', () => {
     expect(ran).toEqual([]);
   });
 
-  test('a result over 4,000 characters reaches the model cut, with a pointer; the ledger gets it whole', async () => {
+  test('a long result previews both ends with a pointer; the ledger keeps the original order', async () => {
     const { calls, ledger } = recordingLedger();
-    const long = 'a'.repeat(4000) + 'b'.repeat(500);
+    const long = `${'a'.repeat(2000)}middle${'b'.repeat(2000)}`;
     const { tool } = lookupTool({ invoke: async () => ({ text: long }) });
     const result = await bind(tool, defaultActions(), ledger).invoke({ issue: 1 });
     expect(result.text).toBe(
-      `${'a'.repeat(4000)}\n… (4500 chars) The whole result: read ticket/t1/tool/1`,
+      `${'a'.repeat(2000)}\n…\n${'b'.repeat(2000)}\n… (4006 chars) The whole result: read ticket/t1/tool/1`,
     );
     expect(calls[0]?.ended?.text).toBe(long);
 

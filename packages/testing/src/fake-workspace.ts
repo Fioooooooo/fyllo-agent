@@ -49,8 +49,8 @@ interface Space {
 }
 
 /**
- * A workspace provider that keeps each ticket's files in memory. Its tools have the names and
- * risk levels of `@fyllo-agent/workspace-git`'s file tools: `workspace_read_file` (`read`) and
+ * A workspace provider that keeps each ticket's files in memory. Its tools are
+ * `workspace_read_file` (`read`) and
  * `workspace_write_file` (`draft`).
  */
 export function fakeWorkspace(options: FakeWorkspaceOptions = {}): FakeWorkspace {

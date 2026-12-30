@@ -169,7 +169,7 @@ The example grants access to both tool definitions but denies the irreversible c
 ```ts
 definePlaybook({
   // …
-  workspace: 'git',                  // brings the workspace's tools, e.g. workspace_read_file
+  workspace: 'git',                  // brings the workspace's tools, e.g. workspace_git
   tools: ['tracker_issue_read'],     // don't list the workspace's tools here
 });
 ```

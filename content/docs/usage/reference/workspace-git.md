@@ -1,93 +1,139 @@
 # @fyllo-agent/workspace-git
 
-Install `@fyllo-agent/workspace-git` and a Sandbox backend such as [`@fyllo-agent/sandbox-local`](sandbox-local.md) or [`@fyllo-agent/sandbox-e2b`](sandbox-e2b.md). Git manages repositories. The backend manages where commands run.
-
-```ts
-import { gitWorkspace } from '@fyllo-agent/workspace-git';
-import { withSandbox } from '@fyllo-agent/core';
-import { localSandbox } from '@fyllo-agent/sandbox-local';
-
-const git = gitWorkspace({ root: './git', repository: 'https://github.com/acme/shop.git' });
-const provider = withSandbox(localSandbox({ root: './sandboxes' }), git, { kind: 'git' });
-```
-
-Pass `workspaces: [provider]` to `createFyllo`, `workspace: 'git'` to the Playbook and the inner `git` to [GitHub tools](source-github.md). For authenticated access pass `credentials: github.gitCredentials` to `gitWorkspace`. The optional `log` receives push information.
+`gitWorkspace(options)` returns a [SandboxedWorkspace](core/workspace.md#sandbox). The application selects the repositories. The Worker decides which to clone, when and where. Git transfers objects directly between the Sandbox and the Git server.
 
 ## On-demand checkouts
 
-```ts
-import { gitWorkspace } from '@fyllo-agent/workspace-git';
+Install `@fyllo-agent/workspace-git` and a backend. This example uses [localSandbox](sandbox-local.md) for trusted code and public repositories.
 
-const git = gitWorkspace({
-  root: './git',
+```ts
+import { withSandbox } from '@fyllo-agent/core';
+import { localSandbox } from '@fyllo-agent/sandbox-local';
+import { gitWorkspace, type GitPlan } from '@fyllo-agent/workspace-git';
+
+const plan: GitPlan = {
   repositories: {
-    orders: { url: 'https://github.com/acme/orders.git', about: 'Order state' },
-    payments: { url: 'https://github.com/acme/payments.git', base: 'main' },
+    app: { url: 'https://git.example.com/app.git' },
+    lib: { url: 'https://git.example.com/lib.git', depth: 10 },
   },
-  checkout: ['orders'],
-});
+};
+const git = gitWorkspace({ resolve: () => plan });
+const provider = withSandbox(localSandbox({ root: './sandboxes' }), git, { kind: 'git' });
 ```
 
-Set either `repository` or a `repositories` allowlist. A name is also the checkout's directory, so use a plain directory name. The shorthand `repository` takes its name from the URL's last part, lowercased and without `.git`, and checks it out at prepare. With `repositories`, only names in `checkout` are checked out at prepare (default none).
+Pass `workspaces: [provider]` to `createFyllo`. Give the Playbook `workspace: 'git'`. Both tools come with the Workspace. Put instructions about which branches to use, whether to push and how to open a pull request in the Playbook.
 
-The working directory is the checkout only for one allowed, eager repository. Otherwise paths stay relative to the Sandbox root, even after acquisition. Tool calls may omit `repository` only for a single allowed repository, regardless of how many are checked out.
+```ts
+import type { TicketInfo } from '@fyllo-agent/core';
+import type { SandboxedWorkspace } from '@fyllo-agent/core/spi';
 
-`git.repositories` is the allowlist by name. `git.repositoryName(name)` throws for an unknown name, or for an omitted one when more than one repository is allowed. `await git.checkout(ticket, repository)` returns a `GitCheckoutInfo` (`repository, url, base, baseCommit, branch, startedFrom`) or `undefined`.
+export type GitCredentials =
+  | { type: 'https'; username: string; password: string }
+  | { type: 'ssh'; privateKeyPath: string };
+
+export interface GitRepository {
+  url: string;
+  depth?: number;
+  credentials?: GitCredentials;
+}
+
+export interface GitPlan {
+  repositories: Readonly<Record<string, GitRepository>>;
+}
+
+export interface GitWorkspaceOptions {
+  resolve(ticket: TicketInfo, ctx: { signal: AbortSignal }): GitPlan | Promise<GitPlan>;
+}
+
+export declare function gitWorkspace(options: GitWorkspaceOptions): SandboxedWorkspace;
+```
+
+Return at least one repository. Keys are aliases and default directory names. Use a URL without passwords or tokens. `depth` is a positive integer, default `1`, for the initial clone only. Fetching a branch with little shared history can download more than `depth` commits. `resolve` runs at each preparation and on each `workspace_git` invocation. Use its signal for lookups. The Workspace does not cache the plan or credentials.
 
 ## Preparation and release
 
-**`@fyllo-agent/workspace-git`** implements `SandboxedWorkspace`. Use `withSandbox(backend, git, { kind: 'git' })`. The host keeps a bare mirror per URL, temporary bundles and a `records/<shortName>.json` file per Ticket. A checkout lives in `<name>/` in the Sandbox on `fyllo/<shortName>`. Its base defaults to the remote default branch. It continues a pushed Ticket branch if available. Branch bases have `origin/<base>`, tags retain their tag and commits need no extra ref.
+`prepare` creates or reuses `repos/` without contacting Git. The handle has `id: ticket.id`, `cwd: 'repos'` and `env: {}`. Its description lists the aliases and tools. Repeated preparation preserves branches, the index, edits and new files. A fresh Sandbox starts empty: inspect the directory before cloning. An empty plan, invalid alias or invalid repository URL raises `PermanentError`; temporary preparation failures follow the engine's retry policy. If the resolver or Sandbox throws during preparation, the host can inspect `cause`. Keep it out of logs and tool results.
 
-A checkout is built from a Git bundle under `.fyllo/` and moved to `<name>/` when complete. Prepare checks out again every recorded checkout the Sandbox lacks (a new Sandbox): from the pushed Ticket branch, or from the base. Unpushed edits are not recovered. The handle supplies Git author and committer identity and disables interactive authentication and system Git configuration.
-
-`push(ticket, { repository, sandbox, signal })` sends a full branch bundle to the host. The mirror fetches it into `refs/fyllo/push/<shortName>` and pushes only the Ticket branch, fast-forward only. Full checkout and push bundles cost memory, disk and CPU proportional to repository history. Credentials come from `credentials(url)` for each fetch and push through host-side `GIT_ASKPASS`, never the checkout. Destroy removes the record, temporary files and private push refs, leaving mirrors in place. The backend owns the Sandbox contents.
-
-`repository` accepts a URL or `{ url, base? }`. For the example the handle has `id: 'git-<shortName>'` and `cwd: 'shop'`, so tools use `src/app.js`, not `shop/src/app.js`. Local files live under `./sandboxes/<shortName>/work/shop/`. Release with `keep` preserves the work.
-
-## Pushing
-
-Resolve the name with `git.repositoryName(undefined)` for a single repository. `git.branchName(ticket)` gives the branch. `await git.checkout(ticket, repository)` returns the host record or `undefined`, not a filesystem probe. Call `await git.push(ticket, { repository, sandbox, signal })` with the Sandbox from the tool context. The result has `repository, url, branch, commit, created, upToDate`. Errors a Worker can act on are `GitPushError`:
-
-| Code | Meaning |
-|---|---|
-| `no_checkout` | The ticket has no checkout (never prepared, or destroyed). |
-| `nothing_to_push` | The branch has no commits beyond the base. |
-| `not_fast_forward` | The remote branch has commits the ticket's branch doesn't, or the worker rewrote history. |
-| `fetch` | The branch couldn't be read from the checkout (it is gone, or the checkout's `.git` is broken). |
-| `rejected` | The repository refused the push for another reason: a protected branch, a server hook. |
-
-Anything else (network, authentication) throws as it is. The GitHub tools of `@fyllo-agent/source-github` call `push` for you.
+One Workspace instance serializes preparation, both tools and release per Ticket, including credential cleanup. Different Tickets can run in parallel. A cancelled waiter leaves the queue. Release waits for active work. The backend keeps the Sandbox on `failed` or `stopped` and destroys it on `done`, `dropped` or `closed`.
 
 ## The tools
 
-Every worker on a playbook with `workspace: 'git'` gets these, next to its playbook's `tools`. They use the handle's working directory. For example, read `orders/README.md` or run `workspace_exec({ cwd: 'orders', command: 'git status' })`.
+### `workspace_git`
 
-| Tool | Risk | Arguments | What it does |
+| Action | Risk | Branch | Effect |
 |---|---|---|---|
-| `workspace_acquire` | `read` | `repository?` | Check out an allowed repository, or reuse its checkout. |
-| `workspace_repositories` | `read` | none | List allowed repositories and the Ticket's checkouts. |
-| `workspace_read_file` | `read` | `path` | The file's text. |
-| `workspace_search` | `read` | `pattern`, `dir?`, `glob?`, `ignoreCase?` | `grep -rnIE` (GNU grep): an extended regular expression over the text files, `path:line:text`. Skips `.git`, `.fyllo` and `node_modules`. |
-| `workspace_write_file` | `draft` | `path`, `content` | Creates or replaces a file; creates missing directories. |
-| `workspace_edit_file` | `draft` | `path`, `oldText`, `newText`, `all?` | Replaces `oldText`, which must occur exactly once (or every occurrence with `all: true`). The text is literal: no patterns, no `$&`. |
-| `workspace_exec` | `draft` | `command`, `timeoutSeconds?`, `cwd?` | Runs `sh -c command` relative to the handle's working directory. See below. |
+| `clone` | `read` | `from.branch` optional | Shallow clone of one branch, defaulting to the remote default branch. No tags. |
+| `fetch` | `read` | `from.branch` required | Update `origin/<branch>` even if the remote branch was rewritten. Leave HEAD, local branches, the index and files alone. |
+| `switch` | `draft` | `to.branch` required | Switch to the local branch, or create one from its remote-tracking ref. Fetch that branch only if both refs are absent. |
+| `push` | `draft` | `to.branch` required | Ordinary push of `HEAD` to the named remote branch. No automatic commit, merge or force. |
 
-Paths are relative to the handle's working directory. A missing file is a tool error with the system's message.
+Each action accepts `repository` (alias; optional only with one repository) and `dir` (defaults to the alias when absent or empty). Both names must be single POSIX path segments other than `.` or `..`. Use literal branch names, not tags, commits or shortcuts like `@{-1}`. Extra arguments are invalid.
+
+```ts
+workspace_git({ action: 'clone', repository: 'app' });
+workspace_git({ action: 'clone', repository: 'app', dir: 'second', from: { branch: 'release/1' } });
+workspace_git({ action: 'switch', repository: 'app', dir: 'second', to: { branch: 'main' } });
+workspace_exec({ cwd: 'app', command: 'git status --short' });
+workspace_git({ action: 'push', repository: 'app', to: { branch: 'fix/app' } });
+```
+
+Clones are independent. The destination must be absent or an empty directory, not a symlink. Git downloads into a temporary directory under `.fyllo/`. After credential cleanup the Workspace verifies a branch with a commit, checks out files and moves the directory into place.
+
+Fetch, switch and push check the worktree root and its local `remote.origin.url` against the selected URL. Switching does not update an existing branch. Git keeps nonconflicting edits and refuses to overwrite conflicting ones. Push excludes staged and unstaged changes. It reports a new branch, an update, an unchanged branch or Git's refusal. If interrupted with an unknown result, check the remote before retrying.
+
+If a push is rejected because someone else updated the branch, fetch that branch and inspect the difference before deciding how to integrate it.
+
+```ts
+workspace_git({ action: 'fetch', repository: 'app', from: { branch: 'fix/app' } });
+workspace_exec({ cwd: 'app', command: 'git log --oneline --left-right HEAD...origin/fix/app' });
+```
+
+Clone, fetch and push have a 10-minute limit per remote command. Local Git steps have a 2-minute limit. A successful call returns a summary. A failed call is a tool error and includes output only from the failed step, if available.
 
 ### `workspace_exec`
 
-- **Time limit:** 120 s, or `timeoutSeconds` (at most 600). At the limit, or when the worker's turn is interrupted, the command's whole process group gets `SIGTERM`, then `SIGKILL` 2 s later, and the result is a tool error.
-- **Background processes** stop when the command ends: start a server and use it in one command.
-- **Result:** `Exit code <n> after <s> s.`, then the output (stdout and stderr together). A non-zero exit code is not a tool error: a failing test is information. Output over 3,000 characters comes as its last 3,000 characters first (where errors and test summaries are, inside what the model sees inline), then the whole output; beyond 200,000 characters the middle is cut. `data` holds `exitCode`, `signal`, `durationMs`, `stopped` (`'timeout'`, `'aborted'` or `null`) and `outputChars`.
-- **Environment:** a clean one, never the engine's (which holds your secrets): the host's `PATH`, `LANG=C.UTF-8`, `TERM=dumb`, `HOME` (the ticket's home), `GIT_TERMINAL_PROMPT=0` and `GIT_CONFIG_NOSYSTEM=1`.
+```ts
+workspace_exec({ command: 'ls -la' });
+workspace_exec({ cwd: 'app/src', command: 'git grep -n TODO | head' });
+workspace_exec({ cwd: 'app', command: 'pnpm test', timeoutMs: 300000 });
+```
+
+Risk: `draft`. Each invocation runs a fresh `/bin/sh -c` with a non-empty `command`. `cwd` is relative to `repos/`, including subdirectories. Shell state does not carry over. Use this tool for files, search, tests and local commits. Set the Git author and committer in the Sandbox or on the commit command. A normal nonzero exit is information, not a tool error.
+
+Shell calls accept an integer `timeoutMs` from `1` to `2147483647` (default: `120000`). Results include the outcome and merged output, with a notice if the backend truncated it. Cancellation, timeout and termination by signal are tool errors.
+
+## Credentials
+
+Choose a backend with [per-operation credentials](core/workspace.md#credentials-for-one-operation). For example, enable HTTPS on [E2B](sandbox-e2b.md#credentials):
+
+```ts
+import { withSandbox } from '@fyllo-agent/core';
+import { e2bSandbox } from '@fyllo-agent/sandbox-e2b';
+import { gitWorkspace } from '@fyllo-agent/workspace-git';
+
+const backend = e2bSandbox({
+  apiKey: process.env.E2B_API_KEY!, template: 'base', credentials: ['https'],
+});
+const provider = withSandbox(backend, gitWorkspace({
+  resolve: () => ({
+    repositories: {
+      app: {
+        url: 'https://git.example.com/app.git',
+        credentials: { type: 'https', username: 'alice', password: process.env.GIT_PASSWORD! },
+      },
+    },
+  }),
+}), { kind: 'git' });
+```
+
+For HTTPS, use a non-secret username and put the secret in `password`.
+
+Only clone, fetch and push request the selected repository's credentials. With no credentials the command runs directly. A missing or disabled binding fails before the authenticated command starts. The backend supplies an HTTPS authorization value or an SSH identity file for that command alone. An SSH `privateKeyPath` is on the application host. The backend reads it. The Workspace waits for cleanup and reports a failed cleanup separately from the Git outcome. Check the Sandbox before reusing it after a cleanup failure.
 
 ## Isolation
 
-With `localSandbox` a command runs **on the host, as the engine's user**. The clean environment keeps the engine's secrets out of its variables, but the command can still read any file that user can: `~/.ssh`, other tickets' checkouts, the engine's configuration, and the network the host can reach. SSH uses the user's keys whatever `HOME` says. So run the engine:
+The Sandbox needs Git, `/bin/sh`, POSIX file utilities and network access to the remote. SSH also needs a client and trusted host keys. `localSandbox` has no credential binding and runs as the engine user. Use it only with trusted code.
 
-- in tests (this package's own tests run this way), or
-- as a dedicated user, on a machine that holds nothing you'd mind the model reading or reaching.
+`workspace_git` accepts any valid target branch, including `main`. The application chooses the branch policy. Playbook instructions are guidance, not enforcement. Wrapping the Workspace tools can block direct calls only: the shell never requests a binding, but can still change Git hooks and configuration.
 
-## Constants
-
-`EXEC_DEFAULT_TIMEOUT_S` (120), `EXEC_MAX_TIMEOUT_S` (600), `EXEC_TAIL_CHARS` (3,000), `SANDBOX_OUTPUT_MAX` (200,000, from `@fyllo-agent/sandbox-local`). Types: `GitWorkspaceOptions`, `GitWorkspace`, `GitRepository`, `GitCredentials`, `GitCheckoutInfo`, `GitPushResult`, `GitPushErrorCode`.
+Directory checks and serialization are not isolation. Other processes may use HTTPS placeholders during a binding, and can copy temporary SSH keys. Choose an account whose full access is safe for the Sandbox. Isolate it from production and use Git server permissions and protected branches. Treat push as `draft` only where it cannot directly change production.

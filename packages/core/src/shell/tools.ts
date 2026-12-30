@@ -234,7 +234,8 @@ export function bindTool(tool: PreparedTool, options: BindOptions): ToolBinding 
 function capForModel(text: string, ticket: TicketId, n: number | undefined): string {
   if (text.length <= TOOL_TEXT_INLINE_MAX) return text;
   const where = n === undefined ? '' : ` The whole result: read ticket/${ticket}/tool/${n}`;
-  return `${text.slice(0, TOOL_TEXT_INLINE_MAX)}\n… (${text.length} chars)${where}`;
+  const half = TOOL_TEXT_INLINE_MAX / 2;
+  return `${text.slice(0, half)}\n…\n${text.slice(-half)}\n… (${text.length} chars)${where}`;
 }
 
 /** The tool decides, not the model. Unknown means irreversible. */

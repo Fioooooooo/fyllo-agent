@@ -90,13 +90,13 @@ Tool results look like `Report accepted. Stage: echoed. Ticket: open.` or `Repor
 
 ## A playbook with a git workspace and GitHub
 
-Install Git and the adapters below, and copy [the bug-fix Playbook](connecting-github.md#example-a-bug-fix-playbook) into `playbooks/bugfix.ts`. Run `pnpm exec vitest run bugfix.test.ts` after saving the test.
+Install Git and the adapters below, then copy [the bug-fix Playbook](connecting-github.md#example-a-bug-fix-playbook) into `playbooks/bugfix.ts`. Run `pnpm exec vitest run bugfix.test.ts` after saving the test.
 
 ```bash
 pnpm add @fyllo-agent/source-github @fyllo-agent/sandbox-local @fyllo-agent/workspace-git
 ```
 
-`createHarness` covers matching, stages and messages. To test a playbook that changes code and opens pull requests, run the real pieces around a scripted model: the GitHub Source on `fakeGitHub()`, a `gitWorkspace` on a local bare repository, and the GitHub tools. `loopRuntime` with `scriptedModel` drives the worker through the real tools, so every step runs as in production except the model and GitHub's servers.
+`createHarness` covers matching, stages and messages. To test a playbook that changes code and opens pull requests, run the real pieces around a scripted model: the GitHub Source on `fakeGitHub()`, a `gitWorkspace` on a local bare repository, and `github_open_pr`. `loopRuntime` with `scriptedModel` drives the worker through the real tools, so every step runs as in production except the model and GitHub's servers.
 
 ```ts
 // bugfix.test.ts
@@ -153,18 +153,20 @@ test('a labelled issue becomes a pull request', async ({ onTestFinished }) => {
     clock,
     pollIntervalMs: 3_600_000,   // the test polls with sync()
   });
-  const ws = gitWorkspace({ root: join(dir, 'root'), repository: remote });
+  const ws = gitWorkspace({ resolve: () => ({ repositories: { app: { url: remote } } }) });
+  const store = memoryStore();
 
   const model = scriptedModel([
-    call('workspace_edit_file', { path: 'greet.js', oldText: 'Helo,', newText: 'Hello,' }),
-    call('workspace_exec', { command: 'git commit -qam "Fix the greeting"' }),
-    call('github_push_branch', {}),
+    call('workspace_git', { action: 'clone', from: { branch: 'main' } }),
+    call('workspace_exec', { cwd: 'app', command: "sed 's/Helo,/Hello,/' greet.js > edited && mv edited greet.js" }),
+    call('workspace_exec', { cwd: 'app', command: 'git -c user.name=T -c user.email=t@example.com commit -qam "Fix the greeting"' }),
+    () => call('workspace_git', { action: 'push', to: { branch: `fyllo/${store.snapshot().tickets[0]?.shortName}` } }),
     call('github_open_pr', { title: 'Fix the greeting', body: 'Fixes #1.' }),
     { text: 'Opened the pull request.' },
   ]);
   const runtime = loopRuntime(model, { model: { provider: 'test', id: 'm' } });
   const fyllo = createFyllo({
-    store: memoryStore(),
+    store,
     runtime,
     sources: [github],
     gate: allowlistGate({ github: { humans: ['qa1'] } }),
@@ -172,8 +174,9 @@ test('a labelled issue becomes a pull request', async ({ onTestFinished }) => {
     workspaces: [
       withSandbox(localSandbox({ root: join(dir, 'sandboxes') }), ws, { kind: 'git' }),
     ],
-    // The checkout's URL is a local path: name the watched repository it stands for.
-    tools: github.tools({ workspace: ws, repoOf: (url) => (url === remote ? 'acme/app' : undefined) }),
+    tools: github.tools({
+      target: (ticket) => ({ repo: 'acme/app', base: 'main', branch: `fyllo/${ticket.shortName}` }),
+    }),
     clock,
   });
   await fyllo.start();

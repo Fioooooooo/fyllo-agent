@@ -2,7 +2,7 @@
 
 A Tool lets a Worker read an issue, query metrics or open a pull request. Fyllo invokes the Tool on the host. The Tool can call an external API or run a command in a Sandbox. Keep credentials on the host and out of the result.
 
-> **Status:** this page covers defining a tool, its input schema, risk levels and the playbook's `actions`, capped results, the tool call ledger, secrets and redaction, workspaces with `@fyllo-agent/workspace-git`, and the GitHub tools (see [Connecting GitHub](connecting-github.md#the-github-tools)). Approvals (`approve` in `actions`) come later.
+> **Status:** this page covers defining a tool, its input schema, risk levels and the playbook's `actions`, capped results, the tool call ledger, secrets and redaction, workspaces with `@fyllo-agent/workspace-git`, and `github_open_pr` (see [Connecting GitHub](connecting-github.md#opening-a-pull-request)). Approvals (`approve` in `actions`) come later.
 
 ## A complete example
 
@@ -171,10 +171,12 @@ Every refusal and failure is a tool error the model reads and can act on; none o
 
 ## Long results
 
-A result longer than 4,000 characters reaches the model cut, ending with a pointer:
+For results over 4,000 characters, the model sees both ends so it can read a command's status and final diagnostics. The stored record keeps the original order.
 
 ```
-…first 4,000 characters…
+…first 2,000 characters…
+…
+…last 2,000 characters…
 … (48213 chars) The whole result: read ticket/01JD…/tool/7
 ```
 
@@ -239,7 +241,7 @@ A workspace is where a ticket's worker works: a checkout of a repository, a scra
 
 **`localSandbox` is not an isolation boundary.** Commands run as the engine user with access to that user's files and network. Read [Isolation](reference/workspace-git.md#isolation) before running the example.
 
-**For Git**, compose `@fyllo-agent/workspace-git` with a Sandbox. Use `repository` for an eager checkout or `repositories` for an allowlist. Workers get `workspace_repositories`, `workspace_acquire`, `workspace_read_file`, `workspace_search` (read), `workspace_write_file`, `workspace_edit_file` and `workspace_exec` (draft).
+**For Git**, compose `@fyllo-agent/workspace-git` with a Sandbox. Return a plan from `resolve`. Workers use `workspace_git` to clone or fetch (`read`), switch branches or push (`draft`), and `workspace_exec` (`draft`) for files and commands.
 
 ```ts
 import { withSandbox } from '@fyllo-agent/core';
@@ -247,9 +249,7 @@ import { localSandbox } from '@fyllo-agent/sandbox-local';
 import { gitWorkspace } from '@fyllo-agent/workspace-git';
 
 const git = gitWorkspace({
-  root: './git',
-  repository: 'https://github.com/acme/shop.git',
-  credentials: async () => ({ username: 'x-access-token', password: await token() }),   // host-side only
+  resolve: () => ({ repositories: { app: { url: 'https://github.com/acme/shop.git' } } }),
 });
 const provider = withSandbox(localSandbox({ root: './sandboxes' }), git, { kind: 'git' });
 // createFyllo({ …, workspaces: [provider] }); definePlaybook({ …, workspace: 'git' })
@@ -260,7 +260,7 @@ Any host tool can use `ctx.workspace?.sandbox`. Pass paths relative to its root,
 ```ts
 if (!ctx.workspace?.sandbox) return { isError: true, text: 'No Sandbox prepared.' };
 const { sandbox, cwd, env } = ctx.workspace;
-return { text: (await sandbox.exec(['git', 'status'], { cwd, env, timeoutMs: 30_000, signal: ctx.signal })).output };
+return { text: (await sandbox.exec(['ls', '-la'], { cwd, env, timeoutMs: 30_000, signal: ctx.signal })).output };
 ```
 
 For Git configuration and execution constraints, see [the Git Workspace reference](reference/workspace-git.md).

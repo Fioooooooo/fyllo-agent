@@ -38,6 +38,7 @@
   "devDependencies": {
     "@ai-sdk/openai-compatible": "3.0.94",
     "@fyllo-agent/runtime-ai-sdk": "workspace:*",
+    "@fyllo-agent/sandbox-e2b": "workspace:*",
     "@fyllo-agent/sandbox-local": "workspace:*",
     "@fyllo-agent/testing": "workspace:*",
     "@fyllo-agent/workspace-git": "workspace:*",

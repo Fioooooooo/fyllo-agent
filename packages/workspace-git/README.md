@@ -1,29 +1,18 @@
 # @fyllo-agent/workspace-git
 
-A `SandboxedWorkspace`. Wrap it with `withSandbox(backend, git, { kind: 'git' })` from `@fyllo-agent/core`, with a backend such as `@fyllo-agent/sandbox-local`. Workers can acquire repositories from an allowlist and work on their Ticket branch.
+A `SandboxedWorkspace` for one or more Git repositories. Git runs inside the Sandbox and talks directly to the remote.
 
-## Rules
+```ts
+import { withSandbox } from '@fyllo-agent/core';
+import { localSandbox } from '@fyllo-agent/sandbox-local';
+import { gitWorkspace } from '@fyllo-agent/workspace-git';
 
-- Host-side Git mirrors use credentials. Sandbox checkouts receive bundles, not credentials.
-- File, search and command tools run in the Sandbox. `localSandbox` runs commands as the engine user without isolation.
-
-## Design
-
-- `content/docs/design/02-spi.md`: the `WorkspaceProvider` interface and pushing a branch.
-- `content/docs/design/05-safety.md`: credentials.
-
-## Source layout
-
-```
-src/
-  git-workspace.ts  allowlist, checkout records, bundle transfer, recovery and release
-  tools.ts          repository, file, search and command tools
-  push.ts           push a ticket's branch from the host
-  git.ts            run git, with credentials passed through an askpass helper
-  input.ts          tool input parsing
-  index.ts          the public API
+const git = gitWorkspace({
+  resolve: () => ({ repositories: { app: { url: 'https://git.example.com/app.git' } } }),
+});
+const provider = withSandbox(localSandbox({ root: './sandboxes' }), git, { kind: 'git' });
 ```
 
-## Docs
+Pass `workspaces: [provider]` to `createFyllo` and set `workspace: 'git'` in the Playbook. Preparation creates `repos/`. Workers use `workspace_git` to clone on demand, fetch, switch branches and push HEAD, and `workspace_exec` for Shell commands.
 
-API reference: [content/docs/usage/reference/workspace-git.md](../../content/docs/usage/reference/workspace-git.md).
+[Configuration, tools and isolation](../../content/docs/usage/reference/workspace-git.md) · [Sandbox SPI](../../content/docs/design/02-spi.md#sandbox)

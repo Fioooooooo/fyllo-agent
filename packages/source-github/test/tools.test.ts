@@ -1,24 +1,16 @@
-// The GitHub host tools (design 06, "The GitHub tools", v0.27): scoped to the ticket's branch and
-// the pull request from it, in a watched repository; what they publish goes through ctx.redact.
 import type { ToolContext, ToolDefinition, ToolResult } from '@fyllo-agent/core';
 import { TEST_TICKET, toolContext } from '@fyllo-agent/testing';
 import { describe, expect, test } from 'vitest';
 import { githubSource } from '../src/github-source.js';
+import type { GitHubToolsOptions } from '../src/index.js';
 import { fakeGitHub } from '../src/testing/index.js';
-import type { GitHubToolsWorkspace } from '../src/tools.js';
 
 const REPO = 'acme/app';
 const BRANCH = `fyllo/${TEST_TICKET.shortName}`;
-const COMMIT = 'c0ffee0123456789c0ffee0123456789c0ffee01';
-
-class GitPushError extends Error {
-  override readonly name = 'GitPushError';
-}
 
 function setup(
   options: {
-    workspace?: Partial<GitHubToolsWorkspace>;
-    url?: string;
+    target?: GitHubToolsOptions['target'];
     checkPull?: (repo: string, head: string, base: string) => string | undefined;
   } = {},
 ) {
@@ -28,39 +20,19 @@ function setup(
     token: 'test-token',
     fetch: gh.fetch,
   });
-  const pushes: string[] = [];
-  const workspace: GitHubToolsWorkspace = {
-    repositoryName: () => 'app',
-    async checkout() {
-      return {
-        state: 'ready',
-        url: options.url ?? `https://github.com/${REPO}.git`,
-        base: 'main',
-        branch: BRANCH,
-      };
-    },
-    async push(ticket) {
-      pushes.push(ticket.shortName);
-      return { url: '', branch: BRANCH, commit: COMMIT, created: true, upToDate: false };
-    },
-    ...options.workspace,
-  };
-  const tools = new Map(source.tools({ workspace }).map((t) => [t.name, t]));
-  return { gh, tools, pushes, source, workspace };
+  const tools = source.tools({
+    target:
+      options.target ??
+      ((ticket) => ({ repo: REPO, base: 'main', branch: `fyllo/${ticket.shortName}` })),
+  });
+  return { gh, tools, open: tools[0], source };
 }
 
 /** Validates the arguments like the framework, then invokes the tool. */
 async function call(
   tool: ToolDefinition | undefined,
   args: unknown,
-  ctx: ToolContext = toolContext({
-    workspace: {
-      id: 'git',
-      env: {},
-      describe: '',
-      sandbox: {} as import('@fyllo-agent/core/spi').Sandbox,
-    },
-  }),
+  ctx: ToolContext = toolContext(),
 ): Promise<ToolResult> {
   if (!tool) throw new Error('no such tool');
   const checked = await tool.input['~standard'].validate(args);
@@ -73,76 +45,27 @@ async function issues(tool: ToolDefinition | undefined, args: unknown): Promise<
   return (checked?.issues ?? []).map((i) => i.message);
 }
 
-describe('the GitHub tools', () => {
-  test('come in the order a fix uses them, with their risk', () => {
-    const { tools } = setup();
-    expect([...tools.values()].map((t) => [t.name, t.risk])).toEqual([
-      ['github_push_branch', 'draft'],
-      ['github_open_pr', 'draft'],
-    ]);
-  });
-
-  test('a checkout from a repository the Source does not watch is refused, before any request', async () => {
-    for (const url of ['https://github.com/acme/other.git', '/srv/repos/app.git']) {
-      const { tools, gh, pushes } = setup({ url });
-      const pushed = await call(tools.get('github_push_branch'), {});
-      expect(pushed).toMatchObject({ isError: true });
-      expect(pushed.text).toMatch(/not one this GitHub Source watches/);
-      const opened = await call(tools.get('github_open_pr'), { title: 't', body: 'b' });
-      expect(opened).toMatchObject({ isError: true });
-      expect(pushes).toEqual([]);
-      expect(gh.requests).toEqual([]);
-    }
-    const { tools } = setup({ workspace: { checkout: async () => undefined } });
-    expect((await call(tools.get('github_push_branch'), {})).text).toMatch(
-      /no git workspace checkout/,
-    );
-  });
-});
-
-describe('github_push_branch', () => {
-  test("pushes the ticket's branch and links the comparison", async () => {
-    const { tools, pushes } = setup();
-    const result = await call(tools.get('github_push_branch'), {});
-    expect(pushes).toEqual([TEST_TICKET.shortName]);
-    expect(result.isError).toBeUndefined();
-    expect(result.text).toBe(
-      `Pushed ${BRANCH} at c0ffee0 to ${REPO} (new branch).\nCompare: https://github.com/${REPO}/compare/main...${encodeURIComponent(BRANCH)}`,
-    );
-    expect(await issues(tools.get('github_push_branch'), { branch: 'main' })).toEqual([
-      "unknown argument 'branch'",
-    ]);
-  });
-
-  test('a GitPushError is a tool error the worker can act on; anything else throws', async () => {
-    const refused = setup({
-      workspace: {
-        push: async () => {
-          throw new GitPushError("the repository's branch has commits this branch doesn't");
-        },
-      },
-    });
-    expect(await call(refused.tools.get('github_push_branch'), {})).toEqual({
-      text: "Not pushed: the repository's branch has commits this branch doesn't",
-      isError: true,
-    });
-    const broken = setup({
-      workspace: {
-        push: async () => {
-          throw new Error('disk full');
-        },
-      },
-    });
-    await expect(call(broken.tools.get('github_push_branch'), {})).rejects.toThrow('disk full');
-  });
-});
-
 describe('github_open_pr', () => {
+  test('is the only GitHub tool and has draft risk', () => {
+    const { tools } = setup();
+    expect(tools.map((t) => [t.name, t.risk])).toEqual([['github_open_pr', 'draft']]);
+  });
+
+  test('refuses a target outside the watched repositories before any request', async () => {
+    const { open, gh } = setup({
+      target: () => ({ repo: 'acme/other', base: 'main', branch: BRANCH }),
+    });
+    const result = await call(open, { title: 'Fix', body: '' });
+    expect(result.isError).toBe(true);
+    expect(result.text).toContain('acme/other');
+    expect(gh.requests).toEqual([]);
+  });
+
   test('opens the pull request from the branch to the base, redacted; a second call returns it', async () => {
-    const { tools, gh } = setup();
+    const { open, gh } = setup();
     const ctx = toolContext({ redact: (text) => text.replaceAll('sk-secret', '[REDACTED]') });
     const first = await call(
-      tools.get('github_open_pr'),
+      open,
       { title: 'Fix login (sk-secret)', body: 'Fixes #1. Token sk-secret leaked.' },
       ctx,
     );
@@ -156,16 +79,16 @@ describe('github_open_pr', () => {
       draft: false,
     });
 
-    const again = await call(tools.get('github_open_pr'), { title: 'Other', body: '' }, ctx);
+    const again = await call(open, { title: 'Other', body: '' }, ctx);
     expect(again).toMatchObject({ data: { number: 1, existing: true } });
     expect(again.text).toMatch(/already open/);
     expect(gh.requests.filter((r) => r.method === 'POST')).toHaveLength(1);
   });
 
   test('a base and draft are passed on; a pull request from another branch does not count', async () => {
-    const { tools, gh } = setup();
+    const { open, gh } = setup();
     gh.openPull(REPO, { title: 'A person', head: 'feature', base: 'main' });
-    const result = await call(tools.get('github_open_pr'), {
+    const result = await call(open, {
       title: 'Fix',
       body: '',
       base: 'release',
@@ -176,18 +99,17 @@ describe('github_open_pr', () => {
   });
 
   test("GitHub's validation message reaches the worker", async () => {
-    const { tools } = setup({
+    const { open } = setup({
       checkPull: (_r, head, base) => `No commits between ${base} and ${head}`,
     });
-    expect(await call(tools.get('github_open_pr'), { title: 'Fix', body: '' })).toEqual({
+    expect(await call(open, { title: 'Fix', body: '' })).toEqual({
       text: `No pull request opened. GitHub 422: Validation Failed: No commits between main and ${BRANCH}`,
       isError: true,
     });
   });
 
   test('arguments are checked', async () => {
-    const { tools } = setup();
-    const open = tools.get('github_open_pr');
+    const { open } = setup();
     expect(await issues(open, { title: '', body: '' })).toEqual([
       'expected at least 1 character(s)',
     ]);
@@ -199,36 +121,22 @@ describe('github_open_pr', () => {
 });
 
 test('GitHub as a code host: scoped names, no polling or identity lookup', async () => {
-  const { source, tools, gh, workspace } = setup({
-    workspace: {
-      repositoryName(name) {
-        if (!name) throw new Error('choose app or lib');
-        return name;
-      },
-      async checkout(_, name) {
-        return {
-          url: `https://github.com/acme/${name}.git`,
-          branch: BRANCH,
-          base: 'main',
-        };
-      },
+  const { source, open, gh } = setup({
+    target(ticket, repository) {
+      if (repository !== 'lib' && repository !== 'app') throw new Error('choose app or lib');
+      return { repo: `ACME/${repository}`, branch: `fyllo/${ticket.shortName}`, base: 'trunk' };
     },
   });
-  const push = tools.get('github_push_branch');
-  const open = tools.get('github_open_pr');
-  for (const [tool, args] of [
-    [push, {}],
-    [open, { title: 'fix', body: '' }],
-  ] as const) {
-    await expect(call(tool, args)).rejects.toThrow('choose app or lib');
-  }
-  const [other] = source.tools({ workspace, repoOf: () => 'unwatched/repo' });
-  expect((await call(other, { repository: 'lib' })).text).toContain(
-    'not one this GitHub Source watches',
-  );
-  expect((await call(push, { repository: 'lib' })).text).toContain('acme/lib');
-  expect((await call(open, { repository: 'lib', title: 'fix', body: '' })).isError).toBeUndefined();
-  expect(gh.pull('acme/lib', 1)?.title).toBe('fix');
+  const args = { title: 'fix', body: '' };
+  await expect(call(open, args)).rejects.toThrow('choose app or lib');
+  await expect(call(open, { ...args, repository: 'other' })).rejects.toThrow('choose app or lib');
+  expect(gh.requests).toEqual([]);
+  expect((await call(open, { ...args, repository: 'lib' })).isError).toBeUndefined();
+  expect(gh.pull('acme/lib', 1)).toMatchObject({
+    title: 'fix',
+    head: { ref: BRANCH },
+    base: { ref: 'trunk' },
+  });
   expect(await source.gitCredentials('https://github.com/acme/lib.git')).toMatchObject({
     password: 'test-token',
   });

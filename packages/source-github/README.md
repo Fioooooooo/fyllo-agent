@@ -1,6 +1,6 @@
 # @fyllo-agent/source-github
 
-A `Source` for GitHub issues, and host tools that push a ticket's branch and open its pull request.
+A `Source` for GitHub issues and a tool to open pull requests.
 
 ## Rules
 
@@ -11,7 +11,7 @@ A `Source` for GitHub issues, and host tools that push a ticket's branch and ope
 ## Design
 
 - `content/docs/design/02-spi.md`: the `Source` and `ToolDefinition` interfaces.
-- `content/docs/design/06-scenario-bugfix.md`: what this Source and its tools do in the bug-fix walkthrough.
+- `content/docs/design/06-scenario-bugfix.md`: what this Source and its tool do in the bug-fix walkthrough.
 
 ## Source layout
 
@@ -20,7 +20,7 @@ src/
   github-source.ts  githubSource(): polling, webhook nudges, replies as comments
   map.ts            REST objects to Triggers (pure)
   resources.ts      what a worker can read through the Source: issues and comments
-  tools.ts          githubTools(): github_push_branch, github_open_pr
+  tools.ts          githubTools(): github_open_pr
   client.ts         a small REST client on fetch
   types.ts          the parts of GitHub's REST objects the Source reads
   testing/          @fyllo-agent/source-github/testing: an in-memory GitHub for tests

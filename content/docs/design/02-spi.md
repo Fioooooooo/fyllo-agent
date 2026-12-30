@@ -16,7 +16,7 @@ This document defines the contracts between the framework and the application. I
 @fyllo-agent/kit-mcp           MCP tools as a WorkerKit
 @fyllo-agent/sandbox-local     Sandbox backend on the host, without isolation
 @fyllo-agent/sandbox-e2b       Sandbox backend on E2B and clouds compatible with its SDK
-@fyllo-agent/workspace-git     Git checkouts in a Sandbox, host-side mirrors
+@fyllo-agent/workspace-git     Git operations on demand inside a Sandbox
 @fyllo-agent/web-ui            a panel (optional; later, name not final)
 ```
 
@@ -406,7 +406,9 @@ A workspace defines what the worker can touch without asking. It never contains 
 
 **A workspace brings its tools.** With a runtime that has no built-in tools (the AI SDK runtime), reading, editing and running code are host tools. A `WorkspaceProvider` declares them in `tools`; every worker on a playbook with that `workspace` gets them, next to the playbook's own `tools`. Their `invoke` acts on `ctx.workspace`. A host tool can request credentials for one [Sandbox](#sandbox) operation.
 
-**Git and the Sandbox.** The Git Workspace owns repository policy, host mirrors and checkout records. The Sandbox backend owns the files and processes. Git credentials stay with the host; only bundles cross the boundary. When a backend gives a Ticket a new Sandbox, the Workspace checks out its recorded repositories again, from the pushed Ticket branch or the base; unpushed edits are lost. See [the Git adapter reference](../usage/reference/workspace-git.md) for options and tools.
+**Git and the Sandbox.** `gitWorkspace({ resolve })` implements `SandboxedWorkspace`. The application resolves a Ticket to named repositories on every preparation and `workspace_git` call. Preparation creates `repos/` and lists the aliases. A Worker clones on demand, fetches a branch, switches branches or pushes HEAD with `workspace_git`. The Worker runs independent Shell commands with `workspace_exec`. Git runs in the Sandbox and transfers objects directly to or from the configured remote. The worktrees there are the only checkout state. Repeated preparation leaves them alone. A fresh Sandbox starts empty.
+
+The Workspace serializes preparation, tools and release per Ticket. Only a remote operation can request the selected repository's credentials. It waits for backend cleanup before local checkout or switching, and reports cleanup failures separately from the command outcome. See [the Git adapter reference](../usage/reference/workspace-git.md).
 
 ## Tools
 
@@ -418,7 +420,7 @@ Tools run **host-side** in the framework process, not in the model's sandbox. Cr
 |---|---|---|
 | Protocol tools | Core; always present, never replaced ([04](04-engine.md#workers)) | `report`, `ack`, `handback`, `read` |
 | Host tools | The application, through `ToolDefinition` | anything specific to a deployment |
-| Host tools in Fyllo's packages | An adapter package, through the same `ToolDefinition`; the application grants them by name, definition or kit, or a workspace brings them | the GitHub tools in `@fyllo-agent/source-github`, the file and command tools of `@fyllo-agent/workspace-git` |
+| Host tools in Fyllo's packages | An adapter package, through the same `ToolDefinition`; the application grants them by name, definition or kit, or a workspace brings them | `github_open_pr` in `@fyllo-agent/source-github`, the Git and Shell tools of `@fyllo-agent/workspace-git` |
 
 ```ts
 type Risk = 'read' | 'draft' | 'reversible' | 'irreversible';
@@ -644,7 +646,7 @@ export interface SandboxExecResult {
 | Core | The `Sandbox`, `SandboxBackend` and `SandboxedWorkspace` types, `withSandbox`, and the Workspace lifecycle. |
 | `@fyllo-agent/testing` | The contract tests (`@fyllo-agent/testing/contract`). |
 | A backend package (`sandbox-local`, `sandbox-e2b`; later `sandbox-docker`, …) | One `SandboxBackend`: creating, reconnecting and releasing a Sandbox per Ticket; `exec` and file operations inside it; cleaning up everything inside it on `destroy`. |
-| A Workspace package (`workspace-git`) | One `SandboxedWorkspace`: what goes into the Sandbox, its host-side records, its tools. |
+| A Workspace package (`workspace-git`) | One `SandboxedWorkspace`: what goes into the Sandbox and the tools to work with it. |
 | The application | Choosing a backend and a Workspace and combining them with `withSandbox(…, { kind })`. |
 
 ```ts

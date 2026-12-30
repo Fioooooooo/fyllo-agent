@@ -48,17 +48,12 @@ export interface GitHubSource extends Source {
   /** Polls every repository now and resolves when done. For tests and operations. */
   sync(): Promise<void>;
   /**
-   * Credentials for `gitWorkspace({ credentials })`: for an HTTPS URL of a watched repository on
+   * Credentials for the application's Git plan: for an HTTPS URL of a watched repository on
    * github.com, the token as
    * `{ username: 'x-access-token', password }`; `undefined` for any other URL.
    */
   gitCredentials(url: string): Promise<{ username: string; password: string } | undefined>;
-  /**
-   * The GitHub host tools for workers, on this Source's client: `github_push_branch` and
-   * `github_open_pr`. They act on the ticket's
-   * branch in `workspace` and the pull request from it, in the watched repository its checkout
-   * was cloned from.
-   */
+  /** Open pull requests from the ticket's branch in a watched repository. */
   tools(options: GitHubToolsOptions): ToolDefinition[];
 }
 
@@ -350,7 +345,7 @@ export function githubSource(options: GitHubSourceOptions): GitHubSource {
       return { username: 'x-access-token', password: options.token };
     },
 
-    tools: (toolOptions) => githubTools({ client, repos, repoOf: watchedRepoOf }, toolOptions),
+    tools: (toolOptions) => githubTools({ client, repos }, toolOptions),
 
     threadOf: (ref) => threadOfRef(id, repos, ref),
 

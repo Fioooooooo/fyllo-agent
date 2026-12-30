@@ -3,7 +3,6 @@
 // on a local bare repository that stands for GitHub's. Steps 6–9 (CI, review, `endOn`, resume)
 // are not built yet. No tokens.
 import { rmSync } from 'node:fs';
-import { join } from 'node:path';
 import {
   allowlistGate,
   createFyllo,
@@ -20,6 +19,7 @@ import { makeRemote, sh, tempDir } from '../../workspace-git/test/helpers/repos.
 import { githubSource } from '../src/github-source.js';
 import { fakeGitHub } from '../src/testing/index.js';
 import bugfix from './helpers/bugfix-playbook.js';
+import { pullRequestTools } from './helpers/pull-request.js';
 
 const REPO = 'acme/app';
 const git = (cwd: string, ...args: string[]) => sh('git', args, cwd).trim();
@@ -65,10 +65,10 @@ const shown = (body: string | undefined) =>
 
 /**
  * The application of the guide: the example playbook in `auto` mode, the GitHub Source, a git
- * workspace, the GitHub tools. `steps` script the worker.
+ * workspace and `github_open_pr`. `steps` script the worker.
  */
 async function run(options: {
-  steps: (h: { comment(text: string): Promise<void> }) => ModelStep[];
+  steps: (h: { branch(): string; comment(text: string): Promise<void> }) => ModelStep[];
   issue: { title: string; body?: string };
 }) {
   const remote = appRepository();
@@ -96,10 +96,11 @@ async function run(options: {
   });
   const dir = tempDir('walkthrough-root');
   dirs.push(dir);
-  const ws = gitWorkspace({ root: dir, repository: remote });
+  const ws = gitWorkspace({ resolve: () => ({ repositories: { app: { url: remote } } }) });
   let number = 0;
   const model = scriptedModel(
     options.steps({
+      branch: () => `fyllo/${store.snapshot().tickets[0]?.shortName}`,
       async comment(text) {
         ms += 60_000;
         gh.comment(REPO, number, 'qa1', text);
@@ -116,25 +117,22 @@ async function run(options: {
     gate: allowlistGate({ github: { humans: ['qa1', 'lead1'] } }),
     playbooks: [{ ...bugfix, mode: 'auto' }],
     workspaces: [withSandbox(localSandbox({ root: dir }), ws, { kind: 'git' })],
-    tools: github.tools({ workspace: ws, repoOf: (url) => (url === remote ? REPO : undefined) }),
+    tools: pullRequestTools(github, 'app', 'main', REPO),
     clock,
   });
   await fyllo.start();
   ms += 60_000;
   number = gh.openIssue(REPO, { ...options.issue, labels: ['bug'], author: 'qa1' });
   await github.sync();
-  let checkout = '';
   for (let i = 0; i < 100; i++) {
     await fyllo.settle();
-    const t = store.snapshot().tickets[0];
-    if (t && !checkout) checkout = join(dir, t.shortName, 'work', 'remote');
     if (!runtime.busy()) break;
     await runtime.idle();
   }
   await fyllo.settle();
   await fyllo.stop();
   const ticket = store.snapshot().tickets[0] as Ticket;
-  return { gh, model, remote, ticket, checkout, branch: `fyllo/${ticket.shortName}` };
+  return { gh, model, remote, ticket, branch: `fyllo/${ticket.shortName}` };
 }
 
 describe('the 06 walkthrough, accept to pr_open', () => {
@@ -151,7 +149,8 @@ describe('the 06 walkthrough, accept to pr_open', () => {
           system = JSON.stringify(request.system);
           return call('read', { resource: JSON.parse(card).threads[0].source });
         },
-        call('workspace_exec', { command: 'sh test.sh' }),
+        call('workspace_git', { action: 'clone' }),
+        call('workspace_exec', { cwd: 'app', command: 'sh test.sh' }),
         // 3. Reproduced: a stage with evidence, no message.
         call('report', {
           state: 'progress',
@@ -165,22 +164,23 @@ describe('the 06 walkthrough, accept to pr_open', () => {
         // 4. The tester comments while the worker works: it reaches the running session.
         async () => {
           await h.comment('also happens on Firefox');
-          return call('workspace_edit_file', {
-            path: 'greet.js',
-            oldText: 'Helo,',
-            newText: 'Hello,',
+          return call('workspace_exec', {
+            cwd: 'app',
+            command: "sed 's/Helo,/Hello,/' greet.js > edited && mv edited greet.js",
           });
         },
         (request) => {
           steered = JSON.stringify(request.messages);
           return call('workspace_exec', {
-            command: 'sh test.sh && git commit -qam "Fix the greeting"',
+            cwd: 'app',
+            command:
+              'sh test.sh && git -c user.name=Tester -c user.email=tester@example.com commit -qam "Fix the greeting"',
           });
         },
         // Before the push, GitHub has no head to open a pull request from.
         call('github_open_pr', { title: 'Fix the misspelled greeting', body: 'Fixes #1.' }),
         // 5. Push, open the pull request, report ready at pr_open.
-        call('github_push_branch', {}),
+        () => call('workspace_git', { action: 'push', to: { branch: h.branch() } }),
         call('github_open_pr', {
           title: 'Fix the misspelled greeting',
           body: 'Fixes #1.\n\nCause: a typo in greet.js. Fix: "Hello". Evidence: sh test.sh passes.',
@@ -206,7 +206,7 @@ describe('the 06 walkthrough, accept to pr_open', () => {
       mandate: { playbook: 'bugfix' },
       status: 'open',
       stage: 'pr_open',
-      workspace: { kind: 'git', cwd: 'remote' },
+      workspace: { kind: 'git', cwd: 'repos' },
     });
     expect(JSON.parse(card).threads[0]).toMatchObject({
       thread: `github:${REPO}#1`,
@@ -215,17 +215,18 @@ describe('the 06 walkthrough, accept to pr_open', () => {
     // Named after the issue, not after the label event that started it.
     expect(r.ticket.title).toBe('Greeting is misspelled');
     expect(r.branch).toMatch(/^fyllo\/bugfix-greeting-is-misspelled-[0-9a-z]{6}$/);
-    expect(system).toContain(`on the branch \`${r.branch}\``);
+    expect(system).toContain('Repositories: app');
 
     const results = toolResults(r.model.requests.at(-1));
     expect(results.map((x) => x.tool)).toEqual([
       'read',
+      'workspace_git',
       'workspace_exec',
       'report',
-      'workspace_edit_file',
+      'workspace_exec',
       'workspace_exec',
       'github_open_pr',
-      'github_push_branch',
+      'workspace_git',
       'github_open_pr',
       'report',
       'report',
@@ -233,8 +234,8 @@ describe('the 06 walkthrough, accept to pr_open', () => {
     expect(JSON.parse(results[0]?.text ?? '').text).toMatch(
       /\n\ngreet\("Ann"\) says "Helo, Ann!"\.$/,
     );
-    expect(results[1]?.text).toMatch(/^Exit code 1 after .*FAIL greet: expected Hello/s);
-    expect(results[5]?.text).toBe(
+    expect(results[2]?.text).toMatch(/^Exit code 1.*FAIL greet: expected Hello/s);
+    expect(results[6]?.text).toBe(
       `No pull request opened. GitHub 422: Validation Failed: head ${r.branch} does not exist`,
     );
 

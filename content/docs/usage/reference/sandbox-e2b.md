@@ -27,14 +27,16 @@ import { withSandbox } from '@fyllo-agent/core';
 import { e2bSandbox } from '@fyllo-agent/sandbox-e2b';
 import { gitWorkspace } from '@fyllo-agent/workspace-git';
 
-const git = gitWorkspace({ root: './git', repository: 'https://github.com/acme/shop.git' });
+const git = gitWorkspace({
+  resolve: () => ({ repositories: { app: { url: 'https://github.com/acme/shop.git' } } }),
+});
 const backend = e2bSandbox({ apiKey: process.env.E2B_API_KEY as string, template: 'base' });
 const provider = withSandbox(backend, git, { kind: 'git' });
 ```
 
 ## Credentials
 
-List only the methods your host tools use. Omit `credentials` to disable both, or set `credentials: ['https', 'ssh']` to enable both. E2B implements [`withCredentials`](core/workspace.md#credentials-for-one-operation) even when both are off. Disabled methods return `notStarted`. This does not change how `gitWorkspace` fetches or pushes.
+List only the methods your host tools use. Omit `credentials` to disable both, or set `credentials: ['https', 'ssh']` to enable both. E2B implements [`withCredentials`](core/workspace.md#credentials-for-one-operation) even when both are off. Disabled methods return `notStarted`. `gitWorkspace` requests a binding only when the selected repository has credentials and Git needs the remote.
 
 ```ts
 import { e2bSandbox } from '@fyllo-agent/sandbox-e2b';
@@ -71,7 +73,7 @@ The cloud must support these SDK features: listing sandboxes by metadata, `conne
 ## The template
 
 - It needs `sh` and `setsid` (from `util-linux` or BusyBox).
-- [`workspace-git`](workspace-git.md) also needs `git` and `grep`.
+- [`workspace-git`](workspace-git.md) also needs Git, POSIX file tools and network access to the Git server. For SSH, install an SSH client and its trusted host keys.
 - Commands run as the template's default user, with the template's environment.
 
 ## `e2bSandbox`

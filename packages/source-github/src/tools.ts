@@ -1,6 +1,4 @@
-// The GitHub host tools (design 06, "The GitHub tools"): push the ticket's branch and open its
-// pull request. They act only on what the ticket's work created (its branch, and the pull
-// request whose head is that branch) and never message people.
+// Open a pull request from the ticket's branch in a watched repository (design 06).
 import {
   type TicketInfo,
   type ToolDefinition,
@@ -9,110 +7,24 @@ import {
   type ToolResult,
   toolInput,
 } from '@fyllo-agent/core';
-import type { Sandbox } from '@fyllo-agent/core/spi';
-import { type GitHubClient, GitHubError, WEB_URL } from './client.js';
+import { type GitHubClient, GitHubError } from './client.js';
 import { watchedRepo } from './resources.js';
 import type { GhPull } from './types.js';
 
-/**
- * What the tools need from the ticket's git workspace; `gitWorkspace` from
- * `@fyllo-agent/workspace-git` satisfies this interface.
- */
-export interface GitHubToolsWorkspace {
-  /** Throws for an unknown name, or an omitted one with several repositories. */
-  repositoryName(name: string | undefined): string;
-  checkout(
-    ticket: Pick<TicketInfo, 'shortName'>,
-    repository: string,
-  ): Promise<{ url: string; base: string; branch: string } | undefined>;
-  push(
-    ticket: Pick<TicketInfo, 'id' | 'shortName'>,
-    options: { repository: string; sandbox: Sandbox; signal: AbortSignal },
-  ): Promise<{ url: string; branch: string; commit: string; created: boolean; upToDate: boolean }>;
-}
 export interface GitHubToolsOptions {
-  workspace: GitHubToolsWorkspace;
-  /**
-   * The watched repository (`owner/repo`) a clone URL names; `undefined` when none. Default: an
-   * HTTPS URL on github.com. Tests map a local path.
-   */
-  repoOf?(url: string): string | undefined;
+  /** Choose a watched owner/repo and branches. Throw for an unknown or ambiguous repository name. */
+  target(ticket: TicketInfo, repository?: string): { repo: string; base: string; branch: string };
 }
-
-/** What the tools get from the Source. */
 
 interface GitHubToolsEnv {
   repos: readonly string[];
   client: GitHubClient;
-  repoOf(url: string): string | undefined;
 }
 
 const error = (text: string): ToolResult => ({ text, isError: true });
 
-/** The tools, in the order a bug fix uses them. */
 export function githubTools(env: GitHubToolsEnv, options: GitHubToolsOptions): ToolDefinition[] {
-  const { client } = env;
-  const { workspace } = options;
-  const repoOf = options.repoOf;
-
-  /** The ticket's repository and branch, or why there are none. */
-  async function target(
-    ticket: TicketInfo,
-    name?: string,
-  ): Promise<
-    { repo: string; branch: string; base: string; repository: string } | { problem: string }
-  > {
-    const repository = workspace.repositoryName(name);
-    const made = await workspace.checkout(ticket, repository);
-    if (!made) return { problem: 'This ticket has no git workspace checkout.' };
-    const mapped = repoOf?.(made.url);
-    const repo = repoOf ? mapped && watchedRepo(env.repos, mapped) : env.repoOf(made.url);
-    if (!repo) {
-      return {
-        problem: `The workspace's repository (${made.url}) is not one this GitHub Source watches.`,
-      };
-    }
-    return { repository, repo, branch: made.branch, base: made.base };
-  }
-
-  const repository: Field = {
-    type: 'string',
-    optional: true,
-    description:
-      "The checkout's name, as in workspace_repositories. Required when the Workspace allows more than one repository.",
-  };
-  const pushBranch: ToolDefinition<{ repository?: string }> = {
-    name: 'github_push_branch',
-    description:
-      "Push this ticket's branch to GitHub (fast-forward only). Commit your changes in the workspace first. Returns the commit and a link to compare it with the base.",
-    input: objectInput({ repository }),
-    risk: 'draft',
-    async invoke(args, ctx) {
-      const t = await target(ctx.ticket, args.repository);
-      if ('problem' in t) return error(`Not pushed. ${t.problem}`);
-      let pushed: Awaited<ReturnType<GitHubToolsWorkspace['push']>>;
-      try {
-        pushed = await workspace.push(ctx.ticket, {
-          repository: t.repository,
-          sandbox: ctx.workspace?.sandbox as Sandbox,
-          signal: ctx.signal,
-        });
-      } catch (e) {
-        if (e instanceof Error && e.name === 'GitPushError')
-          return error(`Not pushed: ${e.message}`);
-        throw e;
-      }
-      const what = pushed.upToDate
-        ? `${pushed.branch} is already at ${short(pushed.commit)} on GitHub; nothing new to push.`
-        : `Pushed ${pushed.branch} at ${short(pushed.commit)} to ${t.repo}${pushed.created ? ' (new branch)' : ''}.`;
-      const compare = `${WEB_URL}/${t.repo}/compare/${encodeURIComponent(t.base)}...${encodeURIComponent(pushed.branch)}`;
-      return {
-        text: `${what}\nCompare: ${compare}`,
-        data: { repo: t.repo, ...pushed },
-      };
-    },
-  };
-
+  const { client, repos } = env;
   const openPr: ToolDefinition<{
     repository?: string;
     title: string;
@@ -122,9 +34,14 @@ export function githubTools(env: GitHubToolsEnv, options: GitHubToolsOptions): T
   }> = {
     name: 'github_open_pr',
     description:
-      'Open a pull request from this ticket\'s branch (push it first with github_push_branch). The body should state the cause, the fix and the evidence, and reference the issue ("Fixes #123"). If a pull request from the branch is already open, returns it instead. `base` defaults to the branch the work started from.',
+      'Open a pull request from this ticket\'s branch (push it first). The body should state the cause, the fix and the evidence, and reference the issue ("Fixes #123"). If a pull request from the branch is already open, returns it instead. `base` defaults to the branch selected by the application.',
     input: objectInput({
-      repository,
+      repository: {
+        type: 'string',
+        optional: true,
+        description:
+          'Repository name assigned by the application. Required when more than one repository is available.',
+      },
       title: { type: 'string', min: 1, max: 256, description: 'The title.' },
       body: { type: 'string', max: 60_000, description: 'The description, Markdown.' },
       base: { type: 'string', min: 1, optional: true, description: 'The branch to merge into.' },
@@ -132,28 +49,30 @@ export function githubTools(env: GitHubToolsEnv, options: GitHubToolsOptions): T
     }),
     risk: 'draft',
     async invoke(args, ctx) {
-      const t = await target(ctx.ticket, args.repository);
-      if ('problem' in t) return error(`No pull request opened. ${t.problem}`);
-      const owner = t.repo.split('/')[0];
+      const { repo: requested, base, branch } = options.target(ctx.ticket, args.repository);
+      const repo = watchedRepo(repos, requested);
+      if (!repo)
+        return error(`No pull request opened. This GitHub Source does not watch ${requested}.`);
+      const owner = repo.split('/')[0];
       // A call repeated after a crash (or by the worker) returns the open one.
-      const open = await client.request<GhPull[]>('GET', `/repos/${t.repo}/pulls`, {
-        query: { head: `${owner}:${t.branch}`, state: 'open', per_page: 1 },
+      const open = await client.request<GhPull[]>('GET', `/repos/${repo}/pulls`, {
+        query: { head: `${owner}:${branch}`, state: 'open', per_page: 1 },
         signal: ctx.signal,
       });
       const existing = open.data?.[0];
       if (existing) {
         return {
-          text: `Pull request #${existing.number} from ${t.branch} is already open: ${existing.html_url}\nPushing the branch again updates it.`,
+          text: `Pull request #${existing.number} from ${branch} is already open: ${existing.html_url}\nPushing the branch again updates it.`,
           data: { number: existing.number, url: existing.html_url, existing: true },
         };
       }
       try {
-        const created = await client.request<GhPull>('POST', `/repos/${t.repo}/pulls`, {
+        const created = await client.request<GhPull>('POST', `/repos/${repo}/pulls`, {
           body: {
             title: ctx.redact(args.title),
             body: ctx.redact(args.body),
-            head: t.branch,
-            base: args.base ?? t.base,
+            head: branch,
+            base: args.base ?? base,
             draft: args.draft ?? false,
           },
           signal: ctx.signal,
@@ -173,11 +92,7 @@ export function githubTools(env: GitHubToolsEnv, options: GitHubToolsOptions): T
     },
   };
 
-  return [pushBranch, openPr];
-}
-
-function short(commit: string): string {
-  return commit.slice(0, 7);
+  return [openPr];
 }
 
 /** One argument: its JSON Schema and its checks come from this one description. */

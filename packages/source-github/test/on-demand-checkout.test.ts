@@ -16,12 +16,13 @@ import { expect, onTestFinished, test } from 'vitest';
 import { makeRemote, sh, tempDir } from '../../workspace-git/test/helpers/repos.js';
 import { githubSource } from '../src/github-source.js';
 import { fakeGitHub } from '../src/testing/index.js';
+import { pullRequestTools } from './helpers/pull-request.js';
 
 const call = (name: string, args: Record<string, unknown>): ModelStep => ({
   toolCalls: [{ name, args }],
 });
 
-test('acquire two repositories, fix one, push it and open its pull request', async () => {
+test('clone two repositories, fix one, push it and open its pull request', async () => {
   const root = tempDir('on-demand');
   onTestFinished(() => rmSync(root, { force: true, recursive: true }));
   const app = makeRemote(join(root, 'app'), { 'read.js': 'event.id' });
@@ -33,8 +34,7 @@ test('acquire two repositories, fix one, push it and open its pull request', asy
   sh('git', ['push', '-q'], seed);
 
   const git = gitWorkspace({
-    root,
-    repositories: { app: { url: app, about: 'Reads events' }, lib: { url: lib } },
+    resolve: () => ({ repositories: { app: { url: app }, lib: { url: lib } } }),
   });
   const gh = fakeGitHub();
   const github = githubSource({ repos: ['acme/lib'], fetch: gh.fetch, token: 'test-token' });
@@ -61,10 +61,7 @@ test('acquire two repositories, fix one, push it and open its pull request', asy
     match: () => 'start',
     kits: [
       {
-        tools: github.tools({
-          workspace: git,
-          repoOf: (url) => (url === lib ? 'acme/lib' : undefined),
-        }),
+        tools: pullRequestTools(github, 'lib', 'trunk', 'acme/lib'),
       },
     ],
     communication: { ack: 'none', progress: 'none', maxWords: 100 },
@@ -75,11 +72,19 @@ test('acquire two repositories, fix one, push it and open its pull request', asy
     initialStage: 'triage',
   };
   const model = scriptedModel([
-    call('workspace_acquire', { repository: 'app' }),
-    call('workspace_acquire', { repository: 'lib' }),
-    call('workspace_edit_file', { path: 'lib/event.json', oldText: 'key', newText: 'id' }),
-    call('workspace_exec', { cwd: 'lib', command: 'git commit -qam "Restore id"' }),
-    call('github_push_branch', { repository: 'lib' }),
+    call('workspace_git', { action: 'clone', repository: 'app' }),
+    call('workspace_git', { action: 'clone', repository: 'lib' }),
+    call('workspace_exec', { cwd: 'lib', command: `echo '{"id":1}' > event.json` }),
+    call('workspace_exec', {
+      cwd: 'lib',
+      command: 'git -c user.name=Tester -c user.email=tester@example.com commit -qam "Restore id"',
+    }),
+    () =>
+      call('workspace_git', {
+        action: 'push',
+        repository: 'lib',
+        to: { branch: `fyllo/${store.snapshot().tickets[0]?.shortName}` },
+      }),
     call('github_open_pr', { repository: 'lib', title: 'Restore id', body: 'Fixes the reader.' }),
     call('report', { state: 'progress', stage: 'fixed', summary: 'PR open', message: 'PR open' }),
     { text: 'Done' },
@@ -114,7 +119,9 @@ test('acquire two repositories, fix one, push it and open its pull request', asy
     await engine.settle();
   }
 
-  expect(model.requests[0]?.system.map((s) => s.text).join('\n')).toContain('app: Reads events');
+  expect(model.requests[0]?.system.map((s) => s.text).join('\n')).toContain(
+    'Repositories: app, lib',
+  );
   expect(store.snapshot().tickets[0]).toMatchObject({ stage: 'fixed', outcome: 'done' });
   const branch = sh('git', ['branch', '--list', 'fyllo/*'], lib).trim();
   expect(sh('git', ['show', `${branch}:event.json`], lib)).toContain('"id"');
