@@ -174,7 +174,6 @@ test('a labelled issue becomes a pull request', async ({ onTestFinished }) => {
     workspaces: [
       withSandbox(localSandbox({ root: join(dir, 'sandboxes') }), ws, { kind: 'git' }),
     ],
-    // The checkout's URL is a local path: name the watched repository it stands for.
     tools: github.tools({
       target: (ticket) => ({ repo: 'acme/app', base: 'main', branch: `fyllo/${ticket.shortName}` }),
     }),
