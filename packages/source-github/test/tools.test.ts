@@ -2,16 +2,15 @@ import type { ToolContext, ToolDefinition, ToolResult } from '@fyllo-agent/core'
 import { TEST_TICKET, toolContext } from '@fyllo-agent/testing';
 import { describe, expect, test } from 'vitest';
 import { githubSource } from '../src/github-source.js';
+import type { GitHubToolsOptions } from '../src/index.js';
 import { fakeGitHub } from '../src/testing/index.js';
-import type { GitHubToolsWorkspace } from '../src/tools.js';
 
 const REPO = 'acme/app';
 const BRANCH = `fyllo/${TEST_TICKET.shortName}`;
 
 function setup(
   options: {
-    workspace?: Partial<GitHubToolsWorkspace>;
-    url?: string;
+    target?: GitHubToolsOptions['target'];
     checkPull?: (repo: string, head: string, base: string) => string | undefined;
   } = {},
 ) {
@@ -21,19 +20,12 @@ function setup(
     token: 'test-token',
     fetch: gh.fetch,
   });
-  const workspace: GitHubToolsWorkspace = {
-    repositoryName: () => 'app',
-    async checkout() {
-      return {
-        url: options.url ?? `https://github.com/${REPO}.git`,
-        base: 'main',
-        branch: BRANCH,
-      };
-    },
-    ...options.workspace,
-  };
-  const [open] = source.tools({ workspace });
-  return { gh, open, source, workspace };
+  const tools = source.tools({
+    target:
+      options.target ??
+      ((ticket) => ({ repo: REPO, base: 'main', branch: `fyllo/${ticket.shortName}` })),
+  });
+  return { gh, tools, open: tools[0], source };
 }
 
 /** Validates the arguments like the framework, then invokes the tool. */
@@ -55,23 +47,17 @@ async function issues(tool: ToolDefinition | undefined, args: unknown): Promise<
 
 describe('github_open_pr', () => {
   test('is the only GitHub tool and has draft risk', () => {
-    const { source, workspace } = setup();
-    expect(source.tools({ workspace }).map((t) => [t.name, t.risk])).toEqual([
-      ['github_open_pr', 'draft'],
-    ]);
+    const { tools } = setup();
+    expect(tools.map((t) => [t.name, t.risk])).toEqual([['github_open_pr', 'draft']]);
   });
 
-  test('refuses missing and unwatched checkouts before any request', async () => {
-    const args = { title: 't', body: 'b' };
-    for (const url of ['https://github.com/acme/other.git', '/srv/repos/app.git']) {
-      const { open, gh } = setup({ url });
-      const opened = await call(open, args);
-      expect(opened.isError).toBe(true);
-      expect(opened.text).toMatch(/not one this GitHub Source watches/);
-      expect(gh.requests).toEqual([]);
-    }
-    const { open, gh } = setup({ workspace: { checkout: async () => undefined } });
-    expect((await call(open, args)).text).toMatch(/no git workspace checkout/);
+  test('refuses a target outside the watched repositories before any request', async () => {
+    const { open, gh } = setup({
+      target: () => ({ repo: 'acme/other', base: 'main', branch: BRANCH }),
+    });
+    const result = await call(open, { title: 'Fix', body: '' });
+    expect(result.isError).toBe(true);
+    expect(result.text).toContain('acme/other');
     expect(gh.requests).toEqual([]);
   });
 
@@ -135,29 +121,22 @@ describe('github_open_pr', () => {
 });
 
 test('GitHub as a code host: scoped names, no polling or identity lookup', async () => {
-  const { source, open, gh, workspace } = setup({
-    workspace: {
-      repositoryName(name) {
-        if (!name) throw new Error('choose app or lib');
-        return name;
-      },
-      async checkout(_, name) {
-        return {
-          url: `https://github.com/acme/${name}.git`,
-          branch: BRANCH,
-          base: 'main',
-        };
-      },
+  const { source, open, gh } = setup({
+    target(ticket, repository) {
+      if (repository !== 'lib' && repository !== 'app') throw new Error('choose app or lib');
+      return { repo: `ACME/${repository}`, branch: `fyllo/${ticket.shortName}`, base: 'trunk' };
     },
   });
   const args = { title: 'fix', body: '' };
   await expect(call(open, args)).rejects.toThrow('choose app or lib');
-  const [other] = source.tools({ workspace, repoOf: () => 'unwatched/repo' });
-  expect((await call(other, { ...args, repository: 'lib' })).text).toContain(
-    'not one this GitHub Source watches',
-  );
+  await expect(call(open, { ...args, repository: 'other' })).rejects.toThrow('choose app or lib');
+  expect(gh.requests).toEqual([]);
   expect((await call(open, { ...args, repository: 'lib' })).isError).toBeUndefined();
-  expect(gh.pull('acme/lib', 1)?.title).toBe('fix');
+  expect(gh.pull('acme/lib', 1)).toMatchObject({
+    title: 'fix',
+    head: { ref: BRANCH },
+    base: { ref: 'trunk' },
+  });
   expect(await source.gitCredentials('https://github.com/acme/lib.git')).toMatchObject({
     password: 'test-token',
   });

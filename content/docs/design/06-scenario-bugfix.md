@@ -66,7 +66,7 @@ They show the issue as it is now: GitHub records no event for an edited body or 
 
 ## Opening a pull request
 
-`workspace_git` pushes the branch. `githubSource(…).tools({ workspace, repoOf? })` provides `github_open_pr` at `draft` risk. The application supplies the repository, base and branch through `GitHubToolsWorkspace`, separate from [the Git Workspace](02-spi.md#workspace). The Source uses its own client and identity and accepts only repositories it watches.
+`workspace_git` pushes the branch. `githubSource(…).tools({ target })` provides `github_open_pr` at `draft` risk. The application maps the Ticket and optional repository name to a GitHub repository, base and branch. The Source accepts only repositories it watches and uses its own client and identity.
 
 The tool returns the open pull request for that branch if one exists, so repeating a call after a crash does not open a second one. It redacts the title and body before sending them to GitHub and returns GitHub's validation errors to the Worker.
 

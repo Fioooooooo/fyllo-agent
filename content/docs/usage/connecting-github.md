@@ -29,7 +29,6 @@ import { sqliteStore } from '@fyllo-agent/store-sqlite';
 import { e2bSandbox } from '@fyllo-agent/sandbox-e2b';
 import { gitWorkspace } from '@fyllo-agent/workspace-git';
 import bugfix from './playbooks/bugfix.js';
-import { pullRequestTools } from './src/pull-request.js';
 import { createRuntime } from './src/runtime.js';
 
 const repo = 'acme/app';
@@ -70,34 +69,17 @@ const fyllo = createFyllo({
       return { ...handle, describe: `${handle.describe}\nClone main and push to fyllo/${ticket.shortName}.` };
     },
   }],
-  tools: pullRequestTools(github, url),
+  tools: github.tools({
+    target(ticket, repository = 'app') {
+      if (repository !== 'app') throw new Error('Unknown repository');
+      return { repo, base: 'main', branch: `fyllo/${ticket.shortName}` };
+    },
+  }),
 });
 await fyllo.start();
 ```
 
-Save this file alongside `src/runtime.ts`. The application supplies the pull request target. The Worker pushes the branch with `workspace_git` and opens the pull request with `github_open_pr`.
-
-```ts
-// src/pull-request.ts
-import type { GitHubSource } from '@fyllo-agent/source-github';
-
-export function pullRequestTools(github: GitHubSource, url: string, repoOf?: (url: string) => string | undefined) {
-  return github.tools({
-    repoOf,
-    workspace: {
-      repositoryName(name = 'app') {
-        if (name !== 'app') throw new Error('Unknown repository');
-        return name;
-      },
-      async checkout(ticket) {
-        return { url, base: 'main', branch: `fyllo/${ticket.shortName}` };
-      },
-    },
-  });
-}
-```
-
-**Repository selection:** this example watches one repository. If the Source watches several, match each Playbook to the intended repository, or select a [named repository](reference/workspace-git.md#on-demand-checkouts) and give the PR tool the corresponding target.
+**Repository selection:** this example has one repository, named `app`. If there are several, use the [repository alias](reference/workspace-git.md#on-demand-checkouts) in `target` to select the GitHub repository and branches. Throw for an unknown alias or a missing name when the choice is ambiguous.
 
 Options of `githubSource`:
 
@@ -174,9 +156,9 @@ Run this against the same database, from the project directory. In a running app
 
 ## Opening a pull request
 
-`github.tools({ workspace })` returns one tool, `github_open_pr` (risk: `draft`). Pass a `title` and `body`, and a `repository` if there is more than one. Set `draft: true` to open a draft. The tool redacts the title and body before sending them to GitHub.
+`github.tools({ target })` returns one tool, `github_open_pr` (risk: `draft`). Pass a `title` and `body`, and a `repository` if there is more than one. Set `draft: true` to open a draft. The tool redacts the title and body before sending them to GitHub.
 
-The application's [GitHubToolsWorkspace](reference/source-github.md) selects the repository, branch and default `base`. The repository URL must map to one the Source watches. Use `repoOf` for a local test URL.
+Push the branch with `workspace_git` first. The application's [target function](reference/source-github.md) returns `{ repo, base, branch }` for the ticket. The Source must watch `repo` (`owner/repo`). Pass `base` to the tool to override the target's default merge destination.
 
 If a pull request from that branch is already open, the tool returns it. GitHub's validation errors (`No commits between …`) come back as tool errors.
 

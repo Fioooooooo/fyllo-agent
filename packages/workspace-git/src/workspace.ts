@@ -94,7 +94,6 @@ export function gitWorkspace(options: GitWorkspaceOptions): SandboxedWorkspace {
           .catch((cause) => {
             throw new TransientError('Cannot create repos/ in the sandbox.', { cause });
           });
-        signal.throwIfAborted();
         if (result.stopped || result.signal || result.exitCode !== 0)
           throw new Error(
             `Cannot prepare repos/: ${result.stopped ?? result.signal ?? result.exitCode}.`,

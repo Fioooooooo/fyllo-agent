@@ -27,15 +27,7 @@ interface GitHubSource extends Source {
   tools(options: GitHubToolsOptions): ToolDefinition[];
 }
 interface GitHubToolsOptions {
-  workspace: GitHubToolsWorkspace;     // application-provided repository and branch policy
-  repoOf?(url: string): string | undefined;   // default: the watched repository an HTTPS URL on github.com names
-}
-export interface GitHubToolsWorkspace {
-  repositoryName(name: string | undefined): string;   // throws for an unknown name or an ambiguous omission
-  checkout(
-    ticket: Pick<TicketInfo, 'shortName'>,
-    repository: string,
-  ): Promise<{ url: string; base: string; branch: string } | undefined>;
+  target(ticket: TicketInfo, repository?: string): { repo: string; base: string; branch: string };
 }
 ```
 
@@ -61,13 +53,13 @@ GitHub records a `labeled` event also for labels chosen when an issue is created
 
 **`gitCredentials(url)`.** Call it in `gitWorkspace({ resolve })` and set `credentials: { type: 'https', ...auth }` if it returns a value. For an HTTPS clone URL of a watched repository on github.com (`https://github.com/owner/repo`, with or without `.git`, case aside), it returns `{ username: 'x-access-token', password }` with the token. Any other URL gets `undefined`: another repository or host, `http:`, SSH, a URL with a user name or a query. Pushing needs `contents: write` on the repository.
 
-**`tools({ workspace, repoOf? })`.** Returns `[github_open_pr]`. The tool uses the Source's client and identity. It rejects unknown arguments.
+**`tools({ target })`.** Returns `[github_open_pr]`. The tool uses the Source's client and identity. It rejects unknown arguments.
 
-The application's `GitHubToolsWorkspace` resolves `repository` (optional for a single repository) and returns the ticket's target through `checkout(ctx.ticket, repository)`. A missing checkout or a URL that `repoOf` cannot map to a watched repository is a tool error before any request. See [Connecting GitHub](../connecting-github.md#opening-a-pull-request).
+The application supplies `target(ticket, repository)`. It receives the current Ticket and the Worker's repository alias, or `undefined` if omitted. Return `repo` as `owner/repo`, `base` as the default merge destination and `branch` as the pull request head. Throw for an unknown alias or an ambiguous omission. The tool rejects unwatched repositories before sending a request. See [Connecting GitHub](../connecting-github.md#opening-a-pull-request).
 
 | Tool | Risk | Arguments | Requests and results |
 |---|---|---|---|
-| `github_open_pr` | `draft` | `repository?`, `title` (1–256), `body` (≤ 60 000), `base?`, `draft?` | `GET /repos/<repo>/pulls?head=<owner>:<branch>&state=open`; if one is open, returns it (`data.existing: true`). Otherwise `POST /repos/<repo>/pulls` with `ctx.redact(title)`, `ctx.redact(body)`, `head: <branch>`, `base` (default the checkout's `base`), `draft` (default `false`). `data`: `{ number, url, existing }`. A `422` → tool error `No pull request opened. GitHub 422: Validation Failed: <GitHub's messages>`. |
+| `github_open_pr` | `draft` | `repository?`, `title` (1–256), `body` (≤ 60 000), `base?`, `draft?` | `GET /repos/<repo>/pulls?head=<owner>:<branch>&state=open`; if one is open, returns it (`data.existing: true`). Otherwise `POST /repos/<repo>/pulls` with `ctx.redact(title)`, `ctx.redact(body)`, `head: <branch>`, `base` (default the target's `base`), `draft` (default `false`). `data`: `{ number, url, existing }`. A `422` → tool error `No pull request opened. GitHub 422: Validation Failed: <GitHub's messages>`. |
 
 Other GitHub failures throw a `GitHubError`, and the model sees `The tool failed: <message>`.
 

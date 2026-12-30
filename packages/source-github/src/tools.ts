@@ -11,35 +11,20 @@ import { type GitHubClient, GitHubError } from './client.js';
 import { watchedRepo } from './resources.js';
 import type { GhPull } from './types.js';
 
-/** The application's repository and branch policy for pull requests. */
-export interface GitHubToolsWorkspace {
-  /** Throws for an unknown name, or an omitted one with several repositories. */
-  repositoryName(name: string | undefined): string;
-  checkout(
-    ticket: Pick<TicketInfo, 'shortName'>,
-    repository: string,
-  ): Promise<{ url: string; base: string; branch: string } | undefined>;
-}
 export interface GitHubToolsOptions {
-  workspace: GitHubToolsWorkspace;
-  /**
-   * The watched repository (`owner/repo`) a clone URL names; `undefined` when none. Default: an
-   * HTTPS URL on github.com. Tests map a local path.
-   */
-  repoOf?(url: string): string | undefined;
+  /** Choose a watched owner/repo and branches. Throw for an unknown or ambiguous repository name. */
+  target(ticket: TicketInfo, repository?: string): { repo: string; base: string; branch: string };
 }
 
 interface GitHubToolsEnv {
   repos: readonly string[];
   client: GitHubClient;
-  repoOf(url: string): string | undefined;
 }
 
 const error = (text: string): ToolResult => ({ text, isError: true });
 
 export function githubTools(env: GitHubToolsEnv, options: GitHubToolsOptions): ToolDefinition[] {
-  const { client } = env;
-  const { workspace, repoOf } = options;
+  const { client, repos } = env;
   const openPr: ToolDefinition<{
     repository?: string;
     title: string;
@@ -49,7 +34,7 @@ export function githubTools(env: GitHubToolsEnv, options: GitHubToolsOptions): T
   }> = {
     name: 'github_open_pr',
     description:
-      'Open a pull request from this ticket\'s branch (push it first). The body should state the cause, the fix and the evidence, and reference the issue ("Fixes #123"). If a pull request from the branch is already open, returns it instead. `base` defaults to the branch the work started from.',
+      'Open a pull request from this ticket\'s branch (push it first). The body should state the cause, the fix and the evidence, and reference the issue ("Fixes #123"). If a pull request from the branch is already open, returns it instead. `base` defaults to the branch selected by the application.',
     input: objectInput({
       repository: {
         type: 'string',
@@ -64,17 +49,10 @@ export function githubTools(env: GitHubToolsEnv, options: GitHubToolsOptions): T
     }),
     risk: 'draft',
     async invoke(args, ctx) {
-      const repository = workspace.repositoryName(args.repository);
-      const checkout = await workspace.checkout(ctx.ticket, repository);
-      if (!checkout)
-        return error('No pull request opened. This ticket has no git workspace checkout.');
-      const { url, branch, base } = checkout;
-      const mapped = repoOf?.(url);
-      const repo = repoOf ? mapped && watchedRepo(env.repos, mapped) : env.repoOf(url);
+      const { repo: requested, base, branch } = options.target(ctx.ticket, args.repository);
+      const repo = watchedRepo(repos, requested);
       if (!repo)
-        return error(
-          `No pull request opened. The workspace's repository (${url}) is not one this GitHub Source watches.`,
-        );
+        return error(`No pull request opened. This GitHub Source does not watch ${requested}.`);
       const owner = repo.split('/')[0];
       // A call repeated after a crash (or by the worker) returns the open one.
       const open = await client.request<GhPull[]>('GET', `/repos/${repo}/pulls`, {

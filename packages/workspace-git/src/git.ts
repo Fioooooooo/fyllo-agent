@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { ToolContext, ToolResult } from '@fyllo-agent/core';
 import type { Sandbox, SandboxExecResult } from '@fyllo-agent/core/spi';
-import { interruption, remoteTimeoutMs, status, timeoutMs, truncated } from './command.js';
+import { interruption, remoteTimeoutMs, status, timeoutMs } from './command.js';
 import { authenticated, redactGit, sensitiveValues } from './credentials.js';
 import type { GitInput } from './input.js';
 import type { GitPlan, GitRepository } from './workspace.js';
@@ -215,14 +215,13 @@ export async function runGit(
   try {
     return { text: redactGit(await execute(), secrets) };
   } catch (error) {
-    const failure = error instanceof GitFailure ? error : new GitFailure('Git operation failed.');
-    const { message: summary, result } = failure;
+    if (!(error instanceof GitFailure)) throw error;
+    const { message: summary, result } = error;
     if (result?.output) details.push(result.output);
-    const prefix = result && truncated(result) ? 'Output truncated. ' : '';
     ctx.log.warn('Git operation failed', {
       action: input.action,
       step: ctx.redact(redactGit(summary, secrets)),
     });
-    return { isError: true, text: redactGit(prefix + [summary, ...details].join('\n'), secrets) };
+    return { isError: true, text: redactGit([summary, ...details].join('\n'), secrets) };
   }
 }

@@ -90,7 +90,7 @@ Tool results look like `Report accepted. Stage: echoed. Ticket: open.` or `Repor
 
 ## A playbook with a git workspace and GitHub
 
-Install Git and the adapters below, and copy [the PR helper](connecting-github.md#2-install-and-configure) into `src/pull-request.ts` and [the bug-fix Playbook](connecting-github.md#example-a-bug-fix-playbook) into `playbooks/bugfix.ts`. Run `pnpm exec vitest run bugfix.test.ts` after saving the test.
+Install Git and the adapters below, then copy [the bug-fix Playbook](connecting-github.md#example-a-bug-fix-playbook) into `playbooks/bugfix.ts`. Run `pnpm exec vitest run bugfix.test.ts` after saving the test.
 
 ```bash
 pnpm add @fyllo-agent/source-github @fyllo-agent/sandbox-local @fyllo-agent/workspace-git
@@ -112,7 +112,6 @@ import { localSandbox } from '@fyllo-agent/sandbox-local';
 import { gitWorkspace } from '@fyllo-agent/workspace-git';
 import { expect, test } from 'vitest';
 import bugfix from './playbooks/bugfix.js';
-import { pullRequestTools } from './src/pull-request.js';
 
 const git = (cwd: string, ...args: string[]) =>
   execFileSync('git', args, {
@@ -176,7 +175,9 @@ test('a labelled issue becomes a pull request', async ({ onTestFinished }) => {
       withSandbox(localSandbox({ root: join(dir, 'sandboxes') }), ws, { kind: 'git' }),
     ],
     // The checkout's URL is a local path: name the watched repository it stands for.
-    tools: pullRequestTools(github, remote, (url) => url === remote ? 'acme/app' : undefined),
+    tools: github.tools({
+      target: (ticket) => ({ repo: 'acme/app', base: 'main', branch: `fyllo/${ticket.shortName}` }),
+    }),
     clock,
   });
   await fyllo.start();

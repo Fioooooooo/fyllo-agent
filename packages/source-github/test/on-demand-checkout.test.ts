@@ -61,7 +61,7 @@ test('clone two repositories, fix one, push it and open its pull request', async
     match: () => 'start',
     kits: [
       {
-        tools: pullRequestTools(github, 'lib', lib, 'trunk', 'acme/lib'),
+        tools: pullRequestTools(github, 'lib', 'trunk', 'acme/lib'),
       },
     ],
     communication: { ack: 'none', progress: 'none', maxWords: 100 },

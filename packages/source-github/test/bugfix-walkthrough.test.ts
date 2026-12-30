@@ -117,7 +117,7 @@ async function run(options: {
     gate: allowlistGate({ github: { humans: ['qa1', 'lead1'] } }),
     playbooks: [{ ...bugfix, mode: 'auto' }],
     workspaces: [withSandbox(localSandbox({ root: dir }), ws, { kind: 'git' })],
-    tools: pullRequestTools(github, 'app', remote, 'main', REPO),
+    tools: pullRequestTools(github, 'app', 'main', REPO),
     clock,
   });
   await fyllo.start();

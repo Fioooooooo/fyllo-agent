@@ -160,7 +160,7 @@ test.skipIf(!configured)(
           },
         },
       ],
-      tools: pullRequestTools(github, 'app', url, base, repo),
+      tools: pullRequestTools(github, 'app', base, repo),
     });
     try {
       await fyllo.start();

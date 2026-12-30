@@ -345,7 +345,7 @@ export function githubSource(options: GitHubSourceOptions): GitHubSource {
       return { username: 'x-access-token', password: options.token };
     },
 
-    tools: (toolOptions) => githubTools({ client, repos, repoOf: watchedRepoOf }, toolOptions),
+    tools: (toolOptions) => githubTools({ client, repos }, toolOptions),
 
     threadOf: (ref) => threadOfRef(id, repos, ref),
 

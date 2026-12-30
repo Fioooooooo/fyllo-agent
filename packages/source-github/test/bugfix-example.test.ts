@@ -7,6 +7,7 @@ import { expect, test } from 'vitest';
 import { githubSource } from '../src/github-source.js';
 import { fakeGitHub } from '../src/testing/index.js';
 import bugfix from './helpers/bugfix-playbook.js';
+import { pullRequestTools } from './helpers/pull-request.js';
 
 const REPO = 'acme/app';
 
@@ -39,12 +40,7 @@ test('the example playbook on GitHub Triggers: labelled issues in observe mode, 
     playbooks: [bugfix],
     // Observe mode accepts nothing, so no workspace is prepared and no tool runs.
     workspaces: [fakeWorkspace({ kind: 'git' })],
-    tools: github.tools({
-      workspace: {
-        repositoryName: () => 'app',
-        checkout: async () => undefined,
-      },
-    }),
+    tools: pullRequestTools(github, 'app', 'main', REPO),
     clock,
   });
   await fyllo.start();
