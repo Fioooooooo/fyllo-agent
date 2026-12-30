@@ -14,10 +14,7 @@ import { type GitHubClient, GitHubError, WEB_URL } from './client.js';
 import { watchedRepo } from './resources.js';
 import type { GhPull } from './types.js';
 
-/**
- * What the tools need from the ticket's git workspace; `gitWorkspace` from
- * `@fyllo-agent/workspace-git` satisfies this interface.
- */
+/** The application's target and branch policy for the GitHub tools. */
 export interface GitHubToolsWorkspace {
   /** Throws for an unknown name, or an omitted one with several repositories. */
   repositoryName(name: string | undefined): string;
@@ -79,7 +76,7 @@ export function githubTools(env: GitHubToolsEnv, options: GitHubToolsOptions): T
     type: 'string',
     optional: true,
     description:
-      "The checkout's name, as in workspace_repositories. Required when the Workspace allows more than one repository.",
+      'Repository name assigned by the application. Required when more than one repository is available.',
   };
   const pushBranch: ToolDefinition<{ repository?: string }> = {
     name: 'github_push_branch',
@@ -122,7 +119,7 @@ export function githubTools(env: GitHubToolsEnv, options: GitHubToolsOptions): T
   }> = {
     name: 'github_open_pr',
     description:
-      'Open a pull request from this ticket\'s branch (push it first with github_push_branch). The body should state the cause, the fix and the evidence, and reference the issue ("Fixes #123"). If a pull request from the branch is already open, returns it instead. `base` defaults to the branch the work started from.',
+      'Open a pull request from this ticket\'s branch (push it first). The body should state the cause, the fix and the evidence, and reference the issue ("Fixes #123"). If a pull request from the branch is already open, returns it instead. `base` defaults to the branch the work started from.',
     input: objectInput({
       repository,
       title: { type: 'string', min: 1, max: 256, description: 'The title.' },

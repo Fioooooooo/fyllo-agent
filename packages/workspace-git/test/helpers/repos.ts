@@ -5,7 +5,6 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { shortNameFor, type TicketInfo } from '@fyllo-agent/core';
 
 const IDENTITY = {
   GIT_AUTHOR_NAME: 'Tester',
@@ -62,21 +61,6 @@ function writeFiles(dir: string, files: Record<string, string>): void {
     mkdirSync(dirname(join(dir, path)), { recursive: true });
     writeFileSync(join(dir, path), text);
   }
-}
-
-/** A ticket as the framework passes it. */
-export function ticket(key: string, title = `Fix bug ${key}`): TicketInfo {
-  const id = `01TESTTICKET${key.toUpperCase().padStart(6, '0')}`;
-  return {
-    id,
-    title,
-    shortName: shortNameFor('bugfix', title, id),
-    playbook: 'bugfix',
-    playbookVersion: 1,
-    stage: 'triage',
-    status: 'open',
-    data: {},
-  };
 }
 
 /**

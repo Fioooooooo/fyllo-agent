@@ -239,7 +239,7 @@ A workspace is where a ticket's worker works: a checkout of a repository, a scra
 
 **`localSandbox` is not an isolation boundary.** Commands run as the engine user with access to that user's files and network. Read [Isolation](reference/workspace-git.md#isolation) before running the example.
 
-**For Git**, compose `@fyllo-agent/workspace-git` with a Sandbox. Use `repository` for an eager checkout or `repositories` for an allowlist. Workers get `workspace_repositories`, `workspace_acquire`, `workspace_read_file`, `workspace_search` (read), `workspace_write_file`, `workspace_edit_file` and `workspace_exec` (draft).
+**For Git**, compose `@fyllo-agent/workspace-git` with a Sandbox. Return a plan from `resolve`. Workers use `workspace_git` to clone (`read`), switch branches or push (`draft`), and `workspace_exec` (`draft`) for files and commands.
 
 ```ts
 import { withSandbox } from '@fyllo-agent/core';
@@ -247,9 +247,7 @@ import { localSandbox } from '@fyllo-agent/sandbox-local';
 import { gitWorkspace } from '@fyllo-agent/workspace-git';
 
 const git = gitWorkspace({
-  root: './git',
-  repository: 'https://github.com/acme/shop.git',
-  credentials: async () => ({ username: 'x-access-token', password: await token() }),   // host-side only
+  resolve: () => ({ repositories: { app: { url: 'https://github.com/acme/shop.git' } } }),
 });
 const provider = withSandbox(localSandbox({ root: './sandboxes' }), git, { kind: 'git' });
 // createFyllo({ …, workspaces: [provider] }); definePlaybook({ …, workspace: 'git' })
@@ -260,7 +258,7 @@ Any host tool can use `ctx.workspace?.sandbox`. Pass paths relative to its root,
 ```ts
 if (!ctx.workspace?.sandbox) return { isError: true, text: 'No Sandbox prepared.' };
 const { sandbox, cwd, env } = ctx.workspace;
-return { text: (await sandbox.exec(['git', 'status'], { cwd, env, timeoutMs: 30_000, signal: ctx.signal })).output };
+return { text: (await sandbox.exec(['ls', '-la'], { cwd, env, timeoutMs: 30_000, signal: ctx.signal })).output };
 ```
 
 For Git configuration and execution constraints, see [the Git Workspace reference](reference/workspace-git.md).

@@ -4,7 +4,7 @@ The current SQLite deployment has one active engine per Store. A standby can tak
 
 ## Before starting
 
-1. Create the parent directory of the [SQLite database](reference/store-sqlite.md). Keep the database, Git mirrors, checkout records and local Sandbox directories across process restarts. Configure a standby with the same paths, Source ids and Playbooks.
+1. Create the parent directory of the [SQLite database](reference/store-sqlite.md). Keep the database and local Sandbox directories across process restarts. Configure a standby with the same paths, Source ids and Playbooks.
 2. Use a dedicated bot identity and an explicit [Gate](reference/core/playbooks.md#gate). Start inferred work in [observe mode](writing-a-playbook.md#mode). An explicit request with a single `start` still runs: `observe` is not a dry run for all traffic.
 3. Check the Worker's tools and execution environment. **`localSandbox` runs as the engine user, not in a container.** Only use it on a host where that user may safely expose its files and network access to Worker commands. See [isolation](reference/workspace-git.md#isolation). MCP stdio servers also run on the host.
 4. Register secret values for [redaction](reference/core/tools.md#secrets-and-redaction). Restrict access to the Store and logs: raw Triggers and tool arguments are not redacted.
@@ -23,6 +23,6 @@ The current SQLite deployment has one active engine per Store. A standby can tak
 | An event did not start work | [`fyllo.disposition(id)`](reference/core.md#diagnosing-a-trigger): an existing owner, Gate refusal, `would_accept`, pending `routing` or a Router failure (`unavailable`) |
 | A reply did not arrive | Inspect `ticket.messages`, `effectFailures` and `store.transaction(tx => tx.effects.parked(20))`. Permanent failures are parked, not automatically retried. |
 | A Worker did not relaunch after a restart | Check the last Assignment's `limit` and [Worker limits](writing-a-playbook.md#worker-limits). An idle Worker waits for the next Input unless there is already unread work. A Worker interrupted mid-turn relaunches immediately. See [recovery](reference/core.md#recovery-on-start). |
-| A tool call was interrupted | Check the external system before repeating it. The ledger cannot tell whether the action took effect. A Git checkout comes back from the last push; see [Preparation and release](reference/workspace-git.md#preparation-and-release). |
+| A tool call was interrupted | Check the external system before repeating it. The ledger cannot tell whether the action took effect. A new Sandbox starts without checkouts; see [Preparation and release](reference/workspace-git.md#preparation-and-release). |
 
 Pass a Logger and an [Observer](reference/core.md#observer) to `createFyllo`. Monitor `health` events, in particular `error` for parked effects and `degraded` after repeated transient failures. Use [SQLite online backup](reference/store-sqlite.md) rather than copying a running database file.

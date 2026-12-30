@@ -27,7 +27,7 @@ Fyllo is pronounced FEE-loh (/ˈfiːloʊ/).
 | [`@fyllo-agent/source-github`](packages/source-github/README.md) | Issue Triggers, comments, branch and PR tools |
 | [`@fyllo-agent/sandbox-local`](packages/sandbox-local/README.md) | A Sandbox backend on the host, without isolation |
 | [`@fyllo-agent/sandbox-e2b`](packages/sandbox-e2b/README.md) | A Sandbox backend on E2B and compatible clouds |
-| [`@fyllo-agent/workspace-git`](packages/workspace-git/README.md) | Git mirrors and on-demand checkouts inside a Sandbox |
+| [`@fyllo-agent/workspace-git`](packages/workspace-git/README.md) | On-demand Git checkouts, branch switching and push inside a Sandbox |
 | [`@fyllo-agent/kit-skills`](packages/kit-skills/README.md) | Agent Skills for Workers |
 | [`@fyllo-agent/kit-mcp`](packages/kit-mcp/README.md) | MCP tools for Workers |
 

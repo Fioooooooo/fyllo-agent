@@ -48,7 +48,7 @@ export interface GitHubSource extends Source {
   /** Polls every repository now and resolves when done. For tests and operations. */
   sync(): Promise<void>;
   /**
-   * Credentials for `gitWorkspace({ credentials })`: for an HTTPS URL of a watched repository on
+   * Credentials for the application's Git plan: for an HTTPS URL of a watched repository on
    * github.com, the token as
    * `{ username: 'x-access-token', password }`; `undefined` for any other URL.
    */

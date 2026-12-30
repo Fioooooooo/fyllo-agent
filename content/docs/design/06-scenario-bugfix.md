@@ -8,9 +8,9 @@ A tester opens a GitHub issue labelled `bug`. The system checks whether it is a 
 |---|---|
 | Source | `@fyllo-agent/source-github`: a poll of the REST API; see [The GitHub Source](#the-github-source). It reads issues; pull requests, reviews and checks are not built yet |
 | Gate | Allowlist: QA and dev accounts are `explicit` when they mention the agent, `inferred` otherwise; `dependabot[bot]` is `inferred`; everyone else `none` |
-| Workspace | `withSandbox(localSandbox({ root: './sandboxes' }), gitWorkspace({ root: './git', repository, credentials: github.gitCredentials }), { kind: 'git' })`: a checkout on branch `fyllo/<short-name>`; commands run on the host, in the checkout. No secrets. |
-| Host tools | `github_push_branch` (built on `GitWorkspace.push`) and `github_open_pr`; see [The GitHub tools](#the-github-tools). People are answered with `report` and `ack`, not a comment tool. |
-| Workspace tools | `workspace_repositories`, `workspace_acquire`, `workspace_read_file`, `workspace_search`, `workspace_write_file`, `workspace_edit_file`, `workspace_exec` (no Git credentials supplied; [local execution is not isolated](05-safety.md#isolation)) |
+| Workspace | `withSandbox(backend, gitWorkspace({ resolve }), { kind: 'git' })`. The application supplies a repository plan and tells the Worker to push to `fyllo/<short-name>`. |
+| Host tools | `github_open_pr` with the application's pull request target; see [The GitHub tools](#the-github-tools). People are answered with `report` and `ack`, not a comment tool. |
+| Workspace tools | `workspace_git` (clone, switch, push) and `workspace_exec` (Shell). Only remote Git operations request credentials. |
 
 ## Threads and triggers
 
@@ -50,7 +50,7 @@ The Source uses GitHub's REST API version `2026-03-10`. It reads issues; pull re
 - **Sending:** one comment per message, with a hidden marker `<!-- fyllo:message:<id> -->`. Before posting, the Source looks for a comment by the agent with that marker, so a retry after a crash never posts twice (GitHub keeps HTML comments in the body). `404`/`410`: `gone`. `401`, `422`, and a `403` that isn't a rate limit: permanent. `429`, a rate-limited `403`, `5xx` and network errors: retry.
 - **Rate limits:** requests run one at a time. On a rate limit the Source waits for `retry-after`, else for `x-ratelimit-reset`, else at least a minute.
 - **Auth:** a bot account's token (a fine-grained PAT). No SDK: `fetch` only.
-- **Git credentials:** `gitCredentials(url)` for `gitWorkspace({ credentials })`: for an HTTPS URL of a watched repository on github.com, `{ username: 'x-access-token', password }` with the token; `undefined` for anything else. Pushing needs the token to have `contents: write`.
+- **Git credentials:** `gitCredentials(url)` for the application's repository plan: for an HTTPS URL of a watched repository on github.com, `{ username: 'x-access-token', password }` with the token; `undefined` for anything else. Pushing needs the token to have `contents: write`.
 
 **Resources.** The Source implements `read` and `threadOf` ([02](02-spi.md#source)) for an issue of a configured repository; every ref belongs to the Thread `<src>:<owner>/<repo>#<n>`:
 
@@ -66,7 +66,7 @@ They show the issue as it is now: GitHub records no event for an edited body or 
 
 ## The GitHub tools
 
-`githubSource(…).tools({ workspace, repoOf? })` returns them; they use the Source's client (its one-request-at-a-time queue, the agent's identity). `workspace` is what the ticket's git workspace offers (`repositoryName(name)`, `checkout(ticket, repository)`, `push(ticket, { repository, sandbox, signal })`, as `GitWorkspace` has them, [02](02-spi.md#workspace)); the GitHub package doesn't depend on the workspace package. The repository is the workspace's, `repoOf(checkout.url)`, by default the watched repository its HTTPS URL names; a URL that names none makes the tools refuse. They act only on what the ticket's work created, its branch and the pull request whose head is that branch, so they need no list of the ticket's threads.
+`githubSource(…).tools({ workspace, repoOf? })` returns them; they use the Source's client (its one-request-at-a-time queue, the agent's identity). `workspace` is an application-provided `GitHubToolsWorkspace`, separate from [the Git Workspace](02-spi.md#workspace). This Playbook registers only `github_open_pr` and pushes through `workspace_git`; the GitHub package doesn't depend on the workspace package. The repository is the workspace's, `repoOf(checkout.url)`, by default the watched repository its HTTPS URL names; a URL that names none makes the tools refuse. They act only on what the ticket's work created, its branch and the pull request whose head is that branch, so they need no list of the ticket's threads.
 
 | Tool | Risk | Arguments | Does |
 |---|---|---|---|
@@ -93,7 +93,7 @@ export const bugfix: Playbook = {
 
   instructions: file('playbooks/bugfix.md'),
   workspace: 'git',                      // brings the workspace_* tools
-  tools: ['github_push_branch', 'github_open_pr'],
+  tools: ['github_open_pr'],
 
   initialStage: 'triage',
   stages: {
@@ -144,10 +144,10 @@ export const bugfix: Playbook = {
 
 1. Read the issue and attachments. Restate the expected vs actual behaviour to yourself.
 2. If the issue repeats an earlier one, report `duplicate` with `duplicate_of`.
-3. Reproduce with the smallest possible failing test, or a script if a test is impractical. Capture the output.
+3. Clone the repository on demand with `workspace_git`. Reproduce with the smallest possible failing test, or a script if a test is impractical. Capture the output.
 4. If the expected behaviour is unclear or the fix would change a product decision, report `blocked`, stage `needs_decision`, with one question.
 5. Fix the root cause, not the symptom. Keep the change focused. Run the failing test and the relevant suite.
-6. Push via `github_push_branch` and open a PR via `github_open_pr` that references the issue. The PR body states the cause, the fix, and the evidence. Report `ready`, stage `pr_open`, with the PR number.
+6. Push HEAD to the requested branch via `workspace_git` and open a PR via `github_open_pr` that references the issue. The PR body states the cause, the fix, and the evidence. Report `ready`, stage `pr_open`, with the PR number.
 7. Handle review comments and CI failures on the PR. Resolve them silently when fixed, and give one sentence of reason when declining (a `report` message; replying on the PR comes later).
 8. Never merge. Never touch unrelated code.
 
@@ -157,10 +157,10 @@ export const bugfix: Playbook = {
 |---|---|---|---|
 | 1 | Tester `qa1` opens #123 with label `bug` | Triggers `issue.opened` (`bugfix.match` → `no`: Decision `ignore`) and `issue.labeled` `bug`. Gate: `inferred` (not addressed). `bugfix.match` → `start`. Mode `observe` → Decision `would_accept`, listed by `fyllo.decisions`. | Identity, Authority |
 | 1′ | Same, with mode `auto` | Ticket created. Subscribes to `#123`. Effects: `onAccept` hook (issue snapshot), `prepare_workspace`, `launch`. No acknowledgement (`ack: 'none'`). | Durability |
-| 2 | Slot free | Checkout prepared. Worker session opened with the assignment card. | Concurrency |
+| 2 | Slot free | Workspace prepared with repository aliases. Worker session opened with the assignment card. | Concurrency |
 | 3 | Worker reproduces | `report({ state: 'progress', stage: 'reproduced', evidence: [repro_steps, repro_output] })`: validated, stage updated, no message. | Stages |
 | 4 | `qa1` comments "also happens on Firefox" | Fan-out to the ticket (it owns the human message on its thread). Delivered by steer. | Ownership |
-| 5 | Worker fixes, pushes, opens PR #456 | `github_push_branch`, `github_open_pr` (draft risk, auto). `report({ state: 'ready', stage: 'pr_open', evidence: [test_output], message: 'Fixed in #456: …' })`. The ticket subscribes to `#456` (once the Source reads pull requests). The framework posts the message on #123. | Communication |
+| 5 | Worker fixes, pushes, opens PR #456 | `workspace_git` push, `github_open_pr` (draft risk, auto). `report({ state: 'ready', stage: 'pr_open', evidence: [test_output], message: 'Fixed in #456: …' })`. The ticket subscribes to `#456` (once the Source reads pull requests). The framework posts the message on #123. | Communication |
 | 6 | CI fails on #456 | `pr.checks` (system actor) fanned out as context. It wakes the idle worker, which fixes and pushes. | Lifecycle |
 | 7 | Reviewer comments on #456 | Fan-out. The worker addresses it. If the comment asks for something else ("also refactor module X"), the worker hands it back → candidate → router (likely `ignore`, or `accept` as a new ticket if a listed dev asked). | Ownership |
 | 8 | Lead merges #456 | `endOn` → `done`. `onEnd` hook. Workspace released, session closed when the current turn ends (immediately if idle). | Lifecycle |

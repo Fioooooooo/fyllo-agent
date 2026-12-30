@@ -29,16 +29,17 @@ export default definePlaybook({
   instructions: [
     'Read the issue and its comments. Restate the expected and the actual behaviour.',
     'If it repeats an earlier issue, report `duplicate` with `duplicate_of`.',
+    'Use workspace_git to clone the requested branch. Use workspace_exec in the checkout.',
     'Reproduce the bug with the smallest failing test, or a script if a test is impractical.',
     'If the expected behaviour is unclear, report `blocked` at `needs_decision` with one question.',
     'Fix the root cause, keep the change focused, and run the failing test and the related suite.',
-    'Commit, push with github_push_branch, and open a pull request with github_open_pr that says',
+    'Commit, push HEAD to the requested branch with workspace_git, and open a pull request with github_open_pr that says',
     '"Fixes #<issue>" and states the cause, the fix and the evidence. Report `ready` at `pr_open`.',
     'Never merge, and never touch unrelated code.',
   ].join('\n'),
 
   workspace: 'git', // brings the workspace_* tools
-  tools: ['github_push_branch', 'github_open_pr'],
+  tools: ['github_open_pr'],
 
   initialStage: 'triage',
   stages: {

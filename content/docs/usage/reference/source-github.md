@@ -27,7 +27,7 @@ interface GitHubSource extends Source {
   tools(options: GitHubToolsOptions): ToolDefinition[];
 }
 interface GitHubToolsOptions {
-  workspace: GitHubToolsWorkspace;     // gitWorkspace(…) fits
+  workspace: GitHubToolsWorkspace;     // application-provided repository and branch policy
   repoOf?(url: string): string | undefined;   // default: the watched repository an HTTPS URL on github.com names
 }
 export interface GitHubToolsWorkspace {
@@ -63,7 +63,7 @@ GitHub records a `labeled` event also for labels chosen when an issue is created
 
 **`read(ref, page, { signal })` and `threadOf(ref)`.** Refs: `owner/repo#<n>` (the issue), `owner/repo#<n>/comments`, `owner/repo#<n>/comment/<id>`; `threadOf` gives `<id>:owner/repo#<n>` for a watched repository (in the configured spelling, case aside) and `undefined` for anything else. The issue: `GET /repos/<repo>/issues/<n>`. The comments: that request for the count, then `GET /repos/<repo>/issues/<n>/comments?per_page=100&page=<p>` for the one or two pages holding the window. One comment: `GET /repos/<repo>/issues/comments/<id>`, `null` unless its `issue_url` is issue `<n>`. `404`/`410` → `null`; other failures throw a `GitHubError`. Pages follow the core's `read` defaults; see [Connecting GitHub](../connecting-github.md#3-what-reaches-your-playbooks) for what they contain.
 
-**`gitCredentials(url)`.** Pass it as `gitWorkspace({ credentials: github.gitCredentials })`. For an HTTPS clone URL of a watched repository on github.com (`https://github.com/owner/repo`, with or without `.git`, case aside), it returns `{ username: 'x-access-token', password }` with the token. Any other URL gets `undefined`: another repository or host, `http:`, SSH, a URL with a user name or a query. Pushing needs `contents: write` on the repository.
+**`gitCredentials(url)`.** Call it in `gitWorkspace({ resolve })` and set `credentials: { type: 'https', ...auth }` if it returns a value. For an HTTPS clone URL of a watched repository on github.com (`https://github.com/owner/repo`, with or without `.git`, case aside), it returns `{ username: 'x-access-token', password }` with the token. Any other URL gets `undefined`: another repository or host, `http:`, SSH, a URL with a user name or a query. Pushing needs `contents: write` on the repository.
 
 **`tools({ workspace, repoOf? })`.** Two tools on the Source's client (its request queue, the agent's identity). Each call first resolves the ticket's target: `workspace.checkout(ctx.ticket, repository)` (no checkout → tool error) and `repoOf(checkout.url)` (`undefined` → tool error, before any request). Arguments are checked, and unknown ones are invalid.
 
@@ -131,10 +131,11 @@ Users are created on first use (`author` defaults to `qa1`). Like GitHub, `openI
 
 ## Checking against the real GitHub
 
-A check runs the example bug-fix playbook end to end against a real model and a repository created for the check. The worker's commands run on your machine, in the checkout; it pushes its branch with the agent's identity and opens a pull request. It writes to the repository, so give it one made for it, with at least one commit:
+A check runs the example bug-fix playbook end to end against a real model and a repository created for the check. The worker runs commands in an E2B Sandbox with HTTPS egress enabled; it pushes its branch with the agent's identity and opens a pull request. It writes to the repository, so give it one made for it, with at least one commit:
 
 ```bash
 FYLLO_LIVE_BASE_URL=… FYLLO_LIVE_API_KEY=… FYLLO_LIVE_MODEL=… \
+FYLLO_LIVE_E2B_API_KEY=… FYLLO_LIVE_E2B_TEMPLATE=… \
 FYLLO_GITHUB_LIVE_REPO=owner/fyllo-live-check \
 FYLLO_GITHUB_BOT_TOKEN=… \
 pnpm vitest run packages/source-github/test/live-bugfix.test.ts
@@ -145,4 +146,4 @@ pnpm vitest run packages/source-github/test/live-bugfix.test.ts
 - **What it does:** creates a branch `fyllo-live-<time>` from the default branch with a small app whose greeting is misspelled, starts a ticket from a CLI message, and lets the model reproduce, fix, commit, push and open a pull request into that branch. It passes when the ticket reaches `pr_open` (or `done`) with a pull request from `fyllo/<short name>` whose `greet.js` is fixed, or when the worker asks a question (`needs_decision`). It prints the ticket's reports, tool calls and messages, and the pull request's URL.
 - **Afterwards:** the pull request and the branches stay for you to inspect; the default branch is never written. Delete the repository when you're done.
 
-Both tools resolve `repository` against the Git allowlist. Omit it only for one allowed repository. The checkout must be ready and mapped to a watched GitHub repository. Push also requires the Sandbox on the handle.
+Both tools resolve `repository` against the application's `GitHubToolsWorkspace`. See [Connecting GitHub](../connecting-github.md#the-github-tools) for a PR-only example with `workspace_git`. Omit it only for one allowed repository. The checkout must be ready and mapped to a watched GitHub repository. Push also requires the Sandbox on the handle.

@@ -1,7 +1,7 @@
 {
   "name": "@fyllo-agent/workspace-git",
   "version": "0.0.3",
-  "description": "Git checkouts on demand in a Fyllo Sandbox, with host-side mirrors and push.",
+  "description": "Clone, switch and push repositories on demand in a Fyllo Sandbox.",
   "license": "Apache-2.0",
   "repository": {
     "type": "git",

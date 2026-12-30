@@ -1,9 +1,10 @@
 // Live check: one run of the example bug-fix playbook against a real model and
-// a real GitHub repository created for the check. The worker's commands run on this machine; it pushes its
+// a real GitHub repository created for the check. The worker's commands run on E2B; it pushes its
 // branch with the agent's identity and opens a pull request. Skipped unless every variable is
 // set; it writes to the repository, so run it only against one made for it:
 //
 //   FYLLO_LIVE_BASE_URL=… FYLLO_LIVE_API_KEY=… FYLLO_LIVE_MODEL=…   an OpenAI-compatible endpoint
+//   FYLLO_LIVE_E2B_API_KEY=… FYLLO_LIVE_E2B_TEMPLATE=…    HTTPS egress and Git required
 //   FYLLO_GITHUB_LIVE_REPO=owner/repo      a repository made for the check, with at least one commit
 //   FYLLO_GITHUB_BOT_TOKEN=…              a bot account's token (Contents and Pull requests: read
 //                                         and write); never a person's own token
@@ -11,9 +12,6 @@
 //
 // Each run starts from a new branch `fyllo-live-<time>` holding a small app with a bug; the
 // repository's default branch is never written. The pull request stays open for inspection.
-import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { createOpenAICompatible } from '@ai-sdk/openai-compatible';
 import {
   allowlistGate,
@@ -24,7 +22,7 @@ import {
   withSandbox,
 } from '@fyllo-agent/core';
 import { aiSdkClient } from '@fyllo-agent/runtime-ai-sdk';
-import { localSandbox } from '@fyllo-agent/sandbox-local';
+import { e2bSandbox } from '@fyllo-agent/sandbox-e2b';
 import { cliSource, memoryStore } from '@fyllo-agent/testing';
 import { gitWorkspace } from '@fyllo-agent/workspace-git';
 import { expect, test } from 'vitest';
@@ -32,6 +30,7 @@ import { createClient, type GitHubClient } from '../src/client.js';
 import { githubSource } from '../src/github-source.js';
 import type { GhPull } from '../src/types.js';
 import bugfix from './helpers/bugfix-playbook.js';
+import { pullRequestTools } from './helpers/pull-request.js';
 
 const env = process.env;
 const model = {
@@ -43,7 +42,12 @@ const REPO = env.FYLLO_GITHUB_LIVE_REPO;
 
 const TOKEN = env.FYLLO_GITHUB_BOT_TOKEN;
 
-const configured = model.baseURL && model.apiKey && model.id && REPO && TOKEN;
+const {
+  FYLLO_LIVE_E2B_API_KEY: apiKey = '',
+  FYLLO_LIVE_E2B_TEMPLATE: template = '',
+  FYLLO_LIVE_E2B_DOMAIN: domain,
+} = env;
+const configured = model.baseURL && model.apiKey && model.id && REPO && TOKEN && apiKey && template;
 
 /** The app with the bug, and the test that shows it. */
 const APP: Record<string, string> = {
@@ -106,12 +110,16 @@ test.skipIf(!configured)(
     // The GitHub Source isn't started: the Trigger comes from the CLI, since the Source drops
     // what its own identity does on GitHub. Its client serves the tools and the credentials.
     const github = githubSource({ repos: [repo], token });
-    const root = mkdtempSync(join(tmpdir(), 'fyllo-live-'));
+    const url = `https://github.com/${repo}.git`;
+    const backend = e2bSandbox({ apiKey, template, domain, credentials: ['https'] });
     const ws = gitWorkspace({
-      root,
-      repository: { url: `https://github.com/${repo}.git`, base },
-      credentials: (url) => github.gitCredentials(url),
+      async resolve() {
+        const auth = await github.gitCredentials(url);
+        if (!auth) throw new Error('Expected a watched GitHub repository');
+        return { repositories: { app: { url, credentials: { type: 'https', ...auth } } } };
+      },
     });
+    const provider = withSandbox(backend, ws, { kind: 'git' });
     const runtime = loopRuntime(
       aiSdkClient({
         providers: {
@@ -135,13 +143,24 @@ test.skipIf(!configured)(
       playbooks: [
         {
           ...bugfix,
-          instructions: `${bugfix.instructions}\nRun the tests with \`sh test.sh\`. The app has no dependencies to install.`,
+          instructions: `${bugfix.instructions}\nClone from ${base}. Run the tests with \`sh test.sh\`. Use git -c user.name=Tester -c user.email=tester@example.com commit. Push only to the branch in the workspace instructions.`,
           mode: 'auto',
           match: (t) => (t.kind === 'message' && t.text.startsWith('!fix') ? 'start' : 'no'),
         },
       ],
-      workspaces: [withSandbox(localSandbox({ root: root }), ws, { kind: 'git' })],
-      tools: github.tools({ workspace: ws }),
+      workspaces: [
+        {
+          ...provider,
+          async prepare(ticket, signal) {
+            const handle = await provider.prepare(ticket, signal);
+            return {
+              ...handle,
+              describe: `${handle.describe}\nPush to fyllo/${ticket.shortName}.`,
+            };
+          },
+        },
+      ],
+      tools: pullRequestTools(github, 'app', url, base, repo),
     });
     try {
       await fyllo.start();
@@ -194,8 +213,7 @@ test.skipIf(!configured)(
     } finally {
       await fyllo.stop();
       const ticket = store.snapshot().tickets[0];
-      if (ticket) await ws.release(ticketInfo(ticket), 'destroy');
-      rmSync(root, { recursive: true, force: true });
+      if (ticket) await provider.release(ticketInfo(ticket), 'destroy');
     }
   },
   20 * 60_000,

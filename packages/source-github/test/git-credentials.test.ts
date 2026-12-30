@@ -1,4 +1,4 @@
-// `gitCredentials` for `gitWorkspace({ credentials })` (design 06, "The GitHub Source", v0.26):
+// `gitCredentials` for a Git plan (design 06, "The GitHub Source", v0.26):
 // the Source's token for its watched repositories only.
 import { describe, expect, test } from 'vitest';
 import { githubSource } from '../src/github-source.js';
